@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, FileUp, Loader2, Search } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { getLatestPerformanceVersion } from "@/lib/performance-periods";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -37,6 +38,8 @@ export type VisaoImersao2Subject = {
 };
 
 type ClientOption = { id: string; razao_social: string | null; nome_fantasia: string | null };
+
+const SUMMARY_PREFIXES = ["PARTICIPA", "ATINGIMENTO", "TOTAL", "ESTIMATIVA", "FAIXA"];
 
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
@@ -80,15 +83,66 @@ export function VisaoImersao2SubjectDialog({
     },
   });
 
+  // Carteira = última versão da performance do rep (mesma regra de /imersoes/nova):
+  // `clients.representative_id` não é preenchido de forma confiável na base.
   const { data: clients = [], isLoading: loadingClients } = useQuery({
     queryKey: ["vi2-subject-clients", repId],
     enabled: open && !!repId,
     queryFn: async () => {
+      const { data: uploads, error: uploadError } = await supabase
+        .from("rep_performance_uploads")
+        .select("id, periodo_fim, periodo_label, created_at")
+        .eq("representative_id", repId)
+        .is("substituida_em", null);
+      if (uploadError) throw uploadError;
+      const upload = getLatestPerformanceVersion(uploads ?? []);
+      if (!upload) return [] as ClientOption[];
+
+      const { data: rows, error: rowsError } = await supabase
+        .from("rep_performance_rows")
+        .select("razao_social")
+        .eq("upload_id", upload.id);
+      if (rowsError) throw rowsError;
+      const names = Array.from(
+        new Set(
+          (rows ?? [])
+            .map((r) => String(r.razao_social ?? "").trim())
+            .filter((n) => n && !SUMMARY_PREFIXES.some((p) => n.toUpperCase().startsWith(p))),
+        ),
+      );
+
+      const all: ClientOption[] = [];
+      for (let i = 0; i < names.length; i += 100) {
+        const { data, error } = await supabase
+          .from("clients")
+          .select("id, razao_social, nome_fantasia")
+          .in("razao_social", names.slice(i, i + 100));
+        if (error) throw error;
+        all.push(...((data ?? []) as ClientOption[]));
+      }
+      const unique = Array.from(new Map(all.map((c) => [c.id, c])).values());
+      return unique.sort((a, b) =>
+        (a.nome_fantasia || a.razao_social || "").localeCompare(
+          b.nome_fantasia || b.razao_social || "",
+          "pt-BR",
+        ),
+      );
+    },
+  });
+
+  // Clientes fora da carteira: busca na base inteira a partir de 3 letras.
+  const termoBusca = busca.trim();
+  const { data: outsideClients = [], isFetching: buscandoBase } = useQuery({
+    queryKey: ["vi2-subject-clients-all", termoBusca],
+    enabled: open && !!repId && termoBusca.length >= 3,
+    queryFn: async () => {
+      const term = termoBusca.replace(/[%,()*]/g, " ");
       const { data, error } = await supabase
         .from("clients")
         .select("id, razao_social, nome_fantasia")
-        .eq("representative_id", repId)
-        .order("razao_social");
+        .or(`nome_fantasia.ilike.%${term}%,razao_social.ilike.%${term}%`)
+        .order("nome_fantasia")
+        .limit(30);
       if (error) throw error;
       return (data ?? []) as ClientOption[];
     },
@@ -102,8 +156,13 @@ export function VisaoImersao2SubjectDialog({
     );
   }, [clients, busca]);
 
+  const foraDaCarteira = useMemo(() => {
+    const ids = new Set(clients.map((c) => c.id));
+    return termoBusca.length >= 3 ? outsideClients.filter((c) => !ids.has(c.id)) : [];
+  }, [clients, outsideClients, termoBusca]);
+
   const rep = reps.find((r) => r.id === repId);
-  const client = clients.find((c) => c.id === clientId);
+  const client = [...clients, ...outsideClients].find((c) => c.id === clientId);
   const valido =
     !!rep && (naoCadastrado ? kind !== "outro" || kindLabel.trim().length > 0 : !!client);
 
@@ -124,6 +183,27 @@ export function VisaoImersao2SubjectDialog({
         : null,
     });
   }
+
+  const renderClient = (c: ClientOption) => (
+    <button
+      key={c.id}
+      type="button"
+      onClick={() => setClientId(c.id)}
+      className={`flex w-full items-center justify-between gap-2 border-b px-3 py-2 text-left text-sm last:border-b-0 hover:bg-muted ${
+        c.id === clientId ? "bg-muted" : ""
+      }`}
+    >
+      <span className="min-w-0">
+        <span className="block truncate font-medium">
+          {c.nome_fantasia || c.razao_social || "—"}
+        </span>
+        {c.nome_fantasia && c.razao_social && (
+          <span className="block truncate text-xs text-muted-foreground">{c.razao_social}</span>
+        )}
+      </span>
+      {c.id === clientId && <Check className="h-4 w-4 shrink-0 text-primary" />}
+    </button>
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -212,7 +292,11 @@ export function VisaoImersao2SubjectDialog({
                   className="pl-8"
                   value={busca}
                   onChange={(e) => setBusca(e.target.value)}
-                  placeholder={repId ? "Buscar cliente da carteira" : "Selecione o representante"}
+                  placeholder={
+                    repId
+                      ? "Buscar cliente (carteira ou base inteira)"
+                      : "Selecione o representante"
+                  }
                   disabled={!repId}
                 />
               </div>
@@ -225,34 +309,28 @@ export function VisaoImersao2SubjectDialog({
                   <p className="flex items-center gap-2 p-3 text-sm text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin" /> Carregando clientes…
                   </p>
-                ) : clientesFiltrados.length === 0 ? (
+                ) : clientesFiltrados.length === 0 && foraDaCarteira.length === 0 ? (
                   <p className="p-3 text-sm text-muted-foreground">
-                    Nenhum cliente encontrado. Se não for cliente cadastrado, assinale a opção
-                    acima.
+                    {buscandoBase
+                      ? "Buscando na base de clientes…"
+                      : termoBusca.length >= 3
+                        ? "Nenhum cliente encontrado. Se não for cliente cadastrado, assinale a opção acima."
+                        : clients.length === 0
+                          ? "Carteira do representante sem clientes na performance. Digite 3 letras para buscar na base inteira."
+                          : "Nenhum cliente da carteira com esse nome. Digite 3 letras para buscar na base inteira."}
                   </p>
                 ) : (
-                  clientesFiltrados.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => setClientId(c.id)}
-                      className={`flex w-full items-center justify-between gap-2 border-b px-3 py-2 text-left text-sm last:border-b-0 hover:bg-muted ${
-                        c.id === clientId ? "bg-muted" : ""
-                      }`}
-                    >
-                      <span className="min-w-0">
-                        <span className="block truncate font-medium">
-                          {c.nome_fantasia || c.razao_social || "—"}
-                        </span>
-                        {c.nome_fantasia && c.razao_social && (
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {c.razao_social}
-                          </span>
-                        )}
-                      </span>
-                      {c.id === clientId && <Check className="h-4 w-4 shrink-0 text-primary" />}
-                    </button>
-                  ))
+                  <>
+                    {clientesFiltrados.map(renderClient)}
+                    {foraDaCarteira.length > 0 && (
+                      <>
+                        <p className="border-b bg-muted/50 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          Fora da carteira do representante
+                        </p>
+                        {foraDaCarteira.map(renderClient)}
+                      </>
+                    )}
+                  </>
                 )}
               </div>
             </div>
