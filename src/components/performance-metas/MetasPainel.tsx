@@ -56,6 +56,8 @@ import {
 } from "@/lib/performance-metas.functions";
 import { CompetenciaSelect, MetasCicloControl } from "./MetasCicloControl";
 import { PortfolioMetaPanel } from "./PortfolioMetaPanel";
+import { PortfolioComentariosPanel } from "./PortfolioComentariosPanel";
+import { useIsMasterAdmin } from "@/hooks/use-is-admin";
 import { MetasInvestigacaoToggle } from "./MetasInvestigacaoToggle";
 import { MetasSecaoTitulo } from "./MetasSecaoTitulo";
 import { MetasHistoricoButton } from "./MetasHistoricoDialog";
@@ -124,6 +126,7 @@ export function MetasPainel({
   onPreviewChange: (v: boolean) => void;
 }) {
   const vis = metasVisibility(role);
+  const isMasterAdmin = useIsMasterAdmin();
   const dbEnabled = persisted.available;
   const [goals, setGoals] = useState<GoalsState | null>(
     persisted.available ? persisted.state : null,
@@ -514,6 +517,17 @@ export function MetasPainel({
           onSelect={setSelected}
         />
       </div>
+
+      {/* ================= Comentários por portfólio (gestão) ================= */}
+      {dbEnabled && role === "gestor" && (
+        <PortfolioComentariosPanel
+          rowId={rowId}
+          selected={selected}
+          onSelect={setSelected}
+          swatches={FAMILY_SWATCH}
+          isAdmin={isMasterAdmin}
+        />
+      )}
 
       {/* ================= 3. Painel do portfólio selecionado ================= */}
       {(() => {
