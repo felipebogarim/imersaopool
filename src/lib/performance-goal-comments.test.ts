@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { commentsForFamily, type GoalComment } from "./performance-goal-comments";
+import {
+  commentsForFamily,
+  formatInputDate,
+  todayInputDate,
+  type GoalComment,
+} from "./performance-goal-comments";
 
 const c = (id: string, familia: string, created_at: string, replaced = false): GoalComment => ({
   id,
   familia,
   contexto: "imersao_campo",
   comentario: id,
+  inputado_por: "Felipe",
+  data_input: "2026-12-01",
   author_id: "u",
   author_name: "Autor",
   created_at,
@@ -26,5 +33,13 @@ describe("commentsForFamily", () => {
     expect(r.vigente?.id).toBe("v");
     expect(r.historico.map((h) => h.id)).toEqual(["b", "a"]);
     expect(commentsForFamily(list, "pro_led")).toEqual({ vigente: null, historico: [] });
+  });
+});
+
+describe("datas do input", () => {
+  it("formata data pura sem fuso", () => {
+    expect(formatInputDate("2026-12-01")).toBe("01/12/2026");
+    expect(formatInputDate(null)).toBe("—");
+    expect(todayInputDate(new Date(2026, 0, 5))).toBe("2026-01-05");
   });
 });

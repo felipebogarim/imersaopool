@@ -23,6 +23,10 @@ export type GoalComment = {
   familia: string;
   contexto: CommentContext;
   comentario: string;
+  /** Quem levantou a informação (informado na tela). */
+  inputado_por: string;
+  /** Data do input (AAAA-MM-DD). */
+  data_input: string;
   author_id: string;
   author_name: string | null;
   created_at: string;
@@ -55,4 +59,16 @@ export function formatCommentDate(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+/** AAAA-MM-DD → DD/MM/AAAA, sem fuso (data pura). */
+export function formatInputDate(value: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value ?? "");
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : "—";
+}
+
+/** Hoje em AAAA-MM-DD no fuso local. */
+export function todayInputDate(now = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
 }

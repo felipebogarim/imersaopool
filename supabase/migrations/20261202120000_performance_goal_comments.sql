@@ -1,7 +1,8 @@
 -- Comentários por portfólio no painel de METAS (/performance/metas/$rowId).
 -- Um comentário vigente por cliente × portfólio; ao substituir, o anterior vai para o
--- histórico (replaced_at preenchido). Admin global pode editar qualquer comentário a
--- qualquer momento; cada edição guarda a versão anterior em `edicoes`.
+-- histórico (replaced_at preenchido). Cada comentário traz quem imputou, a data e a situação
+-- (contexto). O autor edita os próprios; o admin global edita qualquer um a qualquer momento;
+-- cada edição guarda a versão anterior em `edicoes`.
 -- O cliente é identificado como nas metas: empresa + representante + cliente_key
 -- (upper(btrim(razao_social))), para sobreviver a novos uploads de performance.
 -- Idempotente.
@@ -15,6 +16,9 @@ CREATE TABLE IF NOT EXISTS public.performance_goal_comments (
   contexto text NOT NULL CHECK (contexto IN
     ('imersao_campo', 'entrevista_rep', 'visita_cliente', 'reuniao_interna', 'outro')),
   comentario text NOT NULL CHECK (length(btrim(comentario)) > 0),
+  -- Quem levantou a informação e quando (informados na tela; podem diferir do usuário que digitou).
+  inputado_por text NOT NULL DEFAULT '',
+  data_input date NOT NULL DEFAULT current_date,
   author_id uuid NOT NULL,
   author_name text,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -25,6 +29,14 @@ CREATE TABLE IF NOT EXISTS public.performance_goal_comments (
   replaced_at timestamptz,
   replaced_by uuid REFERENCES public.performance_goal_comments(id)
 );
+
+ALTER TABLE public.performance_goal_comments
+  ADD COLUMN IF NOT EXISTS inputado_por text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS data_input date NOT NULL DEFAULT current_date;
+
+-- Assinaturas antigas (sem imputado por/data).
+DROP FUNCTION IF EXISTS public.set_performance_goal_comment(uuid, text, text, text);
+DROP FUNCTION IF EXISTS public.edit_performance_goal_comment(uuid, text, text);
 
 CREATE UNIQUE INDEX IF NOT EXISTS performance_goal_comments_vigente_uniq
   ON public.performance_goal_comments (company_id, representative_id, cliente_key, familia)
@@ -73,7 +85,8 @@ END $$;
 
 -- Grava o novo comentário do portfólio; o vigente anterior vai para o histórico.
 CREATE OR REPLACE FUNCTION public.set_performance_goal_comment(
-  _row_id uuid, _familia text, _contexto text, _comentario text)
+  _row_id uuid, _familia text, _contexto text, _comentario text,
+  _inputado_por text, _data_input date)
 RETURNS public.performance_goal_comments
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
@@ -88,6 +101,9 @@ BEGIN
   IF length(btrim(COALESCE(_familia, ''))) = 0 THEN
     RAISE EXCEPTION 'Portfólio não informado.';
   END IF;
+  IF length(btrim(COALESCE(_inputado_por, ''))) = 0 OR _data_input IS NULL THEN
+    RAISE EXCEPTION 'Informe quem imputou e a data.';
+  END IF;
   PERFORM public.performance_goal_lock(_ctx);
 
   UPDATE public.performance_goal_comments
@@ -101,9 +117,10 @@ BEGIN
 
   INSERT INTO public.performance_goal_comments
     (company_id, representative_id, cliente_key, familia, contexto, comentario,
-     author_id, author_name)
+     inputado_por, data_input, author_id, author_name)
   VALUES ((_ctx->>'company_id')::uuid, (_ctx->>'representative_id')::uuid,
           _ctx->>'cliente_key', _familia, _contexto, btrim(_comentario),
+          btrim(_inputado_por), _data_input,
           _uid, public.performance_goal_comment_author(_uid))
   RETURNING * INTO _new;
 
@@ -113,9 +130,10 @@ BEGIN
   RETURN _new;
 END $$;
 
--- Edição pelo admin global (vigente ou histórico); guarda a versão anterior.
+-- Edição pelo admin global (qualquer comentário, vigente ou histórico) ou pelo próprio autor
+-- (gestão da empresa ativa); guarda a versão anterior em `edicoes`.
 CREATE OR REPLACE FUNCTION public.edit_performance_goal_comment(
-  _id uuid, _contexto text, _comentario text)
+  _id uuid, _contexto text, _comentario text, _inputado_por text, _data_input date)
 RETURNS public.performance_goal_comments
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
@@ -123,26 +141,35 @@ DECLARE
   _cur public.performance_goal_comments;
   _new public.performance_goal_comments;
 BEGIN
-  IF NOT public.has_role(_uid, 'admin') THEN
-    RAISE EXCEPTION 'Somente o admin global pode editar comentários.' USING ERRCODE = '42501';
-  END IF;
   SELECT * INTO _cur FROM public.performance_goal_comments WHERE id = _id FOR UPDATE;
   IF _cur.id IS NULL OR _cur.company_id IS DISTINCT FROM public.current_company_id() THEN
     RAISE EXCEPTION 'Comentário não encontrado.';
   END IF;
+  IF NOT (public.has_role(_uid, 'admin')
+          OR (_cur.author_id = _uid AND public.is_admin_or_gestor(_uid))) THEN
+    RAISE EXCEPTION 'Somente o autor ou o admin global podem editar este comentário.'
+      USING ERRCODE = '42501';
+  END IF;
   IF length(btrim(COALESCE(_comentario, ''))) = 0 THEN
     RAISE EXCEPTION 'Comentário vazio.';
+  END IF;
+  IF length(btrim(COALESCE(_inputado_por, ''))) = 0 OR _data_input IS NULL THEN
+    RAISE EXCEPTION 'Informe quem imputou e a data.';
   END IF;
 
   UPDATE public.performance_goal_comments
      SET comentario = btrim(_comentario),
          contexto = _contexto,
+         inputado_por = btrim(_inputado_por),
+         data_input = _data_input,
          edited_at = now(),
          edited_by = _uid,
          edited_by_name = public.performance_goal_comment_author(_uid),
          edicoes = edicoes || jsonb_build_array(jsonb_build_object(
            'comentario', _cur.comentario,
            'contexto', _cur.contexto,
+           'inputado_por', _cur.inputado_por,
+           'data_input', _cur.data_input,
            'substituido_em', now(),
            'editado_por', _uid))
    WHERE id = _id
@@ -151,8 +178,8 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION public.get_performance_goal_comments(uuid) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.set_performance_goal_comment(uuid, text, text, text) FROM PUBLIC, anon;
-REVOKE ALL ON FUNCTION public.edit_performance_goal_comment(uuid, text, text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.set_performance_goal_comment(uuid, text, text, text, text, date) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.edit_performance_goal_comment(uuid, text, text, text, date) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_performance_goal_comments(uuid) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.set_performance_goal_comment(uuid, text, text, text) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.edit_performance_goal_comment(uuid, text, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.set_performance_goal_comment(uuid, text, text, text, text, date) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.edit_performance_goal_comment(uuid, text, text, text, date) TO authenticated;
