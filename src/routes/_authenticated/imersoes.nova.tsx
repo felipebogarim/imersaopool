@@ -18,7 +18,7 @@ import { ArrowLeft, Check, ChevronsUpDown } from "lucide-react";
 import { getLatestPerformanceVersion } from "@/lib/performance-periods";
 
 import { buildImmersionSubject, defaultPartnerKindForPerfil } from "@/lib/immersion-subject";
-import { PARTNER_KIND_LABELS, type PartnerKind } from "@/lib/visao-imersao-2-partner";
+import { IMMERSION_PARTNER_KINDS, PARTNER_KIND_LABELS } from "@/lib/visao-imersao-2-partner";
 
 const searchSchema = z.object({ client: z.string().optional() });
 
@@ -387,7 +387,7 @@ function NewImmersion() {
                     <Select value={form.partner_type} onValueChange={v => setForm(f => ({ ...f, partner_type: v }))}>
                       <SelectTrigger><SelectValue placeholder="Selecione o tipo" /></SelectTrigger>
                       <SelectContent>
-                        {(Object.keys(PARTNER_KIND_LABELS) as PartnerKind[]).map(k => (
+                        {IMMERSION_PARTNER_KINDS.map(k => (
                           <SelectItem key={k} value={k}>{PARTNER_KIND_LABELS[k]}</SelectItem>
                         ))}
                       </SelectContent>

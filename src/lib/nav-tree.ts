@@ -42,7 +42,8 @@ export const NAV_TREE: NavGroup[] = [
     key: "imersoes",
     label: "Imersões",
     children: [
-      { key: "inputs.imersoes", label: "Imersões em Campo", to: "/imersoes" },
+      // "Imersões em Campo" (inputs.imersoes, /imersoes) saiu do menu: o processo começa pela
+      // Visão Imersão 2. As rotas seguem existindo para consulta de dados legados.
       { key: "analises.visao-imersao-2", label: "Visão Imersões em Campo", to: "/visao-imersao-2" },
       {
         key: "analises.relatorios-executivos",

@@ -1,4 +1,8 @@
-import { PARTNER_KIND_LABELS, type PartnerKind } from "@/lib/visao-imersao-2-partner";
+import {
+  IMMERSION_PARTNER_KINDS,
+  PARTNER_KIND_LABELS,
+  type PartnerKind,
+} from "@/lib/visao-imersao-2-partner";
 
 /** Sujeito de uma imersão: cliente da base (`client_id`) ou parceiro especificador (`client_id` nulo). */
 export type ImmersionSubjectType = "client" | "partner";
@@ -25,7 +29,8 @@ export function defaultPartnerKindForPerfil(perfil: string): PartnerKind | "" {
 }
 
 export function partnerTypeLabel(imm: ImmersionSubjectFields): string {
-  if (imm.partner_type === "outro") return imm.partner_type_label?.trim() || PARTNER_KIND_LABELS.outro;
+  if (imm.partner_type === "outro")
+    return imm.partner_type_label?.trim() || PARTNER_KIND_LABELS.outro;
   return PARTNER_KIND_LABELS[imm.partner_type as PartnerKind] ?? "Parceiro";
 }
 
@@ -58,7 +63,9 @@ export function buildImmersionSubject(form: NewImmersionSubjectForm) {
   const name = form.partner_name?.trim();
   if (!name) throw new Error("Informe o nome do parceiro.");
   const kind = form.partner_type as PartnerKind;
-  if (!(kind in PARTNER_KIND_LABELS)) throw new Error("Informe o tipo de parceiro.");
+  if (!(IMMERSION_PARTNER_KINDS as string[]).includes(kind)) {
+    throw new Error("Informe o tipo de parceiro.");
+  }
   return {
     subject_type: "partner" as const,
     client_id: null,

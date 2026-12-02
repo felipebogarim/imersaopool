@@ -8,6 +8,10 @@ import {
   type V2Chapter,
 } from "@/lib/visao-imersao-2-import";
 import type { Immersion2Data } from "@/lib/visao-imersao-2-parser";
+import {
+  VisaoImersao2SubjectDialog,
+  type VisaoImersao2Subject,
+} from "./VisaoImersao2SubjectDialog";
 
 export type VisaoImersao2Import = {
   data: Immersion2Data;
@@ -15,6 +19,8 @@ export type VisaoImersao2Import = {
   arquivo: string;
   markdown: string;
   id?: string;
+  /** Representante + cliente (ou tipo não cadastrado) escolhidos antes do arquivo. */
+  subject?: VisaoImersao2Subject;
 };
 
 export function VisaoImersao2Importer({
@@ -27,7 +33,9 @@ export function VisaoImersao2Importer({
   label?: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const subjectRef = useRef<VisaoImersao2Subject | undefined>(undefined);
   const [loading, setLoading] = useState(false);
+  const [subjectOpen, setSubjectOpen] = useState(false);
 
   async function handleVisaoImersao2Upload(file: File) {
     setLoading(true);
@@ -39,9 +47,12 @@ export function VisaoImersao2Importer({
         chapters: extractEditorialChapters(markdown),
         arquivo: file.name,
         markdown,
+        subject: subjectRef.current,
       });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Arquivo incompatível com Visão Imersão 2.");
+      toast.error(
+        error instanceof Error ? error.message : "Arquivo incompatível com Visão Imersão 2.",
+      );
     } finally {
       setLoading(false);
       if (inputRef.current) inputRef.current.value = "";
@@ -50,10 +61,23 @@ export function VisaoImersao2Importer({
 
   return (
     <>
-      <Button variant={variant} onClick={() => inputRef.current?.click()} disabled={loading}>
-        {loading ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <FileUp className="mr-1 h-4 w-4" />}
+      <Button variant={variant} onClick={() => setSubjectOpen(true)} disabled={loading}>
+        {loading ? (
+          <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+        ) : (
+          <FileUp className="mr-1 h-4 w-4" />
+        )}
         {label}
       </Button>
+      <VisaoImersao2SubjectDialog
+        open={subjectOpen}
+        onOpenChange={setSubjectOpen}
+        onConfirm={(subject) => {
+          subjectRef.current = subject;
+          setSubjectOpen(false);
+          inputRef.current?.click();
+        }}
+      />
       <input
         ref={inputRef}
         type="file"

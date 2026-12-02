@@ -336,13 +336,33 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
     if (!preview) return;
     try {
       buildVisaoImersao2ViewModel(preview.data, preview.chapters);
-      if (!avulso) {
+      let next = preview;
+      const subject = preview.subject;
+      if (subject) {
+        // Vínculo escolhido na abertura (representante + cliente ou tipo não cadastrado)
+        // prevalece sobre a busca automática pelo nome do arquivo.
+        const clientId = subject.client?.id;
+        next = {
+          ...preview,
+          data: {
+            ...preview.data,
+            resolved_client_id: clientId,
+            client: {
+              ...preview.data.client,
+              representative: preview.data.client.representative || subject.representative.nome,
+              resolved_client_id: clientId,
+            },
+          },
+        };
+        setPartner(subject.partner);
+        setPartnerAsked(true);
+      } else if (!avulso) {
         // Arquivo de parceiro (sem bloco de cliente) já entra marcado como parceiro.
         const fromFile = coercePartner((preview.data as any).partner);
         setPartner(fromFile);
         setPartnerAsked(Boolean(fromFile));
       }
-      setAvulso(preview);
+      setAvulso(next);
       setDataManual(null);
       setDirty(true);
       setPreview(null);
@@ -402,6 +422,7 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
           },
           resolved_client_id: resolvedId,
           partner: partner ?? undefined,
+          representative: avulso.subject?.representative,
         } as any,
         company_id: profile.company_id,
         created_by: userId,
