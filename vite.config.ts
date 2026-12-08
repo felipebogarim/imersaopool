@@ -27,6 +27,9 @@ export default defineConfig({
         "entities/lib/decode.js": path.resolve(__dirname, "node_modules/entities/lib/decode.js"),
         "entities/lib/encode.js": path.resolve(__dirname, "node_modules/entities/lib/encode.js"),
         entities: path.resolve(__dirname, "node_modules/entities"),
+        // @simplewebauthn/server → @peculiar/* → tslib: a entrada "node" do tslib quebra no
+        // bundle do Cloudflare Worker ("Cannot destructure property '__extends'"). Usa o ESM puro.
+        tslib: path.resolve(__dirname, "node_modules/tslib/tslib.es6.mjs"),
       },
     },
   },
