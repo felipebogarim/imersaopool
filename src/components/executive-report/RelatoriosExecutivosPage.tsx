@@ -354,19 +354,11 @@ export function RelatoriosExecutivosPage() {
                               <CheckCircle2 className="mr-1 h-3 w-3 inline text-emerald-600" />
                               Fechado{exec?.current_version ? ` · v${exec.current_version}` : ""}
                             </Badge>
-                          ) : isReview ? (
-                            <Badge
-                              variant="outline"
-                              className="border-amber-500/50 bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 text-[10px]"
-                            >
-                              <Clock className="mr-1 h-3 w-3 inline text-amber-600" />
-                              Em revisão
-                            </Badge>
-                          ) : (
+                          ) : !isReview ? (
                             <Badge variant="outline" className="text-muted-foreground text-[10px] border-dashed">
                               Pendente estruturação
                             </Badge>
-                          )}
+                          ) : null}
                         </div>
 
                         <p className="truncate text-xs text-muted-foreground">
