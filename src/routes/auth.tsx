@@ -1,5 +1,11 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  browserSupportsWebAuthn,
+  browserSupportsWebAuthnAutofill,
+  startAuthentication,
+  WebAuthnAbortService,
+} from "@simplewebauthn/browser";
 import { supabase } from "@/integrations/supabase/client";
 import { lovable } from "@/integrations/lovable/index";
 import { BrandLogo, PoolFlowLogo } from "@/components/Brand";
@@ -9,7 +15,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { Fingerprint, Loader2 } from "lucide-react";
+import {
+  clearLastPasskeyEmail,
+  clearPasswordLoginInSession,
+  getLastPasskeyEmail,
+  markPasskeyDeviceLinked,
+  markPasswordLoginInSession,
+  passkeyRequest,
+  translateWebAuthnError,
+} from "@/lib/passkeys/client";
 import { clearAuthGateCache } from "@/lib/auth-gate";
 import { purgeAppCaches } from "@/lib/app-refresh";
 import { firstAccessDestination } from "@/lib/first-access-redirect";
@@ -57,6 +72,116 @@ function AuthPage() {
   const [preparingAccess, setPreparingAccess] = useState(primeiro || conviteRep);
   const [requestingRecovery, setRequestingRecovery] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [passkeySupported, setPasskeySupported] = useState<boolean | null>(null);
+  const [biometryLoading, setBiometryLoading] = useState(false);
+  const conditionalAttempt = useRef(0);
+  // Biometria só no login comum: convites e primeiro acesso seguem com senha.
+  const biometryAllowed = !primeiro && !conviteRep;
+
+  const completeOtpLogin = useCallback(
+    async (tokenHash: string, rememberedEmail?: string) => {
+      clearAuthGateCache();
+      const { data: otpData, error } = await supabase.auth.verifyOtp({
+        token_hash: tokenHash,
+        type: "magiclink",
+      });
+      if (error) throw error;
+      if (otpData?.user?.id) {
+        markPasskeyDeviceLinked(otpData.user.id, rememberedEmail || otpData.user.email);
+        clearPasswordLoginInSession(otpData.user.id);
+      }
+      toast.success("Bem-vindo!");
+      if (next) {
+        window.location.replace(firstAccessDestination(next));
+        return;
+      }
+      void navigate({ to: "/home", replace: true });
+    },
+    [navigate, next],
+  );
+
+  async function signInWithBiometry() {
+    const typedEmail = email.trim().toLowerCase();
+    const rememberedEmail = typedEmail ? "" : getLastPasskeyEmail();
+    const effectiveEmail = typedEmail || rememberedEmail;
+    if (!effectiveEmail) {
+      toast.error(
+        "Informe seu e-mail para entrar com biometria, ou entre com a senha e ative a biometria após o login.",
+      );
+      return;
+    }
+    if (!typedEmail) setEmail(rememberedEmail);
+    setBiometryLoading(true);
+    try {
+      const init = await passkeyRequest<{
+        available: boolean;
+        options: Parameters<typeof startAuthentication>[0]["optionsJSON"] | null;
+        flowId: string | null;
+      }>({ action: "authentication-options", email: effectiveEmail });
+      if (!init.available || !init.options || !init.flowId) {
+        if (!typedEmail) clearLastPasskeyEmail();
+        toast.error(
+          "Nenhuma biometria ativada para este e-mail neste dispositivo. Entre com a senha e ative a biometria após o login.",
+        );
+        return;
+      }
+      const response = await startAuthentication({ optionsJSON: init.options });
+      const { tokenHash } = await passkeyRequest<{ tokenHash: string }>({
+        action: "authentication-verify",
+        flowId: init.flowId,
+        response,
+        email: effectiveEmail,
+      });
+      await completeOtpLogin(tokenHash, effectiveEmail);
+    } catch (error) {
+      toast.error(translateWebAuthnError(error, "login"));
+    } finally {
+      setBiometryLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    setPasskeySupported(browserSupportsWebAuthn());
+  }, []);
+
+  // Preenchimento automático do navegador (conditional UI): opcional; o botão continua disponível.
+  useEffect(() => {
+    if (!biometryAllowed || !passkeySupported) {
+      WebAuthnAbortService.cancelCeremony();
+      return;
+    }
+    let stopped = false;
+    const attemptId = ++conditionalAttempt.current;
+    void browserSupportsWebAuthnAutofill()
+      .then(async (supported) => {
+        if (stopped || !supported) return;
+        try {
+          const init = await passkeyRequest<{
+            options: Parameters<typeof startAuthentication>[0]["optionsJSON"] | null;
+            flowId: string | null;
+          }>({ action: "authentication-options" });
+          if (!init.options || !init.flowId) return;
+          const response = await startAuthentication({
+            optionsJSON: init.options,
+            useBrowserAutofill: true,
+          });
+          if (stopped || conditionalAttempt.current !== attemptId) return;
+          const { tokenHash } = await passkeyRequest<{ tokenHash: string }>({
+            action: "authentication-verify",
+            flowId: init.flowId,
+            response,
+          });
+          await completeOtpLogin(tokenHash);
+        } catch {
+          // Opcional: falhas silenciosas, o login por senha e o botão seguem disponíveis.
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      stopped = true;
+      WebAuthnAbortService.cancelCeremony();
+    };
+  }, [biometryAllowed, completeOtpLogin, passkeySupported]);
 
   useEffect(() => {
     setMounted(true);
@@ -149,6 +274,7 @@ function AuthPage() {
         return;
       }
 
+      if (data.user?.id) markPasswordLoginInSession(data.user.id);
       toast.success("Bem-vindo!");
       setLoading(false);
       if (next) {
@@ -302,7 +428,7 @@ function AuthPage() {
                 <Label>E-mail</Label>
                 <Input
                   type="email"
-                  autoComplete="username"
+                  autoComplete={biometryAllowed ? "username webauthn" : "username"}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   disabled={loading || preparingAccess || (conviteRep && Boolean(emailConvite))}
@@ -332,10 +458,32 @@ function AuthPage() {
                   {requestingRecovery ? "Enviando instruções…" : "Esqueci minha senha"}
                 </button>
               )}
-              <Button onClick={signIn} disabled={loading || preparingAccess} className="w-full">
+              <Button
+                onClick={signIn}
+                disabled={loading || preparingAccess || biometryLoading}
+                className="w-full"
+              >
                 {(loading || preparingAccess) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{" "}
                 Entrar
               </Button>
+              {biometryAllowed && passkeySupported !== false && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  onClick={() => void signInWithBiometry()}
+                  disabled={
+                    loading || preparingAccess || biometryLoading || passkeySupported === null
+                  }
+                >
+                  {biometryLoading ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Fingerprint className="mr-2 h-4 w-4" />
+                  )}
+                  {biometryLoading ? "Confirmando no dispositivo…" : "Entrar com biometria"}
+                </Button>
+              )}
             </TabsContent>
             {!conviteRep && (
               <TabsContent value="signup" className="space-y-3 mt-4">

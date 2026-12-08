@@ -10,15 +10,22 @@ import { Label } from "@/components/ui/label";
 import { Loader2, Save, KeyRound, UserCog, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import { purgeAppCaches } from "@/lib/app-refresh";
+import { PasskeySettings } from "@/components/auth/PasskeySettings";
 
 export const Route = createFileRoute("/_authenticated/perfil")({
   ssr: false,
   head: () => ({
     meta: [
       { title: "Meu perfil · PoolFlux" },
-      { name: "description", content: "Edite seus dados de perfil e atualize sua senha de acesso." },
+      {
+        name: "description",
+        content: "Edite seus dados de perfil e atualize sua senha de acesso.",
+      },
       { property: "og:title", content: "Meu perfil · PoolFlux" },
-      { property: "og:description", content: "Edite seus dados de perfil e atualize sua senha de acesso." },
+      {
+        property: "og:description",
+        content: "Edite seus dados de perfil e atualize sua senha de acesso.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -115,7 +122,6 @@ function PerfilPage() {
     window.location.href = "/auth";
   }
 
-
   return (
     <div>
       <div className="border-b border-border px-4 sm:px-8 py-6">
@@ -128,7 +134,10 @@ function PerfilPage() {
         </div>
       </div>
 
-      <PageHeader title="Dados e segurança" subtitle="Atualize seus dados pessoais e sua senha de acesso." />
+      <PageHeader
+        title="Dados e segurança"
+        subtitle="Atualize seus dados pessoais e sua senha de acesso."
+      />
 
       <div className="p-4 sm:p-8 space-y-6 max-w-2xl">
         <Card>
@@ -140,23 +149,32 @@ function PerfilPage() {
               <Label>Nome completo</Label>
               <Input
                 value={form.full_name}
-                onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))}
+                onChange={(e) => setForm((f) => ({ ...f, full_name: e.target.value }))}
                 disabled={isLoading}
               />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>Telefone</Label>
-                <Input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} />
+                <Input
+                  value={form.phone}
+                  onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
+                />
               </div>
               <div className="space-y-1.5">
                 <Label>Cargo</Label>
-                <Input value={form.cargo} onChange={e => setForm(f => ({ ...f, cargo: e.target.value }))} />
+                <Input
+                  value={form.cargo}
+                  onChange={(e) => setForm((f) => ({ ...f, cargo: e.target.value }))}
+                />
               </div>
             </div>
             <div className="space-y-1.5">
               <Label>Região</Label>
-              <Input value={form.regiao} onChange={e => setForm(f => ({ ...f, regiao: e.target.value }))} />
+              <Input
+                value={form.regiao}
+                onChange={(e) => setForm((f) => ({ ...f, regiao: e.target.value }))}
+              />
             </div>
             <div className="space-y-1.5">
               <Label>E-mail</Label>
@@ -166,7 +184,11 @@ function PerfilPage() {
               </p>
             </div>
             <Button onClick={salvarPerfil} disabled={savingProfile || isLoading}>
-              {savingProfile ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              {savingProfile ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Save className="h-4 w-4" />
+              )}
               Salvar perfil
             </Button>
           </CardContent>
@@ -179,37 +201,50 @@ function PerfilPage() {
           <CardContent className="space-y-4">
             <div className="space-y-1.5">
               <Label>Nova senha</Label>
-              <Input type="password" value={pw} onChange={e => setPw(e.target.value)} autoComplete="new-password" />
+              <Input
+                type="password"
+                value={pw}
+                onChange={(e) => setPw(e.target.value)}
+                autoComplete="new-password"
+              />
               <p className="text-xs text-muted-foreground">
                 Mínimo de 8 caracteres, com letras, números e símbolos.
               </p>
             </div>
             <div className="space-y-1.5">
               <Label>Confirmar nova senha</Label>
-              <Input type="password" value={pw2} onChange={e => setPw2(e.target.value)} autoComplete="new-password" />
+              <Input
+                type="password"
+                value={pw2}
+                onChange={(e) => setPw2(e.target.value)}
+                autoComplete="new-password"
+              />
             </div>
             <Button onClick={salvarSenha} disabled={savingPw || !pw || !pw2}>
-              {savingPw ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+              {savingPw ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <KeyRound className="h-4 w-4" />
+              )}
               Atualizar senha
             </Button>
           </CardContent>
         </Card>
+
+        <PasskeySettings />
 
         <Card>
           <CardHeader>
             <CardTitle>Sessão</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              Encerre sua sessão neste dispositivo.
-            </p>
+            <p className="text-sm text-muted-foreground">Encerre sua sessão neste dispositivo.</p>
             <Button variant="destructive" onClick={sair}>
               <LogOut className="h-4 w-4" /> Sair
             </Button>
           </CardContent>
         </Card>
       </div>
-
     </div>
   );
 }

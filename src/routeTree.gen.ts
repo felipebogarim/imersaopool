@@ -125,6 +125,7 @@ import { Route as ApiPublicBackupCodigoRouteImport } from './routes/api/public/b
 import { Route as ApiPublicBackupDownloadRouteImport } from './routes/api/public/backup-download'
 import { Route as ApiPublicBackupRunRouteImport } from './routes/api/public/backup-run'
 import { Route as ApiPublicBackupToDriveRouteImport } from './routes/api/public/backup-to-drive'
+import { Route as ApiPublicPasskeysRouteImport } from './routes/api/public/passkeys'
 import { Route as LovableEmailSuppressionRouteImport } from './routes/lovable/email/suppression'
 import { Route as PortalRepMetasRowIdRouteImport } from './routes/portal-rep_.metas.$rowId'
 import { Route as SolicitacoesAcaoTokenRouteImport } from './routes/solicitacoes.acao.$token'
@@ -794,6 +795,11 @@ const ApiPublicBackupToDriveRoute = ApiPublicBackupToDriveRouteImport.update({
   path: '/api/public/backup-to-drive',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicPasskeysRoute = ApiPublicPasskeysRouteImport.update({
+  id: '/api/public/passkeys',
+  path: '/api/public/passkeys',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LovableEmailSuppressionRoute = LovableEmailSuppressionRouteImport.update({
   id: '/lovable/email/suppression',
   path: '/lovable/email/suppression',
@@ -1072,6 +1078,7 @@ export interface FileRoutesByFullPath {
   '/api/public/backup-download': typeof ApiPublicBackupDownloadRoute
   '/api/public/backup-run': typeof ApiPublicBackupRunRoute
   '/api/public/backup-to-drive': typeof ApiPublicBackupToDriveRoute
+  '/api/public/passkeys': typeof ApiPublicPasskeysRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/portal-rep/metas/$rowId': typeof PortalRepMetasRowIdRoute
   '/solicitacoes/acao/$token': typeof SolicitacoesAcaoTokenRoute
@@ -1217,6 +1224,7 @@ export interface FileRoutesByTo {
   '/api/public/backup-download': typeof ApiPublicBackupDownloadRoute
   '/api/public/backup-run': typeof ApiPublicBackupRunRoute
   '/api/public/backup-to-drive': typeof ApiPublicBackupToDriveRoute
+  '/api/public/passkeys': typeof ApiPublicPasskeysRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/portal-rep/metas/$rowId': typeof PortalRepMetasRowIdRoute
   '/solicitacoes/acao/$token': typeof SolicitacoesAcaoTokenRoute
@@ -1366,6 +1374,7 @@ export interface FileRoutesById {
   '/api/public/backup-download': typeof ApiPublicBackupDownloadRoute
   '/api/public/backup-run': typeof ApiPublicBackupRunRoute
   '/api/public/backup-to-drive': typeof ApiPublicBackupToDriveRoute
+  '/api/public/passkeys': typeof ApiPublicPasskeysRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/portal-rep_/metas/$rowId': typeof PortalRepMetasRowIdRoute
   '/solicitacoes/acao/$token': typeof SolicitacoesAcaoTokenRoute
@@ -1515,6 +1524,7 @@ export interface FileRouteTypes {
     | '/api/public/backup-download'
     | '/api/public/backup-run'
     | '/api/public/backup-to-drive'
+    | '/api/public/passkeys'
     | '/lovable/email/suppression'
     | '/portal-rep/metas/$rowId'
     | '/solicitacoes/acao/$token'
@@ -1660,6 +1670,7 @@ export interface FileRouteTypes {
     | '/api/public/backup-download'
     | '/api/public/backup-run'
     | '/api/public/backup-to-drive'
+    | '/api/public/passkeys'
     | '/lovable/email/suppression'
     | '/portal-rep/metas/$rowId'
     | '/solicitacoes/acao/$token'
@@ -1808,6 +1819,7 @@ export interface FileRouteTypes {
     | '/api/public/backup-download'
     | '/api/public/backup-run'
     | '/api/public/backup-to-drive'
+    | '/api/public/passkeys'
     | '/lovable/email/suppression'
     | '/portal-rep_/metas/$rowId'
     | '/solicitacoes/acao/$token'
@@ -1886,6 +1898,7 @@ export interface RootRouteChildren {
   ApiPublicBackupDownloadRoute: typeof ApiPublicBackupDownloadRoute
   ApiPublicBackupRunRoute: typeof ApiPublicBackupRunRoute
   ApiPublicBackupToDriveRoute: typeof ApiPublicBackupToDriveRoute
+  ApiPublicPasskeysRoute: typeof ApiPublicPasskeysRoute
   LovableEmailSuppressionRoute: typeof LovableEmailSuppressionRoute
   PortalRepMetasRowIdRoute: typeof PortalRepMetasRowIdRoute
   SolicitacoesAcaoTokenRoute: typeof SolicitacoesAcaoTokenRoute
@@ -2718,6 +2731,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicBackupToDriveRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/passkeys': {
+      id: '/api/public/passkeys'
+      path: '/api/public/passkeys'
+      fullPath: '/api/public/passkeys'
+      preLoaderRoute: typeof ApiPublicPasskeysRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/lovable/email/suppression': {
       id: '/lovable/email/suppression'
       path: '/lovable/email/suppression'
@@ -3254,6 +3274,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicBackupDownloadRoute: ApiPublicBackupDownloadRoute,
   ApiPublicBackupRunRoute: ApiPublicBackupRunRoute,
   ApiPublicBackupToDriveRoute: ApiPublicBackupToDriveRoute,
+  ApiPublicPasskeysRoute: ApiPublicPasskeysRoute,
   LovableEmailSuppressionRoute: LovableEmailSuppressionRoute,
   PortalRepMetasRowIdRoute: PortalRepMetasRowIdRoute,
   SolicitacoesAcaoTokenRoute: SolicitacoesAcaoTokenRoute,
@@ -3278,6 +3299,7 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
 
 import type { getRouter } from './router.tsx'
 import type { startInstance } from './start.ts'
