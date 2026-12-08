@@ -1,6 +1,6 @@
 import { Link, useRouterState, useNavigate } from "@tanstack/react-router";
 import { BarChart3, Users, Briefcase, Tag, UserCog, LogOut, FileSearch, TrendingUp, Building2, MessageSquare, Repeat, Shield, ShieldCheck, Database, Package, ChevronDown, Inbox, BookOpen, Lightbulb, Sparkles, ListChecks, HardDriveDownload, FileText, ScrollText, KeyRound, LineChart, Wrench, Menu, X, Lock, User, RefreshCw, LayoutGrid, CalendarDays, FileClock, Kanban } from "lucide-react";
-import { useState, useEffect, type ReactNode } from "react";
+import { Fragment, useState, useEffect, type ReactNode } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -96,7 +96,10 @@ function isChildActive(pathname: string, to: string) {
   );
 }
 
-/** Top-level single link (Home, BI Diretor…): plain row with icon, like "Início" in the reference. */
+// Azul neon do menu (sobre o fundo preto). Classes literais para o Tailwind encontrar.
+const NEON_ICON = "text-sky-400 drop-shadow-[0_0_6px_rgba(56,189,248,0.55)]";
+
+/** Top-level single link (Home, BI Diretor…): plain row with neon icon. */
 function NavItem({ to, label, Icon, active }: { to: string; label: string; Icon: typeof BarChart3; active: boolean }) {
   return (
     <Link
@@ -106,17 +109,17 @@ function NavItem({ to, label, Icon, active }: { to: string; label: string; Icon:
       className={cn(
         "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
         active
-          ? "bg-sky-100 font-semibold text-slate-900"
-          : "text-white/80 hover:bg-white/10 hover:text-white"
+          ? "font-semibold text-sky-300 group-hover/sidebar:bg-sky-400/15 group-data-[mobile-open=true]/sidebar:bg-sky-400/15"
+          : "text-sky-200/80 hover:bg-white/10 hover:text-sky-300"
       )}
     >
-      <Icon className={cn("h-4 w-4 shrink-0", active && "text-sky-700")} />
+      <Icon className={cn("h-4 w-4 shrink-0", NEON_ICON, active && "text-sky-300")} />
       <span className={LBL}>{label}</span>
     </Link>
   );
 }
 
-/** Sub-item inside a chapter card: timeline dot + label; active = light blue fill and side bar. */
+/** Sub-item inside a chapter block: timeline dot + label; active = neon fill and side bar. */
 function NavSubItem({
   label,
   active,
@@ -131,14 +134,17 @@ function NavSubItem({
   const cls = cn(
     "group/sub relative flex w-full items-center rounded-lg py-1.5 pl-7 pr-2 text-left text-[13px] leading-snug transition-colors",
     active
-      ? "bg-white/80 font-semibold text-slate-900"
-      : "font-normal text-slate-600 hover:bg-white/50 hover:text-slate-900"
+      ? "bg-sky-400/15 font-semibold text-sky-300"
+      : "font-normal text-sky-100/65 hover:bg-white/10 hover:text-sky-300"
   );
   const inner = (
     <>
-      {/* Barra lateral do capítulo ativo, na borda esquerda do card */}
+      {/* Barra lateral do capítulo ativo, na borda esquerda do bloco */}
       {active && (
-        <span aria-hidden className="absolute -left-2 top-1 bottom-1 w-[3px] rounded-r-full bg-sky-600" />
+        <span
+          aria-hidden
+          className="absolute -left-2 top-1 bottom-1 w-[3px] rounded-r-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)]"
+        />
       )}
       {/* Ponto da linha do tempo */}
       <span
@@ -146,8 +152,8 @@ function NavSubItem({
         className={cn(
           "absolute left-[11px] top-1/2 h-2 w-2 -translate-y-1/2 rounded-full",
           active
-            ? "bg-sky-600 ring-2 ring-sky-600/25"
-            : "border border-slate-400 bg-sky-50 group-hover/sub:border-sky-600"
+            ? "bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.9)]"
+            : "border border-sky-200/50 bg-black group-hover/sub:border-sky-400"
         )}
       />
       <span className="truncate">{label}</span>
@@ -164,7 +170,10 @@ function NavSubItem({
   );
 }
 
-/** Chapter card: icon badge, title, chevron; sub-items connected by a thin vertical line. */
+/**
+ * Chapter block. Recolhido: só o ícone neon (sem bloco). Aberto: bloco branco a 10% de opacidade,
+ * título neon, seta e subitens ligados por uma linha vertical fina.
+ */
 function NavGroupBlock({
   group,
   pathname,
@@ -185,8 +194,11 @@ function NavGroupBlock({
   return (
     <div
       className={cn(
-        "relative rounded-xl border bg-sky-100 shadow-[0_1px_2px_rgba(0,0,0,0.25)] transition-colors",
-        hasActive ? "border-sky-400" : "border-sky-200"
+        "relative rounded-xl border border-transparent transition-colors",
+        "group-hover/sidebar:bg-white/10 group-data-[mobile-open=true]/sidebar:bg-white/10",
+        hasActive
+          ? "group-hover/sidebar:border-sky-400/50 group-data-[mobile-open=true]/sidebar:border-sky-400/50"
+          : "group-hover/sidebar:border-white/10 group-data-[mobile-open=true]/sidebar:border-white/10"
       )}
     >
       <button
@@ -194,22 +206,22 @@ function NavGroupBlock({
         onClick={() => setOpen((o) => !o)}
         title={group.label}
         aria-expanded={open}
-        className="flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left transition-colors hover:bg-white/40"
+        className="flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left transition-colors hover:bg-white/10"
       >
         <span
           className={cn(
             "flex h-7 w-7 shrink-0 items-center justify-center rounded-md",
-            hasActive ? "bg-white text-sky-700" : "bg-white/70 text-sky-700/80"
+            hasActive && "bg-sky-400/15"
           )}
         >
-          <Icon className="h-4 w-4" />
+          <Icon className={cn("h-4 w-4", NEON_ICON, hasActive && "text-sky-300")} />
         </span>
-        <span className={cn("flex-1 truncate text-sm font-semibold text-slate-900", LBL)}>
+        <span className={cn("flex-1 truncate text-sm font-semibold text-sky-300", LBL)}>
           {group.label}
         </span>
         <ChevronDown
           className={cn(
-            "mr-1 h-4 w-4 shrink-0 text-slate-500 transition-transform duration-200",
+            "mr-1 h-4 w-4 shrink-0 text-sky-300/70 transition-transform duration-200",
             open && "rotate-180",
             ONLY_EXPANDED
           )}
@@ -218,7 +230,7 @@ function NavGroupBlock({
       {open && (
         <div className={cn("relative px-2 pb-2", ONLY_EXPANDED_BLOCK)}>
           {/* Linha vertical que conecta os subitens */}
-          <span aria-hidden className="absolute left-[23px] top-3 bottom-5 w-px bg-slate-300" />
+          <span aria-hidden className="absolute left-[23px] top-3 bottom-5 w-px bg-sky-200/25" />
           <div className="relative space-y-0.5">
             {visibleChildren.map((item) => (
               <NavSubItem
@@ -442,7 +454,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                     active={pathname === group.to || pathname.startsWith(group.to + "/")}
                   />
                 ) : (
-                  <NavGroupBlock key={group.key} group={group} pathname={pathname} visibleChildren={children} />
+                  <Fragment key={group.key}>
+                    {/* Linha entre capítulos */}
+                    <div aria-hidden className="mx-1 h-px bg-white/10" />
+                    <NavGroupBlock group={group} pathname={pathname} visibleChildren={children} />
+                  </Fragment>
                 )
               )}
             </>
