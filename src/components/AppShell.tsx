@@ -1,5 +1,5 @@
 import { Link, useRouterState, useNavigate } from "@tanstack/react-router";
-import { BarChart3, Users, Briefcase, Tag, UserCog, LogOut, FileSearch, TrendingUp, Building2, MessageSquare, Repeat, Shield, ShieldCheck, Database, Package, ChevronDown, ChevronRight, Inbox, BookOpen, Lightbulb, Sparkles, ListChecks, HardDriveDownload, FileText, ScrollText, KeyRound, LineChart, Wrench, Menu, X, Lock, User, RefreshCw, LayoutGrid, CalendarDays, FileClock, Kanban } from "lucide-react";
+import { BarChart3, Users, Briefcase, Tag, UserCog, LogOut, FileSearch, TrendingUp, Building2, MessageSquare, Repeat, Shield, ShieldCheck, Database, Package, ChevronDown, Inbox, BookOpen, Lightbulb, Sparkles, ListChecks, HardDriveDownload, FileText, ScrollText, KeyRound, LineChart, Wrench, Menu, X, Lock, User, RefreshCw, LayoutGrid, CalendarDays, FileClock, Kanban } from "lucide-react";
 import { useState, useEffect, type ReactNode } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -86,69 +86,158 @@ const LBL = "hidden group-hover/sidebar:inline group-data-[mobile-open=true]/sid
 // Chevron / secondary UI: only when expanded (hover or mobile-open).
 const ONLY_EXPANDED = "hidden group-hover/sidebar:flex group-data-[mobile-open=true]/sidebar:flex";
 
+// Expanded-only block content (sub-items): hidden on the collapsed desktop rail.
+const ONLY_EXPANDED_BLOCK = "hidden group-hover/sidebar:block group-data-[mobile-open=true]/sidebar:block";
+
+function isChildActive(pathname: string, to: string) {
+  return (
+    pathname === to ||
+    (to !== "/representantes" && to !== "/clientes" && pathname.startsWith(to + "/"))
+  );
+}
+
+/** Top-level single link (Home, BI Diretor…): plain row with icon, like "Início" in the reference. */
 function NavItem({ to, label, Icon, active }: { to: string; label: string; Icon: typeof BarChart3; active: boolean }) {
   return (
     <Link
       to={to}
       title={label}
+      aria-current={active ? "page" : undefined}
       className={cn(
-        "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition",
+        "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
         active
-          ? "bg-sidebar-accent text-sidebar-accent-foreground border-l-2 border-primary"
-          : "text-sidebar-foreground hover:bg-sidebar-accent/50"
+          ? "bg-primary/10 font-semibold text-foreground"
+          : "text-sidebar-foreground hover:bg-white/60 dark:hover:bg-card/60"
       )}
     >
-      <Icon className="h-4 w-4 shrink-0" />
+      <Icon className={cn("h-4 w-4 shrink-0", active && "text-primary")} />
       <span className={LBL}>{label}</span>
     </Link>
   );
 }
 
+/** Sub-item inside a chapter card: timeline dot + label; active = light blue fill and side bar. */
+function NavSubItem({
+  label,
+  active,
+  to,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  to?: string;
+  onClick?: () => void;
+}) {
+  const cls = cn(
+    "group/sub relative flex w-full items-center rounded-lg py-1.5 pl-7 pr-2 text-left text-[13px] leading-snug transition-colors",
+    active
+      ? "bg-primary/10 font-semibold text-foreground"
+      : "font-normal text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+  );
+  const inner = (
+    <>
+      {/* Barra lateral do capítulo ativo, na borda esquerda do card */}
+      {active && (
+        <span aria-hidden className="absolute -left-2 top-1 bottom-1 w-[3px] rounded-r-full bg-primary" />
+      )}
+      {/* Ponto da linha do tempo */}
+      <span
+        aria-hidden
+        className={cn(
+          "absolute left-[11px] top-1/2 h-2 w-2 -translate-y-1/2 rounded-full",
+          active
+            ? "bg-primary ring-2 ring-primary/20"
+            : "border border-muted-foreground/45 bg-white group-hover/sub:border-primary/60 dark:bg-card"
+        )}
+      />
+      <span className="truncate">{label}</span>
+    </>
+  );
+  return to ? (
+    <Link to={to} title={label} aria-current={active ? "page" : undefined} className={cls}>
+      {inner}
+    </Link>
+  ) : (
+    <button type="button" title={label} onClick={onClick} className={cls}>
+      {inner}
+    </button>
+  );
+}
+
+/** Chapter card: numbered badge, title, chevron; sub-items connected by a thin vertical line. */
 function NavGroupBlock({
   group,
   pathname,
   visibleChildren,
+  number,
 }: {
   group: NavGroup;
   pathname: string;
   visibleChildren: NavGroup["children"];
+  number: number;
 }) {
-  const Icon = ICONS[group.key] ?? Database;
-  const [open, setOpen] = useState(() => visibleChildren.some(c => pathname === c.to || pathname.startsWith(c.to + "/")));
+  const hasActive = visibleChildren.some((c) => isChildActive(pathname, c.to));
+  const [open, setOpen] = useState(hasActive);
+  // Navegou para um item deste capítulo: garante que ele fique expandido.
+  useEffect(() => {
+    if (hasActive) setOpen(true);
+  }, [hasActive]);
+  const num = String(number).padStart(2, "0");
+
   return (
-    <div className="pt-2">
+    <div
+      className={cn(
+        "relative rounded-xl border bg-white shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition-colors dark:bg-card",
+        hasActive ? "border-primary/35" : "border-sidebar-border/70"
+      )}
+    >
       <button
         type="button"
-        onClick={() => setOpen(o => !o)}
+        onClick={() => setOpen((o) => !o)}
         title={group.label}
-        className="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent/50 transition"
+        aria-expanded={open}
+        className="flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left transition-colors hover:bg-muted/40"
       >
-        <Icon className="h-4 w-4 shrink-0" />
-        <span className={cn("flex-1 text-left", LBL)}>{group.label}</span>
-        {open ? <ChevronDown className={cn("h-3.5 w-3.5", ONLY_EXPANDED)} /> : <ChevronRight className={cn("h-3.5 w-3.5", ONLY_EXPANDED)} />}
+        <span
+          className={cn(
+            "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold tabular-nums",
+            hasActive ? "bg-primary/15 text-primary" : "bg-primary/10 text-primary/80"
+          )}
+        >
+          {num}
+        </span>
+        <span className={cn("flex-1 truncate text-sm font-semibold text-foreground", LBL)}>
+          {group.label}
+        </span>
+        <ChevronDown
+          className={cn(
+            "mr-1 h-4 w-4 shrink-0 text-muted-foreground transition-transform duration-200",
+            open && "rotate-180",
+            ONLY_EXPANDED
+          )}
+        />
       </button>
       {open && (
-        <div className="mt-1 ml-3 pl-3 border-l border-sidebar-border space-y-1">
-          {visibleChildren.map(item => (
-            <NavItem
-              key={item.key}
-              to={item.to}
-              label={item.label}
-              Icon={ICONS[item.key] ?? Database}
-              active={pathname === item.to || (item.to !== "/representantes" && item.to !== "/clientes" && pathname.startsWith(item.to + "/"))}
-            />
-          ))}
-          {group.key === "ferramentas" && (
-            <button
-              type="button"
-              onClick={() => toast.info("Tabela de Preços", { description: "Área em construção." })}
-              title="Tabela de Preços"
-              className="w-full flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground hover:bg-sidebar-accent/50 transition text-left"
-            >
-              <Tag className="h-4 w-4 shrink-0" />
-              <span className={LBL}>Tabela de Preços</span>
-            </button>
-          )}
+        <div className={cn("relative px-2 pb-2", ONLY_EXPANDED_BLOCK)}>
+          {/* Linha vertical que conecta os subitens */}
+          <span aria-hidden className="absolute left-[23px] top-3 bottom-5 w-px bg-border" />
+          <div className="relative space-y-0.5">
+            {visibleChildren.map((item) => (
+              <NavSubItem
+                key={item.key}
+                to={item.to}
+                label={item.label}
+                active={isChildActive(pathname, item.to)}
+              />
+            ))}
+            {group.key === "ferramentas" && (
+              <NavSubItem
+                label="Tabela de Preços"
+                active={false}
+                onClick={() => toast.info("Tabela de Preços", { description: "Área em construção." })}
+              />
+            )}
+          </div>
         </div>
       )}
     </div>
@@ -319,9 +408,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         className={cn(
           "group/sidebar fixed inset-y-0 left-0 z-40 border-r border-sidebar-border bg-sidebar flex flex-col overflow-hidden transition-[width,transform] duration-200 ease-out",
           // Desktop: rail that expands on hover
-          "md:w-16 md:hover:w-60 md:translate-x-0",
+          "md:w-16 md:hover:w-72 md:translate-x-0",
           // Mobile: full drawer, off-canvas by default
-          mobileOpen ? "w-64 translate-x-0" : "w-16 -translate-x-full md:translate-x-0"
+          mobileOpen ? "w-72 translate-x-0" : "w-16 -translate-x-full md:translate-x-0"
         )}
       >
         <div className="p-3 border-b border-sidebar-border flex items-center gap-3 h-[73px]">
@@ -335,7 +424,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <p className={cn("text-[10px] uppercase tracking-widest text-muted-foreground", LBL)}>Imersões Comerciais</p>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto overflow-x-hidden">
+        <nav className="flex-1 p-3 space-y-2 overflow-y-auto overflow-x-hidden">
           {workspace?.isComercialOnly ? (
             <NavItem
               to="/admin/gerador-performance"
@@ -345,19 +434,28 @@ export function AppShell({ children }: { children: ReactNode }) {
             />
           ) : (
             <>
-              {visibleGroups.map(({ group, children }) =>
-                group.children.length === 0 && group.to ? (
-                  <NavItem
-                    key={group.key}
-                    to={group.to}
-                    label={group.label}
-                    Icon={ICONS[group.key] ?? Database}
-                    active={pathname === group.to || pathname.startsWith(group.to + "/")}
-                  />
-                ) : (
-                  <NavGroupBlock key={group.key} group={group} pathname={pathname} visibleChildren={children} />
-                )
-              )}
+              {(() => {
+                let chapter = 0;
+                return visibleGroups.map(({ group, children }) =>
+                  group.children.length === 0 && group.to ? (
+                    <NavItem
+                      key={group.key}
+                      to={group.to}
+                      label={group.label}
+                      Icon={ICONS[group.key] ?? Database}
+                      active={pathname === group.to || pathname.startsWith(group.to + "/")}
+                    />
+                  ) : (
+                    <NavGroupBlock
+                      key={group.key}
+                      group={group}
+                      pathname={pathname}
+                      visibleChildren={children}
+                      number={++chapter}
+                    />
+                  )
+                );
+              })()}
             </>
           )}
         </nav>
