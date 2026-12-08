@@ -178,17 +178,17 @@ function NavGroupBlock({
   group,
   pathname,
   visibleChildren,
+  open,
+  onToggle,
 }: {
   group: NavGroup;
   pathname: string;
   visibleChildren: NavGroup["children"];
+  /** Acordeão: só um capítulo aberto por vez (estado no AppShell). */
+  open: boolean;
+  onToggle: () => void;
 }) {
   const hasActive = visibleChildren.some((c) => isChildActive(pathname, c.to));
-  const [open, setOpen] = useState(hasActive);
-  // Navegou para um item deste capítulo: garante que ele fique expandido.
-  useEffect(() => {
-    if (hasActive) setOpen(true);
-  }, [hasActive]);
   const Icon = ICONS[group.key] ?? Database;
 
   return (
@@ -203,7 +203,7 @@ function NavGroupBlock({
     >
       <button
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={onToggle}
         title={group.label}
         aria-expanded={open}
         className="flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left transition-colors hover:bg-white/10"
@@ -386,6 +386,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     return { group: g, children };
   }).filter(Boolean) as { group: NavGroup; children: NavGroup["children"] }[];
 
+  // Menu em acordeão: abrir um capítulo recolhe o anterior. Abre o da página atual e o
+  // acompanha ao navegar para outro capítulo.
+  const activeGroupKey =
+    visibleGroups.find(({ children }) => children.some(c => isChildActive(pathname, c.to)))?.group.key ?? null;
+  const [openGroup, setOpenGroup] = useState<string | null>(activeGroupKey);
+  useEffect(() => {
+    if (activeGroupKey) setOpenGroup(activeGroupKey);
+  }, [activeGroupKey]);
+
   // Sem permissão na rota atual: prioriza Performance, senão a primeira área liberada
   const canPerformance = access.can("representantes") && access.can("representantes.performance");
   const firstAllowedTo = canPerformance
@@ -457,7 +466,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Fragment key={group.key}>
                     {/* Linha entre capítulos */}
                     <div aria-hidden className="mx-1 h-px bg-white/10" />
-                    <NavGroupBlock group={group} pathname={pathname} visibleChildren={children} />
+                    <NavGroupBlock
+                      group={group}
+                      pathname={pathname}
+                      visibleChildren={children}
+                      open={openGroup === group.key}
+                      onToggle={() => setOpenGroup(k => (k === group.key ? null : group.key))}
+                    />
                   </Fragment>
                 )
               )}
