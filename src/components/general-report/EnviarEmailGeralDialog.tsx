@@ -14,7 +14,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { supabase } from "@/integrations/supabase/client";
-import { EMAIL_RE, GRUPO_DIRETORIA } from "@/components/executive-report/EnviarEmailDialog";
+import {
+  checkTransactionalSendResponse,
+  EMAIL_RE,
+  GRUPO_DIRETORIA,
+} from "@/components/executive-report/EnviarEmailDialog";
 import type { GeneralReportContent } from "@/lib/general-report-lib";
 
 type Person = { id: string; name: string; email: string };
@@ -177,8 +181,7 @@ export function EnviarEmailGeralDialog({
       const { imageUrls, attachments } = await buildAssets();
       const { data: session } = await supabase.auth.getSession();
       const token = session.session?.access_token;
-      let failed = 0;
-      let lastError = "";
+      const errors: string[] = [];
       for (const to of recipients) {
         const res = await fetch("/lovable/email/transactional/send", {
           method: "POST",
@@ -204,13 +207,12 @@ export function EnviarEmailGeralDialog({
             },
           }),
         });
-        if (!res.ok) {
-          failed += 1;
-          lastError = `${res.status} ${await res.text().catch(() => "")}`.slice(0, 200);
-        }
+        const errMsg = await checkTransactionalSendResponse(res, to);
+        if (errMsg) errors.push(errMsg);
       }
-      if (failed) toast.error(`${failed} envio(s) falharam: ${lastError}`);
-      else {
+      if (errors.length) {
+        toast.error(`${errors.length} envio(s) falharam: ${errors.join("; ").slice(0, 300)}`);
+      } else {
         toast.success("Relatório enviado.");
         onOpenChange(false);
       }

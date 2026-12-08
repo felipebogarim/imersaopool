@@ -34,6 +34,29 @@ export const GRUPO_DIRETORIA = [
   "filipe@newline.ind.br",
   "felipe.borin@newline.ind.br",
 ];
+
+/** Interpreta a resposta de `/lovable/email/transactional/send`, incluindo supressão (HTTP 200 com `success: false`). */
+export async function checkTransactionalSendResponse(
+  res: Response,
+  recipient: string,
+): Promise<string | null> {
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    return `${recipient}: ${res.status} ${text}`.trim().slice(0, 300);
+  }
+  const body = (await res.json().catch(() => null)) as {
+    success?: boolean;
+    reason?: string;
+    error?: string;
+  } | null;
+  if (body && body.success === false) {
+    if (body.reason === "email_suppressed") {
+      return `${recipient}: e-mail suprimido (bounce ou descadastro)`;
+    }
+    return `${recipient}: ${String(body.error ?? body.reason ?? "falha no envio")}`.slice(0, 300);
+  }
+  return null;
+}
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const LINK_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 dias
 
@@ -272,8 +295,7 @@ export function EnviarEmailDialog({
       return;
     }
     setSending(true);
-    let failed = 0;
-    let lastError = "";
+    const errors: string[] = [];
     try {
       const attachments = await uploadFiles();
       const { data: session } = await supabase.auth.getSession();
@@ -301,21 +323,20 @@ export function EnviarEmailDialog({
             },
           }),
         });
-        if (!res.ok) {
-          failed += 1;
-          lastError = `${res.status} ${await res.text().catch(() => "")}`.slice(0, 300);
-        }
+        const errMsg = await checkTransactionalSendResponse(res, to);
+        if (errMsg) errors.push(errMsg);
       }
+      const errorSummary = errors.join("; ").slice(0, 300);
       if (attachPdf) exportExecutiveReportPdf(finalData);
       onSent({
         recipients,
         subject,
         attachPdf,
-        error: failed ? `${failed} envio(s) falharam: ${lastError}` : undefined,
+        error: errors.length ? `${errors.length} envio(s) falharam: ${errorSummary}` : undefined,
       });
-      if (failed) toast.error(`${failed} envio(s) falharam.`);
+      if (errors.length) toast.error(`${errors.length} envio(s) falharam: ${errorSummary}`);
       else toast.success("Relatório enviado.");
-      if (!failed) onOpenChange(false);
+      if (!errors.length) onOpenChange(false);
     } catch (err) {
       toast.error("Falha ao enviar o relatório.");
       onSent({ recipients, subject, attachPdf, error: String(err).slice(0, 300) });
