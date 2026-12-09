@@ -1,0 +1,12 @@
+# NÃO INSTALADO. Instalar só com autorização para ativar a sincronização em produção:
+#   cp newline-sync.service newline-sync.timer ~/.config/systemd/user/ && systemctl --user enable --now newline-sync.timer
+[Unit]
+Description=PoolFlux — sincronização Newline (execuções solicitadas + automática, se ligada)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/projetos/imersaopool/scripts/newline-sync
+ExecStart=/usr/bin/env node --import tsx sync.ts --once --auto
+TimeoutStartSec=1800
+NoNewPrivileges=true

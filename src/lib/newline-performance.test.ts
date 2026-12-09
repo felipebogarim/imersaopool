@@ -1,0 +1,189 @@
+import { describe, expect, it } from "vitest";
+import {
+  compararComBase,
+  modalidadeDaBase,
+  montarPerformanceNewline,
+  type BaseUpload,
+  type ClienteNL,
+  type ClientePF,
+} from "./newline-performance";
+
+const FAM = ["PERFIL", "PRO LAMP", "SISTEMAS E MÓDULOS"];
+const base: BaseUpload = {
+  id: "u1",
+  periodo_label: "Jan a Mar 2026",
+  periodo_inicio: "2026-01-01",
+  periodo_fim: "2026-03-31",
+  familias: FAM,
+  rows: [
+    {
+      razao_social: "ALFA LTDA",
+      categoria: "Gold",
+      ordem: 1,
+      metas: { PERFIL: 1000 },
+      media: { PERFIL: 300 },
+    },
+    {
+      razao_social: "GRUPO BETA",
+      categoria: "Gold",
+      ordem: 2,
+      metas: { PERFIL: 900 },
+      media: { PERFIL: 200 },
+    },
+    { razao_social: "GAMA", categoria: null, ordem: 3, metas: { PERFIL: 500 }, media: {} },
+  ],
+};
+const pf: ClientePF[] = [
+  { id: "a", razao_social: "ALFA LTDA", nome_fantasia: "ALFA", codigo_erp: "1" },
+  { id: "b1", razao_social: "GRUPO BETA", nome_fantasia: "BETA", codigo_erp: "2" },
+  { id: "g1", razao_social: "GAMA", nome_fantasia: null, codigo_erp: "4" },
+  { id: "g2", razao_social: "GAMA", nome_fantasia: null, codigo_erp: "5" },
+];
+const nl: ClienteNL[] = [
+  {
+    codigo: 1,
+    razao: "ALFA LTDA",
+    fantasia: "ALFA",
+    consolidador: 1,
+    consolidador_nome: "ALFA LTDA",
+    status: "A",
+    categoria: "Gold",
+  },
+  {
+    codigo: 2,
+    razao: "GRUPO BETA",
+    fantasia: "BETA",
+    consolidador: 2,
+    consolidador_nome: "GRUPO BETA",
+    status: "A",
+    categoria: "Gold",
+  },
+  {
+    codigo: 3,
+    razao: "BETA FILIAL",
+    fantasia: "BETA",
+    consolidador: 2,
+    consolidador_nome: "GRUPO BETA",
+    status: "I",
+    categoria: "Gold",
+  },
+  {
+    codigo: 9,
+    razao: "NOVO CLIENTE",
+    fantasia: null,
+    consolidador: 9,
+    consolidador_nome: "NOVO CLIENTE",
+    status: "A",
+    categoria: "Prata",
+  },
+];
+const comp = ["2026-01-01", "2026-02-01", "2026-03-01"];
+const ag = [
+  { cod_cliente: 1, competencia: "2026-01-01", familia: "PERFIL" as const, valor: 450 },
+  { cod_cliente: 1, competencia: "2026-02-01", familia: "PERFIL" as const, valor: 450 },
+  { cod_cliente: 1, competencia: "2026-02-01", familia: null, valor: 77 },
+  { cod_cliente: 2, competencia: "2026-01-01", familia: "PERFIL" as const, valor: 300 },
+  { cod_cliente: 3, competencia: "2026-03-01", familia: "PERFIL" as const, valor: 300 },
+  { cod_cliente: 9, competencia: "2026-03-01", familia: "SISTEMAS E MÓDULOS" as const, valor: 90 },
+  { cod_cliente: 9, competencia: "2026-04-01", familia: "PERFIL" as const, valor: 999 },
+  { cod_cliente: null, competencia: "2026-01-01", familia: "PERFIL" as const, valor: 5 },
+];
+
+describe("montarPerformanceNewline", () => {
+  it("usa a modalidade da base e calcula média = acumulado ÷ meses", () => {
+    expect(modalidadeDaBase(base)).toBe("media");
+    const r = montarPerformanceNewline({
+      base,
+      competencias: comp,
+      agregados: ag,
+      clientesPF: pf,
+      clientesNL: nl,
+    });
+    const alfa = r.linhas.find((l) => l.razao_social === "ALFA LTDA")!;
+    expect(alfa.vinculo.status).toBe("confirmada");
+    expect(alfa.media).toEqual({ PERFIL: 300 });
+    const semVenda = montarPerformanceNewline({
+      base,
+      competencias: comp,
+      agregados: [],
+      clientesPF: pf,
+      clientesNL: nl,
+    });
+    expect(semVenda.linhas.find((l) => l.razao_social === "ALFA LTDA")!.media).toEqual({
+      PERFIL: 0,
+    });
+    expect(alfa.realizado).toEqual({});
+    expect(alfa.mensal.PERFIL).toEqual({ "2026-01-01": 450, "2026-02-01": 450 });
+    expect(alfa.valor_sem_familia).toBe(77);
+    expect(alfa.metas).toEqual({ PERFIL: 1000 });
+  });
+
+  it("mantém pendentes o grupo sem confirmação e os nomes ambíguos, sem reaproveitar seus códigos", () => {
+    const r = montarPerformanceNewline({
+      base,
+      competencias: comp,
+      agregados: ag,
+      clientesPF: pf,
+      clientesNL: nl,
+    });
+    const beta = r.linhas.find((l) => l.razao_social === "GRUPO BETA")!;
+    expect(beta.vinculo.status).toBe("grupo_pendente");
+    expect(beta.media).toEqual({});
+    expect(r.linhas.find((l) => l.razao_social === "GAMA")!.vinculo.status).toBe("ambigua");
+    expect(
+      r.linhas.some(
+        (l) => l.vinculo.cod_clientes.includes(2) || l.vinculo.cod_clientes.includes(3),
+      ),
+    ).toBe(false);
+    expect(r.diagnostico.codigos_pendentes).toEqual([2, 3]);
+    expect(r.diagnostico.total_codigos_pendentes).toBe(600);
+  });
+
+  it("soma o grupo confirmado pelo administrador uma única vez", () => {
+    const r = montarPerformanceNewline({
+      base,
+      competencias: comp,
+      agregados: ag,
+      clientesPF: pf,
+      clientesNL: nl,
+      decisoes: [{ cod_cliente: 2, status: "confirmada", agrupamento: "grupo_confirmado" }],
+    });
+    const beta = r.linhas.find((l) => l.razao_social === "GRUPO BETA")!;
+    expect(beta.vinculo).toMatchObject({ status: "grupo_confirmado", cod_clientes: [2, 3] });
+    expect(beta.media).toEqual({ PERFIL: 200 });
+    const todos = r.linhas.flatMap((l) => l.vinculo.cod_clientes);
+    expect(new Set(todos).size).toBe(todos.length);
+  });
+
+  it("acrescenta clientes faturados sem meta e separa valores fora do período, sem família e sem cliente", () => {
+    const r = montarPerformanceNewline({
+      base,
+      competencias: comp,
+      agregados: ag,
+      clientesPF: pf,
+      clientesNL: nl,
+    });
+    const novo = r.linhas.find((l) => l.vinculo.cod_clientes.includes(9))!;
+    expect(novo.vinculo.status).toBe("confirmada_sem_meta");
+    expect(novo.metas).toEqual({});
+    expect(novo.media).toEqual({ "SISTEMAS E MÓDULOS": 30 });
+    expect(r.diagnostico.total_newline).toBe(1672);
+    expect(r.diagnostico.total_sem_familia).toBe(77);
+    expect(r.diagnostico.total_sem_cliente).toBe(5);
+    expect(r.diagnostico.total_atribuido).toBe(990);
+  });
+
+  it("compara célula a célula apenas linhas com vínculo confiável", () => {
+    const r = montarPerformanceNewline({
+      base,
+      competencias: comp,
+      agregados: ag,
+      clientesPF: pf,
+      clientesNL: nl,
+    });
+    const c = compararComBase(base, r);
+    expect(c.total).toBe(1);
+    expect(c.dentro).toBe(1);
+    expect(c.dif_pct).toBe(0);
+  });
+});

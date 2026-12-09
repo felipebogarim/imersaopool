@@ -36,6 +36,7 @@ export const NAV_TREE: NavGroup[] = [
       },
       { key: "performance.bi-clientes", label: "BI Clientes", to: "/performance/bi-clientes" },
       { key: "performance.metas", label: "METAS", to: "/performance/metas" },
+      { key: "performance.newline", label: "Performance Newline", to: "/performance/newline" },
     ],
   },
   {
@@ -130,6 +131,11 @@ export const NAV_TREE: NavGroup[] = [
         to: "/admin/criterios-seguranca",
       },
       { key: "admin.backup", label: "Backup", to: "/admin/backup" },
+      {
+        key: "admin.integracao-newline",
+        label: "Integração Newline",
+        to: "/admin/integracao-newline",
+      },
       {
         key: "admin.central-mensagens",
         label: "Central de Mensagens",

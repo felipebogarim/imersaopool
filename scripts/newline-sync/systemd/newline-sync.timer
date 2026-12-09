@@ -1,0 +1,12 @@
+# NÃO INSTALADO. A cada 5 minutos atende as execuções pedidas na tela; a automática só roda se
+# newline_config.ativo e newline_config.sincronizacao_automatica estiverem ligados no banco.
+[Unit]
+Description=PoolFlux — agenda da sincronização Newline
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

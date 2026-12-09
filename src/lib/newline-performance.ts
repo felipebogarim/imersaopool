@@ -1,0 +1,424 @@
+// Integração Newline × Performance — montagem pura de um upload de Performance a partir do
+// faturamento real da Newline, usando as metas do upload-base (manual) do PoolFlux.
+// Regras: metas continuam no PoolFlux; o realizado vem só de clientes com vínculo confiável;
+// cada código de cliente entra em no máximo uma linha; pendências ficam identificadas.
+import { NEWLINE_FAMILIAS, familiaDoUpload, normTexto, type NewlineFamilia } from "./newline-fat";
+
+export type Modalidade = "realizado" | "media";
+
+export interface BaseRow {
+  razao_social: string;
+  categoria: string | null;
+  ordem: number;
+  metas: Record<string, number>;
+  realizado?: Record<string, number>;
+  media?: Record<string, number>;
+  total_meta?: number | null;
+}
+export interface BaseUpload {
+  id: string;
+  periodo_label: string;
+  periodo_inicio: string | null;
+  periodo_fim: string | null;
+  familias: string[];
+  rows: BaseRow[];
+}
+export interface ClientePF {
+  id: string;
+  razao_social: string | null;
+  nome_fantasia: string | null;
+  codigo_erp: string | null;
+  categoria?: string | null;
+}
+export interface ClienteNL {
+  codigo: number;
+  razao: string | null;
+  fantasia: string | null;
+  consolidador: number;
+  consolidador_nome: string | null;
+  status: string | null;
+  categoria: string | null;
+}
+export type Agrupamento = "grupo_confirmado" | "individual_confirmado" | "pendente";
+export interface LinkDecisao {
+  cod_cliente: number;
+  status: "confirmada" | "provavel" | "ambigua" | "pendente" | "sem_cadastro";
+  agrupamento: Agrupamento;
+}
+/** Agregado do faturamento (já sem itens ausentes na origem e sem a 2ª perna de entrega futura). */
+export interface Agregado {
+  cod_cliente: number | null;
+  competencia: string; // AAAA-MM-01
+  familia: NewlineFamilia | null;
+  valor: number;
+}
+
+export type StatusVinculo =
+  | "confirmada"
+  | "grupo_confirmado"
+  | "confirmada_sem_meta"
+  | "grupo_pendente"
+  | "ambigua"
+  | "provavel"
+  | "nao_encontrada"
+  | "conflito";
+export const VINCULO_CONFIAVEL: ReadonlySet<StatusVinculo> = new Set([
+  "confirmada",
+  "grupo_confirmado",
+  "confirmada_sem_meta",
+]);
+
+export interface LinhaNewline {
+  razao_social: string;
+  categoria: string | null;
+  ordem: number;
+  metas: Record<string, number>;
+  total_meta: number | null;
+  realizado: Record<string, number>;
+  media: Record<string, number>;
+  mensal: Record<string, Record<string, number>>; // familia -> competencia -> valor
+  valor_sem_familia: number;
+  vinculo: { status: StatusVinculo; cod_clientes: number[]; motivo: string };
+}
+export interface ResultadoNewline {
+  modalidade: Modalidade;
+  competencias: string[];
+  familias: string[];
+  linhas: LinhaNewline[];
+  diagnostico: {
+    total_newline: number;
+    total_atribuido: number;
+    total_sem_familia: number;
+    total_sem_cliente: number;
+    total_codigos_pendentes: number;
+    codigos_pendentes: number[];
+    familias_fora_do_upload: string[];
+    linhas_por_status: Record<string, number>;
+  };
+}
+
+const arred = (v: number) => Math.round(v * 100) / 100;
+
+/** Modalidade do upload-base: média quando as linhas trazem média e nenhum realizado. */
+export function modalidadeDaBase(base: BaseUpload): Modalidade {
+  let temMedia = false;
+  let temReal = false;
+  for (const r of base.rows) {
+    if (r.realizado && Object.keys(r.realizado).length) temReal = true;
+    if (r.media && Object.keys(r.media).length) temMedia = true;
+  }
+  return temMedia && !temReal ? "media" : "realizado";
+}
+
+export function montarPerformanceNewline(args: {
+  base: BaseUpload;
+  competencias: string[];
+  agregados: Agregado[];
+  clientesPF: ClientePF[];
+  clientesNL: ClienteNL[];
+  decisoes?: LinkDecisao[];
+  modalidade?: Modalidade;
+}): ResultadoNewline {
+  const { base, competencias } = args;
+  if (!competencias.length) throw new Error("Período sem competências");
+  const modalidade = args.modalidade ?? modalidadeDaBase(base);
+  const meses = new Set(competencias);
+
+  // índices
+  const nl = new Map(args.clientesNL.map((c) => [c.codigo, c]));
+  const membros = new Map<number, number[]>();
+  for (const c of args.clientesNL) {
+    const l = membros.get(c.consolidador) ?? [];
+    l.push(c.codigo);
+    membros.set(c.consolidador, l);
+  }
+  const consoPorNome = new Map<string, Set<number>>();
+  for (const [cs, ms] of membros) {
+    if (ms.length < 2) continue;
+    const nome = normTexto(nl.get(cs)?.consolidador_nome ?? nl.get(ms[0])?.consolidador_nome);
+    if (!nome) continue;
+    const s = consoPorNome.get(nome) ?? new Set();
+    s.add(cs);
+    consoPorNome.set(nome, s);
+  }
+  const pfPorNome = new Map<string, Set<number>>();
+  const pfPorCodigo = new Map<number, ClientePF>();
+  for (const c of args.clientesPF) {
+    const cod = Number(String(c.codigo_erp ?? "").replace(/\D/g, ""));
+    if (!cod) continue;
+    pfPorCodigo.set(cod, c);
+    for (const n of new Set([normTexto(c.razao_social), normTexto(c.nome_fantasia)])) {
+      if (!n) continue;
+      const s = pfPorNome.get(n) ?? new Set();
+      s.add(cod);
+      pfPorNome.set(n, s);
+    }
+  }
+  const decisao = new Map((args.decisoes ?? []).map((d) => [d.cod_cliente, d]));
+
+  // valores por código
+  const porCodigo = new Map<number, { fam: Map<string, Map<string, number>>; semFam: number }>();
+  let totalNL = 0;
+  let semFamilia = 0;
+  let semCliente = 0;
+  const familiasFora = new Set<string>();
+  for (const a of args.agregados) {
+    if (!meses.has(a.competencia)) continue;
+    totalNL += a.valor;
+    if (a.cod_cliente === null) {
+      semCliente += a.valor;
+      continue;
+    }
+    const e = porCodigo.get(a.cod_cliente) ?? { fam: new Map(), semFam: 0 };
+    porCodigo.set(a.cod_cliente, e);
+    const fu = a.familia ? familiaDoUpload(base.familias, a.familia) : null;
+    if (!a.familia || !fu) {
+      if (a.familia && !fu) familiasFora.add(a.familia);
+      e.semFam += a.valor;
+      semFamilia += a.valor;
+      continue;
+    }
+    const m = e.fam.get(fu) ?? new Map();
+    m.set(a.competencia, (m.get(a.competencia) ?? 0) + a.valor);
+    e.fam.set(fu, m);
+  }
+
+  const usados = new Set<number>();
+  const reservadosPendentes = new Set<number>();
+
+  function vincular(nome: string): LinhaNewline["vinculo"] {
+    const n = normTexto(nome);
+    const grupos = [...(consoPorNome.get(n) ?? [])];
+    const cands = [...(pfPorNome.get(n) ?? [])];
+    for (const c of cands) {
+      const d = decisao.get(c);
+      if (d && (d.status === "ambigua" || d.status === "pendente"))
+        return {
+          status: "ambigua",
+          cod_clientes: [],
+          motivo: `vínculo do código ${c} marcado como ${d.status}`,
+        };
+    }
+    if (grupos.length > 1)
+      return {
+        status: "ambigua",
+        cod_clientes: [],
+        motivo: `nome corresponde a ${grupos.length} consolidadores`,
+      };
+    if (grupos.length === 1) {
+      const cs = grupos[0];
+      const ms = [...(membros.get(cs) ?? [])].sort((a, b) => a - b);
+      const ag = decisao.get(cs)?.agrupamento ?? "pendente";
+      if (ag === "grupo_confirmado")
+        return {
+          status: "grupo_confirmado",
+          cod_clientes: ms,
+          motivo: `consolidador ${cs} confirmado como grupo (${ms.length} cadastros)`,
+        };
+      if (ag === "individual_confirmado" && cands.length === 1)
+        return {
+          status: "confirmada",
+          cod_clientes: cands,
+          motivo: `consolidador ${cs} confirmado como cadastro individual`,
+        };
+      ms.forEach((m) => reservadosPendentes.add(m));
+      return {
+        status: "grupo_pendente",
+        cod_clientes: [],
+        motivo: `nome do consolidador ${cs} (${ms.length} cadastros); composição histórica não confirmada`,
+      };
+    }
+    if (cands.length === 1)
+      return {
+        status: "confirmada",
+        cod_clientes: cands,
+        motivo: "nome → cadastro PoolFlux com código ERP único",
+      };
+    if (cands.length > 1)
+      return {
+        status: "ambigua",
+        cod_clientes: [],
+        motivo: `${cands.length} cadastros PoolFlux com o mesmo nome`,
+      };
+    const porNomeNL = args.clientesNL.filter(
+      (c) => normTexto(c.razao) === n || normTexto(c.fantasia) === n,
+    );
+    if (porNomeNL.length === 1)
+      return {
+        status: "provavel",
+        cod_clientes: [],
+        motivo: `só o nome coincide com o código ${porNomeNL[0].codigo} (sem cadastro PoolFlux)`,
+      };
+    return { status: "nao_encontrada", cod_clientes: [], motivo: "sem cadastro correspondente" };
+  }
+
+  function valores(cods: number[]) {
+    const realizado: Record<string, number> = {};
+    const media: Record<string, number> = {};
+    const mensal: Record<string, Record<string, number>> = {};
+    let semFam = 0;
+    for (const c of cods) {
+      const e = porCodigo.get(c);
+      if (!e) continue;
+      semFam += e.semFam;
+      for (const [f, m] of e.fam) {
+        for (const [comp, v] of m) {
+          mensal[f] = mensal[f] ?? {};
+          mensal[f][comp] = arred((mensal[f][comp] ?? 0) + v);
+          realizado[f] = (realizado[f] ?? 0) + v;
+        }
+      }
+    }
+    for (const f of Object.keys(realizado)) {
+      media[f] = arred(realizado[f] / competencias.length);
+      realizado[f] = arred(realizado[f]);
+    }
+    return { realizado, media, mensal, semFam: arred(semFam) };
+  }
+
+  const linhas: LinhaNewline[] = [];
+  const baseOrdenada = [...base.rows].sort((a, b) => a.ordem - b.ordem);
+  for (const r of baseOrdenada) {
+    let v = vincular(r.razao_social);
+    if (v.cod_clientes.some((c) => usados.has(c))) {
+      v = {
+        status: "conflito",
+        cod_clientes: [],
+        motivo: "código já usado em outra linha deste upload",
+      };
+    }
+    v.cod_clientes.forEach((c) => usados.add(c));
+    const confiavel = VINCULO_CONFIAVEL.has(v.status);
+    const val = confiavel
+      ? valores(v.cod_clientes)
+      : { realizado: {}, media: {}, mensal: {}, semFam: 0 };
+    if (confiavel) {
+      // vínculo confiável sem venda numa família com meta: o realizado real é zero (farol "sem compra")
+      for (const [f, m] of Object.entries(r.metas ?? {})) {
+        if (m > 0 && val.realizado[f] === undefined) {
+          (val.realizado as Record<string, number>)[f] = 0;
+          (val.media as Record<string, number>)[f] = 0;
+        }
+      }
+    }
+    linhas.push({
+      razao_social: r.razao_social,
+      categoria: r.categoria,
+      ordem: r.ordem,
+      metas: r.metas ?? {},
+      total_meta: r.total_meta ?? null,
+      realizado: modalidade === "realizado" ? val.realizado : {},
+      media: modalidade === "media" ? val.media : {},
+      mensal: val.mensal,
+      valor_sem_familia: val.semFam,
+      vinculo: v,
+    });
+  }
+
+  // clientes com faturamento e sem linha no upload-base (sem meta)
+  let ordem = baseOrdenada.reduce((m, r) => Math.max(m, r.ordem), 0);
+  const extras = [...porCodigo.keys()]
+    .filter((c) => !usados.has(c) && !reservadosPendentes.has(c))
+    .sort((a, b) => a - b);
+  for (const c of extras) {
+    const val = valores([c]);
+    if (!Object.keys(val.realizado).length && !val.semFam) continue;
+    usados.add(c);
+    const pf = pfPorCodigo.get(c);
+    const cad = nl.get(c);
+    linhas.push({
+      razao_social: pf?.razao_social || cad?.razao || `CLIENTE NEWLINE ${c}`,
+      categoria: pf?.categoria ?? cad?.categoria ?? null,
+      ordem: ++ordem,
+      metas: {},
+      total_meta: null,
+      realizado: modalidade === "realizado" ? val.realizado : {},
+      media: modalidade === "media" ? val.media : {},
+      mensal: val.mensal,
+      valor_sem_familia: val.semFam,
+      vinculo: {
+        status: "confirmada_sem_meta",
+        cod_clientes: [c],
+        motivo: "faturado pelo representante; sem linha/meta no upload-base",
+      },
+    });
+  }
+
+  let atribuido = 0;
+  for (const l of linhas)
+    for (const c of l.vinculo.cod_clientes) {
+      const e = porCodigo.get(c);
+      if (e) for (const m of e.fam.values()) for (const v of m.values()) atribuido += v;
+    }
+  const pendentes = [...reservadosPendentes]
+    .filter((c) => !usados.has(c) && porCodigo.has(c))
+    .sort((a, b) => a - b);
+  let totPend = 0;
+  for (const c of pendentes) {
+    const e = porCodigo.get(c)!;
+    for (const m of e.fam.values()) for (const v of m.values()) totPend += v;
+  }
+  const porStatus: Record<string, number> = {};
+  for (const l of linhas) porStatus[l.vinculo.status] = (porStatus[l.vinculo.status] ?? 0) + 1;
+
+  return {
+    modalidade,
+    competencias,
+    familias: base.familias,
+    linhas,
+    diagnostico: {
+      total_newline: arred(totalNL),
+      total_atribuido: arred(atribuido),
+      total_sem_familia: arred(semFamilia),
+      total_sem_cliente: arred(semCliente),
+      total_codigos_pendentes: arred(totPend),
+      codigos_pendentes: pendentes,
+      familias_fora_do_upload: [...familiasFora],
+      linhas_por_status: porStatus,
+    },
+  };
+}
+
+/** Compara, célula a célula, o upload-base (planilha) com o resultado Newline. */
+export function compararComBase(base: BaseUpload, res: ResultadoNewline, tolerancia = 0.01) {
+  const campo = res.modalidade === "media" ? "media" : "realizado";
+  const porNome = new Map(res.linhas.map((l) => [normTexto(l.razao_social), l]));
+  const celulas: {
+    razao_social: string;
+    familia: string;
+    planilha: number;
+    newline: number;
+    dif: number;
+    ok: boolean;
+  }[] = [];
+  for (const r of base.rows) {
+    const l = porNome.get(normTexto(r.razao_social));
+    if (!l || !VINCULO_CONFIAVEL.has(l.vinculo.status)) continue;
+    const vals = (r[campo] ?? {}) as Record<string, number>;
+    for (const [f, pv] of Object.entries(vals)) {
+      if (typeof pv !== "number" || !Number.isFinite(pv)) continue;
+      const nv = (l[campo] as Record<string, number>)[f] ?? 0;
+      const dif = nv - pv;
+      celulas.push({
+        razao_social: r.razao_social,
+        familia: f,
+        planilha: pv,
+        newline: nv,
+        dif: arred(dif),
+        ok: Math.abs(dif) <= Math.max(1, Math.abs(pv) * tolerancia),
+      });
+    }
+  }
+  const tp = celulas.reduce((s, c) => s + c.planilha, 0);
+  const tn = celulas.reduce((s, c) => s + c.newline, 0);
+  return {
+    celulas,
+    total: celulas.length,
+    dentro: celulas.filter((c) => c.ok).length,
+    total_planilha: arred(tp),
+    total_newline: arred(tn),
+    dif_pct: tp ? Math.round(((tn - tp) / tp) * 10000) / 100 : null,
+  };
+}
+
+export { NEWLINE_FAMILIAS };

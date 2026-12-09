@@ -62,6 +62,7 @@ import { Route as AuthenticatedAdminConformidadeRouteImport } from './routes/_au
 import { Route as AuthenticatedAdminCriteriosSegurancaRouteImport } from './routes/_authenticated/admin.criterios-seguranca'
 import { Route as AuthenticatedAdminEventoCheckoutTesteRouteImport } from './routes/_authenticated/admin.evento-checkout-teste'
 import { Route as AuthenticatedAdminGeradorPerformanceRouteImport } from './routes/_authenticated/admin.gerador-performance'
+import { Route as AuthenticatedAdminIntegracaoNewlineRouteImport } from './routes/_authenticated/admin.integracao-newline'
 import { Route as AuthenticatedAdminLgpdRouteImport } from './routes/_authenticated/admin.lgpd'
 import { Route as AuthenticatedAdminMfaRouteImport } from './routes/_authenticated/admin.mfa'
 import { Route as AuthenticatedAdminMfaPoliticaRouteImport } from './routes/_authenticated/admin.mfa-politica'
@@ -92,6 +93,7 @@ import { Route as AuthenticatedInteligenciaGestaoRouteImport } from './routes/_a
 import { Route as AuthenticatedManuaisIndexRouteImport } from './routes/_authenticated/manuais.index'
 import { Route as AuthenticatedMapaAcoesIndexRouteImport } from './routes/_authenticated/mapa-acoes.index'
 import { Route as AuthenticatedPerformanceBiClientesRouteImport } from './routes/_authenticated/performance.bi-clientes'
+import { Route as AuthenticatedPerformanceNewlineRouteImport } from './routes/_authenticated/performance.newline'
 import { Route as AuthenticatedPerformanceRepsRouteImport } from './routes/_authenticated/performance.reps'
 import { Route as AuthenticatedPrecosMapaRouteImport } from './routes/_authenticated/precos/mapa'
 import { Route as AuthenticatedPrecosSimuladorRouteImport } from './routes/_authenticated/precos/simulador'
@@ -436,6 +438,12 @@ const AuthenticatedAdminGeradorPerformanceRoute =
     path: '/gerador-performance',
     getParentRoute: () => AuthenticatedAdminRoute,
   } as any)
+const AuthenticatedAdminIntegracaoNewlineRoute =
+  AuthenticatedAdminIntegracaoNewlineRouteImport.update({
+    id: '/integracao-newline',
+    path: '/integracao-newline',
+    getParentRoute: () => AuthenticatedAdminRoute,
+  } as any)
 const AuthenticatedAdminLgpdRoute = AuthenticatedAdminLgpdRouteImport.update({
   id: '/lgpd',
   path: '/lgpd',
@@ -607,6 +615,12 @@ const AuthenticatedPerformanceBiClientesRoute =
   AuthenticatedPerformanceBiClientesRouteImport.update({
     id: '/performance/bi-clientes',
     path: '/performance/bi-clientes',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedPerformanceNewlineRoute =
+  AuthenticatedPerformanceNewlineRouteImport.update({
+    id: '/performance/newline',
+    path: '/performance/newline',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedPerformanceRepsRoute =
@@ -1029,6 +1043,7 @@ export interface FileRoutesByFullPath {
   '/admin/criterios-seguranca': typeof AuthenticatedAdminCriteriosSegurancaRoute
   '/admin/evento-checkout-teste': typeof AuthenticatedAdminEventoCheckoutTesteRoute
   '/admin/gerador-performance': typeof AuthenticatedAdminGeradorPerformanceRoute
+  '/admin/integracao-newline': typeof AuthenticatedAdminIntegracaoNewlineRoute
   '/admin/lgpd': typeof AuthenticatedAdminLgpdRoute
   '/admin/mfa': typeof AuthenticatedAdminMfaRoute
   '/admin/mfa-politica': typeof AuthenticatedAdminMfaPoliticaRoute
@@ -1051,6 +1066,7 @@ export interface FileRoutesByFullPath {
   '/imersoes/nova': typeof AuthenticatedImersoesNovaRoute
   '/inteligencia/gestao': typeof AuthenticatedInteligenciaGestaoRoute
   '/performance/bi-clientes': typeof AuthenticatedPerformanceBiClientesRoute
+  '/performance/newline': typeof AuthenticatedPerformanceNewlineRoute
   '/performance/reps': typeof AuthenticatedPerformanceRepsRoute
   '/precos/mapa': typeof AuthenticatedPrecosMapaRoute
   '/precos/simulador': typeof AuthenticatedPrecosSimuladorRoute
@@ -1175,6 +1191,7 @@ export interface FileRoutesByTo {
   '/admin/criterios-seguranca': typeof AuthenticatedAdminCriteriosSegurancaRoute
   '/admin/evento-checkout-teste': typeof AuthenticatedAdminEventoCheckoutTesteRoute
   '/admin/gerador-performance': typeof AuthenticatedAdminGeradorPerformanceRoute
+  '/admin/integracao-newline': typeof AuthenticatedAdminIntegracaoNewlineRoute
   '/admin/lgpd': typeof AuthenticatedAdminLgpdRoute
   '/admin/mfa': typeof AuthenticatedAdminMfaRoute
   '/admin/mfa-politica': typeof AuthenticatedAdminMfaPoliticaRoute
@@ -1197,6 +1214,7 @@ export interface FileRoutesByTo {
   '/imersoes/nova': typeof AuthenticatedImersoesNovaRoute
   '/inteligencia/gestao': typeof AuthenticatedInteligenciaGestaoRoute
   '/performance/bi-clientes': typeof AuthenticatedPerformanceBiClientesRoute
+  '/performance/newline': typeof AuthenticatedPerformanceNewlineRoute
   '/performance/reps': typeof AuthenticatedPerformanceRepsRoute
   '/precos/mapa': typeof AuthenticatedPrecosMapaRoute
   '/precos/simulador': typeof AuthenticatedPrecosSimuladorRoute
@@ -1325,6 +1343,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/criterios-seguranca': typeof AuthenticatedAdminCriteriosSegurancaRoute
   '/_authenticated/admin/evento-checkout-teste': typeof AuthenticatedAdminEventoCheckoutTesteRoute
   '/_authenticated/admin/gerador-performance': typeof AuthenticatedAdminGeradorPerformanceRoute
+  '/_authenticated/admin/integracao-newline': typeof AuthenticatedAdminIntegracaoNewlineRoute
   '/_authenticated/admin/lgpd': typeof AuthenticatedAdminLgpdRoute
   '/_authenticated/admin/mfa': typeof AuthenticatedAdminMfaRoute
   '/_authenticated/admin/mfa-politica': typeof AuthenticatedAdminMfaPoliticaRoute
@@ -1347,6 +1366,7 @@ export interface FileRoutesById {
   '/_authenticated/imersoes/nova': typeof AuthenticatedImersoesNovaRoute
   '/_authenticated/inteligencia/gestao': typeof AuthenticatedInteligenciaGestaoRoute
   '/_authenticated/performance/bi-clientes': typeof AuthenticatedPerformanceBiClientesRoute
+  '/_authenticated/performance/newline': typeof AuthenticatedPerformanceNewlineRoute
   '/_authenticated/performance/reps': typeof AuthenticatedPerformanceRepsRoute
   '/_authenticated/precos/mapa': typeof AuthenticatedPrecosMapaRoute
   '/_authenticated/precos/simulador': typeof AuthenticatedPrecosSimuladorRoute
@@ -1475,6 +1495,7 @@ export interface FileRouteTypes {
     | '/admin/criterios-seguranca'
     | '/admin/evento-checkout-teste'
     | '/admin/gerador-performance'
+    | '/admin/integracao-newline'
     | '/admin/lgpd'
     | '/admin/mfa'
     | '/admin/mfa-politica'
@@ -1497,6 +1518,7 @@ export interface FileRouteTypes {
     | '/imersoes/nova'
     | '/inteligencia/gestao'
     | '/performance/bi-clientes'
+    | '/performance/newline'
     | '/performance/reps'
     | '/precos/mapa'
     | '/precos/simulador'
@@ -1621,6 +1643,7 @@ export interface FileRouteTypes {
     | '/admin/criterios-seguranca'
     | '/admin/evento-checkout-teste'
     | '/admin/gerador-performance'
+    | '/admin/integracao-newline'
     | '/admin/lgpd'
     | '/admin/mfa'
     | '/admin/mfa-politica'
@@ -1643,6 +1666,7 @@ export interface FileRouteTypes {
     | '/imersoes/nova'
     | '/inteligencia/gestao'
     | '/performance/bi-clientes'
+    | '/performance/newline'
     | '/performance/reps'
     | '/precos/mapa'
     | '/precos/simulador'
@@ -1770,6 +1794,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/criterios-seguranca'
     | '/_authenticated/admin/evento-checkout-teste'
     | '/_authenticated/admin/gerador-performance'
+    | '/_authenticated/admin/integracao-newline'
     | '/_authenticated/admin/lgpd'
     | '/_authenticated/admin/mfa'
     | '/_authenticated/admin/mfa-politica'
@@ -1792,6 +1817,7 @@ export interface FileRouteTypes {
     | '/_authenticated/imersoes/nova'
     | '/_authenticated/inteligencia/gestao'
     | '/_authenticated/performance/bi-clientes'
+    | '/_authenticated/performance/newline'
     | '/_authenticated/performance/reps'
     | '/_authenticated/precos/mapa'
     | '/_authenticated/precos/simulador'
@@ -2290,6 +2316,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminGeradorPerformanceRouteImport
       parentRoute: typeof AuthenticatedAdminRoute
     }
+    '/_authenticated/admin/integracao-newline': {
+      id: '/_authenticated/admin/integracao-newline'
+      path: '/integracao-newline'
+      fullPath: '/admin/integracao-newline'
+      preLoaderRoute: typeof AuthenticatedAdminIntegracaoNewlineRouteImport
+      parentRoute: typeof AuthenticatedAdminRoute
+    }
     '/_authenticated/admin/lgpd': {
       id: '/_authenticated/admin/lgpd'
       path: '/lgpd'
@@ -2498,6 +2531,13 @@ declare module '@tanstack/react-router' {
       path: '/performance/bi-clientes'
       fullPath: '/performance/bi-clientes'
       preLoaderRoute: typeof AuthenticatedPerformanceBiClientesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/performance/newline': {
+      id: '/_authenticated/performance/newline'
+      path: '/performance/newline'
+      fullPath: '/performance/newline'
+      preLoaderRoute: typeof AuthenticatedPerformanceNewlineRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/performance/reps': {
@@ -3008,6 +3048,7 @@ interface AuthenticatedAdminRouteChildren {
   AuthenticatedAdminCriteriosSegurancaRoute: typeof AuthenticatedAdminCriteriosSegurancaRoute
   AuthenticatedAdminEventoCheckoutTesteRoute: typeof AuthenticatedAdminEventoCheckoutTesteRoute
   AuthenticatedAdminGeradorPerformanceRoute: typeof AuthenticatedAdminGeradorPerformanceRoute
+  AuthenticatedAdminIntegracaoNewlineRoute: typeof AuthenticatedAdminIntegracaoNewlineRoute
   AuthenticatedAdminLgpdRoute: typeof AuthenticatedAdminLgpdRoute
   AuthenticatedAdminMfaRoute: typeof AuthenticatedAdminMfaRoute
   AuthenticatedAdminMfaPoliticaRoute: typeof AuthenticatedAdminMfaPoliticaRoute
@@ -3029,6 +3070,8 @@ const AuthenticatedAdminRouteChildren: AuthenticatedAdminRouteChildren = {
     AuthenticatedAdminEventoCheckoutTesteRoute,
   AuthenticatedAdminGeradorPerformanceRoute:
     AuthenticatedAdminGeradorPerformanceRoute,
+  AuthenticatedAdminIntegracaoNewlineRoute:
+    AuthenticatedAdminIntegracaoNewlineRoute,
   AuthenticatedAdminLgpdRoute: AuthenticatedAdminLgpdRoute,
   AuthenticatedAdminMfaRoute: AuthenticatedAdminMfaRoute,
   AuthenticatedAdminMfaPoliticaRoute: AuthenticatedAdminMfaPoliticaRoute,
@@ -3110,6 +3153,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedImersoesNovaRoute: typeof AuthenticatedImersoesNovaRoute
   AuthenticatedInteligenciaGestaoRoute: typeof AuthenticatedInteligenciaGestaoRoute
   AuthenticatedPerformanceBiClientesRoute: typeof AuthenticatedPerformanceBiClientesRoute
+  AuthenticatedPerformanceNewlineRoute: typeof AuthenticatedPerformanceNewlineRoute
   AuthenticatedPerformanceRepsRoute: typeof AuthenticatedPerformanceRepsRoute
   AuthenticatedPrecosMapaRoute: typeof AuthenticatedPrecosMapaRoute
   AuthenticatedPrecosSimuladorRoute: typeof AuthenticatedPrecosSimuladorRoute
@@ -3193,6 +3237,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedInteligenciaGestaoRoute: AuthenticatedInteligenciaGestaoRoute,
   AuthenticatedPerformanceBiClientesRoute:
     AuthenticatedPerformanceBiClientesRoute,
+  AuthenticatedPerformanceNewlineRoute: AuthenticatedPerformanceNewlineRoute,
   AuthenticatedPerformanceRepsRoute: AuthenticatedPerformanceRepsRoute,
   AuthenticatedPrecosMapaRoute: AuthenticatedPrecosMapaRoute,
   AuthenticatedPrecosSimuladorRoute: AuthenticatedPrecosSimuladorRoute,
