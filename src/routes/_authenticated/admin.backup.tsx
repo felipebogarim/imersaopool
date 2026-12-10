@@ -191,6 +191,9 @@ function PoolBackupPage() {
       supabase.from("backup_historico").select("*").order("created_at", { ascending: false }).limit(200),
       supabase.from("backup_auditoria").select("*").order("created_at", { ascending: false }).limit(1).maybeSingle(),
     ]);
+    if ([c, j, h, a].some((result) => result.error)) {
+      toast.error("Não foi possível carregar todos os dados do Backup.");
+    }
     setCfg((c.data as Config) ?? null);
     setJobs((j.data as Job[]) ?? []);
     setHistorico((h.data as Historico[]) ?? []);
@@ -223,28 +226,28 @@ function PoolBackupPage() {
     };
   }
 
-  async function callEndpoint(path: string, body: unknown) {
-    const { data: u } = await supabase.auth.getUser();
-    const { data: { session } } = await supabase.auth.getSession();
-    
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    
-    if (session?.access_token) {
-      headers["Authorization"] = `Bearer ${session.access_token}`;
-    }
+  async function backupRequest(path: string, body: object) {
+    const { data: { session }, error } = await supabase.auth.getSession();
+    if (error || !session) throw new Error("Sessão indisponível. Entre novamente para operar backups.");
 
     const res = await fetch(path, {
       method: "POST",
-      headers,
-      body: JSON.stringify({ ...(body as object), iniciado_por: u.user?.id }),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({ ...body, iniciado_por: session.user.id }),
     });
     if (!res.ok) {
-      const j = await res.json().catch(() => ({}));
-      throw new Error(j.error ?? `HTTP ${res.status}`);
+      const data = await res.json().catch(() => null);
+      if (res.status === 401) throw new Error("Sessão inválida ou expirada. Entre novamente.");
+      throw new Error(data?.error ?? `Falha no backup (HTTP ${res.status}).`);
     }
-    return res.json();
+    return res;
+  }
+
+  async function callEndpoint(path: string, body: object) {
+    return (await backupRequest(path, body)).json();
   }
 
   async function gerarJson() {
@@ -265,9 +268,9 @@ function PoolBackupPage() {
     const stop = await runProgress("completo", [
       { pct: 8, label: "Preparando ambiente" },
       { pct: 22, label: "Exportando tabelas do banco" },
-      { pct: 45, label: "Compactando dump JSON" },
-      { pct: 65, label: "Copiando arquivos (imersoes-anexos)" },
-      { pct: 85, label: "Copiando arquivos (product-images)" },
+      { pct: 45, label: "Montando exportação JSON" },
+      { pct: 65, label: "Catalogando arquivos" },
+      { pct: 85, label: "Montando manifesto" },
       { pct: 95, label: "Finalizando" },
     ]);
     try {
@@ -286,7 +289,7 @@ function PoolBackupPage() {
     setRunning("arquivos");
     const stop = await runProgress("arquivos", [
       { pct: 15, label: "Listando buckets" },
-      { pct: 50, label: "Sincronizando arquivos" },
+      { pct: 50, label: "Montando manifesto" },
       { pct: 85, label: "Validando" },
     ]);
     try {
@@ -337,24 +340,7 @@ function PoolBackupPage() {
     if (!job.storage_path) return;
     const toastId = toast.loading("Preparando download…");
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      
-      if (session?.access_token) {
-        headers["Authorization"] = `Bearer ${session.access_token}`;
-      }
-
-      const res = await fetch("/api/public/backup-download", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ job_id: job.id }),
-      });
-      if (!res.ok) {
-        const msg = await res.text().catch(() => "");
-        throw new Error(msg || `HTTP ${res.status}`);
-      }
+      const res = await backupRequest("/api/public/backup-download", { job_id: job.id });
       const blob = await res.blob();
       const ext = job.tipo === "codigo" ? "zip" : "json";
       const url = URL.createObjectURL(blob);
@@ -377,22 +363,8 @@ function PoolBackupPage() {
     if (!job.storage_path) return;
     const toastId = toast.loading("Enviando ao Google Drive…");
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      
-      if (session?.access_token) {
-        headers["Authorization"] = `Bearer ${session.access_token}`;
-      }
-
-      const res = await fetch("/api/public/backup-to-drive", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ job_id: job.id }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+      const res = await backupRequest("/api/public/backup-to-drive", { job_id: job.id });
+      const data = await res.json();
       toast.success("Backup enviado ao Drive", {
         id: toastId,
         description: data?.web_view_link
@@ -412,18 +384,24 @@ function PoolBackupPage() {
 
   async function excluir(job: Job) {
     if (!confirm("Excluir este backup?")) return;
-    if (job.storage_path) {
-      await supabase.storage.from("backups").remove([job.storage_path]);
+    try {
+      if (job.storage_path) {
+        const { error } = await supabase.storage.from("backups").remove([job.storage_path]);
+        if (error) throw error;
+      }
+      const { error } = await supabase.from("backup_jobs").delete().eq("id", job.id);
+      if (error) throw error;
+      const { error: logError } = await supabase.from("backup_historico").insert({
+        operacao: `Backup ${job.tipo} excluído`,
+        resultado: "ok",
+        detalhe: fmtDate(job.created_at),
+      });
+      if (logError) toast.warning("Backup excluído. Falha ao atualizar o histórico.");
+      else toast.success("Backup excluído");
+      await load();
+    } catch (error) {
+      toast.error(`Falha ao excluir o backup: ${(error as { message?: string }).message ?? "erro desconhecido"}`);
     }
-    await supabase.from("backup_jobs").delete().eq("id", job.id);
-    await supabase.from("backup_historico").insert({
-      operacao: `Backup ${job.tipo} excluído`,
-      resultado: "ok",
-      detalhe: fmtDate(job.created_at),
-    });
-
-    toast.success("Backup excluído");
-    await load();
   }
 
   const jobsByType = useMemo(() => {
@@ -437,7 +415,7 @@ function PoolBackupPage() {
     const totalBytes = jobs.filter((j) => j.status === "ok").reduce((s, j) => s + (j.tamanho_bytes ?? 0), 0);
     const totalGb = totalBytes / (1024 ** 3);
     return {
-      geral: audit?.status ?? "ok",
+      geral: audit?.status ?? "pendente",
       lastJson: lastOk("json"),
       lastComp: lastOk("completo"),
       lastArq: lastOk("arquivos"),
@@ -511,9 +489,9 @@ function PoolBackupPage() {
               <StatusCard
                 icon={ShieldCheck}
                 title="Status Geral"
-                value={dash.geral === "ok" ? "Sob Controle" : dash.geral === "atencao" ? "Atenção" : "Crítico"}
+                value={dash.geral === "ok" ? "Sob Controle" : dash.geral === "atencao" ? "Atenção" : dash.geral === "critico" ? "Crítico" : "Sem auditoria"}
                 subtitle={audit ? `Auditado em ${fmtDate(audit.created_at)}` : "Sem auditoria"}
-                tone={dash.geral}
+                tone={dash.geral === "pendente" ? "atencao" : dash.geral}
               />
               <StatusCard
                 icon={Database}
@@ -565,6 +543,7 @@ function PoolBackupPage() {
           </TabsContent>
 
           <TabsContent value="completo" className="mt-4 space-y-4">
+            <p className="text-sm text-muted-foreground">Exportação JSON das tabelas cadastradas e manifesto de arquivos.</p>
             <div className="flex items-center gap-4">
               <Button onClick={gerarCompleto} disabled={running === "completo"}>
                 <Play className="h-4 w-4 mr-2" />
@@ -581,9 +560,10 @@ function PoolBackupPage() {
           </TabsContent>
 
           <TabsContent value="arquivos" className="mt-4 space-y-4">
+            <p className="text-sm text-muted-foreground">O manifesto lista nomes, tamanhos e datas dos arquivos. Os arquivos originais ficam no armazenamento.</p>
             <Button onClick={gerarArquivos} disabled={running === "arquivos"}>
               <HardDriveDownload className="h-4 w-4 mr-2" />
-              {running === "arquivos" ? "Sincronizando…" : "Sincronizar arquivos agora"}
+              {running === "arquivos" ? "Gerando…" : "Gerar manifesto de arquivos"}
             </Button>
             {progressTipo === "arquivos" && (
               <div className="space-y-2">
@@ -815,6 +795,9 @@ function ConfigForm({ cfg, onSaved }: { cfg: Config | null; onSaved: () => void 
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4 max-w-xl">
+        <p className="text-sm text-muted-foreground">
+          O agendador executa a rotina diária no servidor. A opção semanal usa segundas-feiras e a mensal usa o primeiro dia do mês, em UTC. Retenção e limite de espaço servem de referência para acompanhamento.
+        </p>
         <div className="flex items-center justify-between">
           <div>
             <Label>Backup automático</Label>

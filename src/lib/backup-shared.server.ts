@@ -40,30 +40,30 @@ export function getAdmin(): SupabaseClient {
 
 export async function verifyApiKey(request: Request): Promise<Response | null> {
   const apikey = request.headers.get("apikey") ?? request.headers.get("x-api-key");
-  const authHeader = request.headers.get("Authorization");
-  
-  // Se for uma requisição interna autenticada (via server function ou app local)
-  if (authHeader?.startsWith("Bearer ")) {
-    const token = authHeader.replace("Bearer ", "");
-    const { createClient } = await import("@supabase/supabase-js");
-    const admin = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_PUBLISHABLE_KEY!, {
-      auth: { persistSession: false, autoRefreshToken: false }
-    });
-    
-    // getClaims is not standard for anon client, let's use getUser
-    const { data: { user } } = await admin.auth.getUser(token);
-    if (user?.id) {
-      const { data: isAdmin } = await admin.rpc("has_role", {
-        _user_id: user.id,
-        _role: "admin",
-      });
-      if (isAdmin) return null;
+  const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+  if (token) {
+    const admin = getAdmin();
+    const { data: { user }, error: authError } = await admin.auth.getUser(token);
+    if (!authError && user) {
+      const { data: role, error } = await admin
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", user.id)
+        .eq("role", "admin")
+        .limit(1)
+        .maybeSingle();
+      if (error) return Response.json({ error: "Falha ao verificar a permissão de backup." }, { status: 503 });
+      if (role) return null;
+      return Response.json({ error: "Apenas administradores podem operar backups." }, { status: 403 });
     }
   }
 
-  // Fallback para cron/service calls usando o secret dedicado
   const cronSecret = process.env.BACKUP_CRON_SECRET;
-  if (cronSecret && apikey === cronSecret) return null;
+  if (
+    !request.headers.has("authorization") &&
+    ["/api/public/backup-run", "/api/public/backup-audit"].includes(new URL(request.url).pathname) &&
+    cronSecret && apikey === cronSecret
+  ) return null;
 
   return new Response(JSON.stringify({ error: "unauthorized" }), {
     status: 401,
@@ -103,15 +103,21 @@ export async function buildStorageManifest(
   buckets: Record<string, { count: number; bytes: number; files: Array<{ path: string; size: number; mimetype: string; updated_at: string | null }> }>;
   totals: { count: number; bytes: number };
 }> {
-  const { data, error } = await admin.rpc("list_storage_objects");
-  if (error) throw new Error(`list_storage_objects: ${error.message}`);
-  const rows = (data ?? []) as Array<{
+  type StorageObject = {
     bucket_id: string;
     name: string;
     size: number;
     mimetype: string;
     updated_at: string | null;
-  }>;
+  };
+  const rows: StorageObject[] = [];
+  while (true) {
+    const { data, error } = await admin.rpc("list_storage_objects")
+      .order("bucket_id").order("name").range(rows.length, rows.length + 499);
+    if (error) throw new Error(`list_storage_objects: ${error.message}`);
+    if (!data?.length) break;
+    rows.push(...data);
+  }
   const buckets: Record<string, { count: number; bytes: number; files: Array<{ path: string; size: number; mimetype: string; updated_at: string | null }> }> = {};
   let totalCount = 0;
   let totalBytes = 0;

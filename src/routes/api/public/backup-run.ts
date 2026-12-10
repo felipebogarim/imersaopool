@@ -21,6 +21,18 @@ export const Route = createFileRoute("/api/public/backup-run")({
         }
 
         const admin = getAdmin();
+        if (origem === "auto") {
+          const { data: config, error } = await admin.from("backup_config")
+            .select("auto_backup,frequencia").limit(1).maybeSingle();
+          if (error || !config) {
+            return Response.json({ error: "Configuração do backup automático indisponível." }, { status: 503 });
+          }
+          const now = new Date();
+          const scheduledDay = config.frequencia === "diaria" ||
+            (config.frequencia === "semanal" && now.getUTCDay() === 1) ||
+            (config.frequencia === "mensal" && now.getUTCDate() === 1);
+          if (!config.auto_backup || !scheduledDay) return Response.json({ skipped: true });
+        }
         const { data: job, error: jobErr } = await admin
           .from("backup_jobs")
           .insert({ tipo, status: "executando", origem, iniciado_por: body.iniciado_por ?? null })
@@ -39,8 +51,18 @@ export const Route = createFileRoute("/api/public/backup-run")({
           if (tipo === "json" || tipo === "completo") {
             const dump: Record<string, unknown[]> = {};
             for (const t of APP_TABLES) {
-              const { data } = await admin.from(t).select("*");
-              dump[t] = data ?? [];
+              const rows: unknown[] = [];
+              while (true) {
+                let query = admin.from(t).select("*");
+                query = t === "roteiro_perfis"
+                  ? query.order("roteiro_id").order("perfil")
+                  : query.order("id");
+                const { data, error } = await query.range(rows.length, rows.length + 499);
+                if (error) throw new Error(`Exportação de ${t}: ${error.message}`);
+                if (!data?.length) break;
+                rows.push(...data);
+              }
+              dump[t] = rows;
             }
             payloadRoot.tables = dump;
           }
@@ -48,8 +70,6 @@ export const Route = createFileRoute("/api/public/backup-run")({
           if (tipo === "completo" || tipo === "arquivos") {
             const manifest = await buildStorageManifest(admin);
             payloadRoot.storage_manifest = manifest;
-            // Referência informativa do tamanho lógico dos arquivos catalogados
-            totalBytes += manifest.totals.bytes;
           }
 
           const payload = JSON.stringify(payloadRoot);
@@ -67,7 +87,7 @@ export const Route = createFileRoute("/api/public/backup-run")({
           totalBytes += bytes.byteLength;
           storagePath = path;
 
-          await admin
+          const { error: finishError } = await admin
             .from("backup_jobs")
             .update({
               status: "ok",
@@ -77,6 +97,7 @@ export const Route = createFileRoute("/api/public/backup-run")({
             })
             .eq("id", jobId);
 
+          if (finishError) throw new Error(finishError.message);
           await logHistorico(admin, {
             operacao: `Backup ${tipo} criado`,
             resultado: "ok",

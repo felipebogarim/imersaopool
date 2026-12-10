@@ -11,10 +11,11 @@ export const Route = createFileRoute("/api/public/backup-audit")({
         if (unauth) return unauth;
 
         const admin = getAdmin();
-        const categorias: Array<{ tipo: "json" | "completo" | "arquivos"; label: string }> = [
+        const categorias: Array<{ tipo: "json" | "completo" | "arquivos" | "codigo"; label: string }> = [
           { tipo: "json", label: "Backup JSON" },
           { tipo: "completo", label: "Backup Completo" },
-          { tipo: "arquivos", label: "Backup de Arquivos" },
+          { tipo: "arquivos", label: "Manifesto de Arquivos" },
+          { tipo: "codigo", label: "Backup de Código" },
         ];
 
         const now = Date.now();
@@ -24,13 +25,14 @@ export const Route = createFileRoute("/api/public/backup-audit")({
         let baixos = 0;
 
         for (const cat of categorias) {
-          const { data } = await admin
+          const { data, error } = await admin
             .from("backup_jobs")
             .select("created_at, tamanho_bytes")
             .eq("tipo", cat.tipo)
             .eq("status", "ok")
             .order("created_at", { ascending: false })
             .limit(1);
+          if (error) return Response.json({ error: error.message }, { status: 500 });
           const last = data?.[0];
           if (!last) {
             relatorio.push({ label: cat.label, status: "critico", detail: "Nenhum backup encontrado" });
