@@ -168,7 +168,7 @@ sql = json.load(open(os.path.expanduser("~/.local/share/poolflux/conciliacao-new
 cfg = {
   "company_id": "c86498e0-be56-4ed4-a362-6cdfbf72eff7",
   "supabase_url": "https://hfcvrcjbzivuzfdpmzqc.supabase.co",
-  "gateway_url": "https://poolflux.app/api/public/newline-worker",
+  "gateway_url": "https://project--0e829ab7-1b02-45eb-9c72-0f5879d5ecad.lovable.app/api/public/newline-worker",
   "gateway_secret_file": "~/.config/poolflux/newline-worker.secret",
   "worker_name": "pool-vps",
   "lote": 500,
@@ -181,6 +181,8 @@ PY
 cd ~/projetos/imersaopool/scripts/newline-sync && npm ci
 ```
 
+O endereço é o do projeto no Lovable (`project--…lovable.app`), o mesmo que os jobs de backup usam: o
+VPS não alcança `poolflux.app` (conexão recusada por tempo esgotado no IP do domínio próprio).
 Com `gateway_url`, o worker não usa `service_role_key_file`. Falhas de rede ou da hospedagem são
 repetidas até 3 vezes; as gravações são idempotentes.
 
@@ -208,7 +210,7 @@ Atualize `cert_sha256` só depois de confirmar a nova impressão digital fora da
 
 5. **[produção, credencial + publicação]** Segredo do worker no VPS e em Cloud → Secrets, publicação
    do app com o endpoint e configuração do worker (4.1 e 4.2). Teste do canal sem gravar:
-   `curl -s -X POST https://poolflux.app/api/public/newline-worker` deve responder 401 (`não autorizado`);
+   `curl -s -X POST https://project--0e829ab7-1b02-45eb-9c72-0f5879d5ecad.lovable.app/api/public/newline-worker` deve responder 401 (`não autorizado`);
    503 indica que o segredo ainda não chegou ao ambiente.
 6. **[produção, gravação]** Carga histórica completa, a partir do VPS:
 
