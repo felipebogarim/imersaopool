@@ -126,17 +126,33 @@ Ela também insere uploads com `origem = 'newline'`, com linhas e valores própr
 
 ## 4. Worker no VPS
 
-### 4.1 Credencial service_role **[produção, credencial]**
+### 4.1 Canal do worker (Lovable Cloud não entrega a service_role)
 
-A chave fica num arquivo 600 e nunca vai para o Git, para log ou para o terminal:
+O Lovable Cloud não disponibiliza a service_role para acesso externo. O worker grava por um endpoint
+do próprio app, `POST /api/public/newline-worker` (`src/lib/newline-gateway.server.ts`):
+
+- **Autenticação:** cada chamada leva `x-newline-timestamp` e `x-newline-signature`, que é o
+  HMAC-SHA256 de `timestamp.corpo` com o segredo `NEWLINE_WORKER_SECRET`, de 64 caracteres hex. O
+  servidor confere a assinatura em tempo constante e recusa horário fora da janela de 5 minutos.
+  Sem o segredo configurado, o endpoint responde 503 e não toca no banco.
+- **Autorização:** só as 16 funções `newline_svc_*` que o worker usa, e sempre com
+  `_company` = empresa Newline. Qualquer outra função é recusada, inclusive as da tela e as de outros
+  módulos.
+- **Validação:** formato exato dos argumentos (zod, sem campos extras), itens e clientes campo a
+  campo, lotes de até 2.000 registros e corpo de até 8 MB.
+- **Execução:** a função roda com a service_role que já existe no ambiente do servidor do Lovable
+  Cloud. O segredo do worker não serve para mais nada e pode ser trocado a qualquer momento.
+
+**Segredo [produção, credencial]:** gere no VPS, num arquivo 600:
 
 ```bash
-install -m 600 /dev/null ~/.config/poolflux/supabase-service-role.key
-read -rs -p "Cole a service_role key do projeto hfcvrcjbzivuzfdpmzqc: " K && printf '%s' "$K" > ~/.config/poolflux/supabase-service-role.key && unset K; echo
-wc -c ~/.config/poolflux/supabase-service-role.key   # só confere o tamanho
+install -m 600 /dev/null ~/.config/poolflux/newline-worker.secret
+openssl rand -hex 32 > ~/.config/poolflux/newline-worker.secret
+wc -c ~/.config/poolflux/newline-worker.secret   # 65 (64 + quebra de linha)
 ```
 
-A chave é a `SUPABASE_SERVICE_ROLE_KEY` do projeto, nas configurações do Lovable Cloud.
+Cadastre o mesmo valor no Lovable, em Cloud → Secrets, com o nome `NEWLINE_WORKER_SECRET`. Copie
+pelo seu terminal (`cat` do arquivo) direto para o campo do Lovable, sem colar em chat ou documento.
 
 ### 4.2 Configuração
 
@@ -145,24 +161,28 @@ O trecho `sql` já validado na homologação está em
 senha: a senha continua em `~/.config/poolflux/newline-sql.password`.
 
 ```bash
-python3 - <<'EOF'
+python3 - <<'PY'
 import json, os
+p = os.path.expanduser("~/.config/poolflux/newline-sync.json")
 sql = json.load(open(os.path.expanduser("~/.local/share/poolflux/conciliacao-newline/saida/implantacao/sql-config.json")))
 cfg = {
   "company_id": "c86498e0-be56-4ed4-a362-6cdfbf72eff7",
   "supabase_url": "https://hfcvrcjbzivuzfdpmzqc.supabase.co",
-  "service_role_key_file": "~/.config/poolflux/supabase-service-role.key",
+  "gateway_url": "https://poolflux.app/api/public/newline-worker",
+  "gateway_secret_file": "~/.config/poolflux/newline-worker.secret",
   "worker_name": "pool-vps",
-  "lote": 1000,
+  "lote": 500,
   "sql": sql,
 }
-p = os.path.expanduser("~/.config/poolflux/newline-sync.json")
 fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 os.write(fd, json.dumps(cfg, indent=2).encode()); os.close(fd)
 print("ok", p)
-EOF
+PY
 cd ~/projetos/imersaopool/scripts/newline-sync && npm ci
 ```
+
+Com `gateway_url`, o worker não usa `service_role_key_file`. Falhas de rede ou da hospedagem são
+repetidas até 3 vezes; as gravações são idempotentes.
 
 ### 4.3 Certificado do SQL Server
 
@@ -186,7 +206,10 @@ Atualize `cert_sha256` só depois de confirmar a nova impressão digital fora da
           (SELECT count(*) FROM public.role_permissions WHERE nav_key IN ('performance.newline','admin.integracao-newline')) AS menus;  -- 6
    ```
 
-5. **[produção, credencial]** Chave e configuração do worker (4.1 e 4.2).
+5. **[produção, credencial + publicação]** Segredo do worker no VPS e em Cloud → Secrets, publicação
+   do app com o endpoint e configuração do worker (4.1 e 4.2). Teste do canal sem gravar:
+   `curl -s -X POST https://poolflux.app/api/public/newline-worker` deve responder 401 (`não autorizado`);
+   503 indica que o segredo ainda não chegou ao ambiente.
 6. **[produção, gravação]** Carga histórica completa, a partir do VPS:
 
    ```bash

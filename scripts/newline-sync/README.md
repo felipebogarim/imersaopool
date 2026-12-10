@@ -1,14 +1,14 @@
 # Worker de sincronização Newline → PoolFlux
 
 Roda **no VPS**, nunca no navegador nem no Worker do app. Lê `VW_COMERCIAL_FATURAMENTO` e
-`VW_DIM_CLIENTES` (somente `SELECT`) e grava no PoolFlux pelas funções `newline_svc_*` (service_role).
+`VW_DIM_CLIENTES` (somente `SELECT`) e grava no PoolFlux pelas funções `newline_svc_*`: no Lovable Cloud, por chamadas assinadas (HMAC) ao endpoint `/api/public/newline-worker` do app (`gateway_url`), que executa com a service_role do servidor; em Supabase próprio, direto com a service_role.
 
 ## Segurança
 
 - TLS obrigatório. A identidade do servidor é validada pela impressão digital SHA-256 do certificado,
   conferida dentro da conexão, antes do login. Se o certificado for outro, a conexão é encerrada e a
   credencial não é enviada. O erro aparece na execução como `PIN divergente`.
-- A senha do SQL Server e a chave service_role ficam em arquivos com permissão 600, referenciados pela
+- A senha do SQL Server e o segredo do worker (ou a chave service_role, fora do Lovable Cloud) ficam em arquivos com permissão 600, referenciados pela
   configuração. Nenhuma das duas é impressa em log.
 - Consultas com palavras de escrita são recusadas. A sessão usa `READ UNCOMMITTED` e `LOCK_TIMEOUT`.
 - Um lock de processo impede duas sincronizações simultâneas no VPS.

@@ -127,6 +127,7 @@ import { Route as ApiPublicBackupCodigoRouteImport } from './routes/api/public/b
 import { Route as ApiPublicBackupDownloadRouteImport } from './routes/api/public/backup-download'
 import { Route as ApiPublicBackupRunRouteImport } from './routes/api/public/backup-run'
 import { Route as ApiPublicBackupToDriveRouteImport } from './routes/api/public/backup-to-drive'
+import { Route as ApiPublicNewlineWorkerRouteImport } from './routes/api/public/newline-worker'
 import { Route as ApiPublicPasskeysRouteImport } from './routes/api/public/passkeys'
 import { Route as LovableEmailSuppressionRouteImport } from './routes/lovable/email/suppression'
 import { Route as PortalRepMetasRowIdRouteImport } from './routes/portal-rep_.metas.$rowId'
@@ -809,6 +810,11 @@ const ApiPublicBackupToDriveRoute = ApiPublicBackupToDriveRouteImport.update({
   path: '/api/public/backup-to-drive',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicNewlineWorkerRoute = ApiPublicNewlineWorkerRouteImport.update({
+  id: '/api/public/newline-worker',
+  path: '/api/public/newline-worker',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicPasskeysRoute = ApiPublicPasskeysRouteImport.update({
   id: '/api/public/passkeys',
   path: '/api/public/passkeys',
@@ -1094,6 +1100,7 @@ export interface FileRoutesByFullPath {
   '/api/public/backup-download': typeof ApiPublicBackupDownloadRoute
   '/api/public/backup-run': typeof ApiPublicBackupRunRoute
   '/api/public/backup-to-drive': typeof ApiPublicBackupToDriveRoute
+  '/api/public/newline-worker': typeof ApiPublicNewlineWorkerRoute
   '/api/public/passkeys': typeof ApiPublicPasskeysRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/portal-rep/metas/$rowId': typeof PortalRepMetasRowIdRoute
@@ -1242,6 +1249,7 @@ export interface FileRoutesByTo {
   '/api/public/backup-download': typeof ApiPublicBackupDownloadRoute
   '/api/public/backup-run': typeof ApiPublicBackupRunRoute
   '/api/public/backup-to-drive': typeof ApiPublicBackupToDriveRoute
+  '/api/public/newline-worker': typeof ApiPublicNewlineWorkerRoute
   '/api/public/passkeys': typeof ApiPublicPasskeysRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/portal-rep/metas/$rowId': typeof PortalRepMetasRowIdRoute
@@ -1394,6 +1402,7 @@ export interface FileRoutesById {
   '/api/public/backup-download': typeof ApiPublicBackupDownloadRoute
   '/api/public/backup-run': typeof ApiPublicBackupRunRoute
   '/api/public/backup-to-drive': typeof ApiPublicBackupToDriveRoute
+  '/api/public/newline-worker': typeof ApiPublicNewlineWorkerRoute
   '/api/public/passkeys': typeof ApiPublicPasskeysRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/portal-rep_/metas/$rowId': typeof PortalRepMetasRowIdRoute
@@ -1546,6 +1555,7 @@ export interface FileRouteTypes {
     | '/api/public/backup-download'
     | '/api/public/backup-run'
     | '/api/public/backup-to-drive'
+    | '/api/public/newline-worker'
     | '/api/public/passkeys'
     | '/lovable/email/suppression'
     | '/portal-rep/metas/$rowId'
@@ -1694,6 +1704,7 @@ export interface FileRouteTypes {
     | '/api/public/backup-download'
     | '/api/public/backup-run'
     | '/api/public/backup-to-drive'
+    | '/api/public/newline-worker'
     | '/api/public/passkeys'
     | '/lovable/email/suppression'
     | '/portal-rep/metas/$rowId'
@@ -1845,6 +1856,7 @@ export interface FileRouteTypes {
     | '/api/public/backup-download'
     | '/api/public/backup-run'
     | '/api/public/backup-to-drive'
+    | '/api/public/newline-worker'
     | '/api/public/passkeys'
     | '/lovable/email/suppression'
     | '/portal-rep_/metas/$rowId'
@@ -1924,6 +1936,7 @@ export interface RootRouteChildren {
   ApiPublicBackupDownloadRoute: typeof ApiPublicBackupDownloadRoute
   ApiPublicBackupRunRoute: typeof ApiPublicBackupRunRoute
   ApiPublicBackupToDriveRoute: typeof ApiPublicBackupToDriveRoute
+  ApiPublicNewlineWorkerRoute: typeof ApiPublicNewlineWorkerRoute
   ApiPublicPasskeysRoute: typeof ApiPublicPasskeysRoute
   LovableEmailSuppressionRoute: typeof LovableEmailSuppressionRoute
   PortalRepMetasRowIdRoute: typeof PortalRepMetasRowIdRoute
@@ -2771,6 +2784,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicBackupToDriveRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/newline-worker': {
+      id: '/api/public/newline-worker'
+      path: '/api/public/newline-worker'
+      fullPath: '/api/public/newline-worker'
+      preLoaderRoute: typeof ApiPublicNewlineWorkerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/passkeys': {
       id: '/api/public/passkeys'
       path: '/api/public/passkeys'
@@ -3319,6 +3339,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicBackupDownloadRoute: ApiPublicBackupDownloadRoute,
   ApiPublicBackupRunRoute: ApiPublicBackupRunRoute,
   ApiPublicBackupToDriveRoute: ApiPublicBackupToDriveRoute,
+  ApiPublicNewlineWorkerRoute: ApiPublicNewlineWorkerRoute,
   ApiPublicPasskeysRoute: ApiPublicPasskeysRoute,
   LovableEmailSuppressionRoute: LovableEmailSuppressionRoute,
   PortalRepMetasRowIdRoute: PortalRepMetasRowIdRoute,

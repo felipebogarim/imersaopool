@@ -18,6 +18,7 @@ import {
   type FatLinhaOrigem,
 } from "../../src/lib/newline-fat";
 import { gerarUploadNewline, type Rpc } from "../../src/lib/newline-gerar";
+import { SEGREDO_MINIMO, assinarChamada } from "../../src/lib/newline-gateway";
 import { COLUNAS_DIM, COLUNAS_FAT, NewlineSql, type SqlConfig } from "./sqlserver";
 
 interface Config {
@@ -25,7 +26,11 @@ interface Config {
   supabase_url: string;
   /** Prefixo da API REST; "/rest/v1" no Supabase (padrão). */
   rest_path?: string;
-  service_role_key_file: string;
+  /** Acesso direto (Supabase próprio/homologação local). */
+  service_role_key_file?: string;
+  /** Lovable Cloud: endpoint do app que recebe as chamadas assinadas (sem service_role no VPS). */
+  gateway_url?: string;
+  gateway_secret_file?: string;
   worker_name?: string;
   sql: SqlConfig;
   lote?: number;
@@ -46,12 +51,59 @@ function carregarConfig(): Config {
     path.join(os.homedir(), ".config/poolflux/newline-sync.json");
   const c = JSON.parse(fs.readFileSync(p, "utf8")) as Config;
   const exp = (s: string) => s.replace(/^~(?=\/)/, os.homedir());
-  c.service_role_key_file = exp(c.service_role_key_file ?? "");
+  if (c.service_role_key_file) c.service_role_key_file = exp(c.service_role_key_file);
+  if (c.gateway_secret_file) c.gateway_secret_file = exp(c.gateway_secret_file);
   c.sql.password_file = exp(c.sql.password_file);
   return c;
 }
 
+/** Chamada assinada ao endpoint do app (Lovable Cloud), que executa a função com a service_role. */
+function gatewayRpc(cfg: Config): Rpc {
+  const segredo = fs.readFileSync(cfg.gateway_secret_file!, "utf8").trim();
+  if (segredo.length < SEGREDO_MINIMO) throw new Error("gateway_secret_file: segredo curto demais");
+  return async (fn, args) => {
+    const corpo = JSON.stringify({ fn, args });
+    // Falha de rede ou da hospedagem (não do banco): até 3 novas tentativas. As gravações são
+    // idempotentes (upsert por chave do item/cliente).
+    for (let tentativa = 0; ; tentativa++) {
+      const ts = String(Date.now());
+      let r: Response;
+      try {
+        r = await fetch(cfg.gateway_url!, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-newline-timestamp": ts,
+            "x-newline-signature": assinarChamada(segredo, ts, corpo),
+          },
+          body: corpo,
+          signal: AbortSignal.timeout(120_000),
+        });
+      } catch (e) {
+        if (tentativa < 3) {
+          await new Promise((ok) => setTimeout(ok, 2000 * 2 ** tentativa));
+          continue;
+        }
+        throw new Error(`${fn}: falha de rede: ${(e as Error).message}`);
+      }
+      const txt = await r.text();
+      const transitorio =
+        r.status === 500 || r.status === 502 || r.status === 504 || r.status >= 520;
+      if (transitorio && tentativa < 3) {
+        await new Promise((ok) => setTimeout(ok, 2000 * 2 ** tentativa));
+        continue;
+      }
+      if (!r.ok) throw new Error(`${fn}: HTTP ${r.status} ${txt.slice(0, 300)}`);
+      return (JSON.parse(txt) as { data: unknown }).data;
+    }
+  };
+}
+
 function supabaseRpc(cfg: Config): Rpc {
+  if (cfg.gateway_url) return gatewayRpc(cfg);
+  if (!cfg.service_role_key_file) {
+    throw new Error("Configure gateway_url + gateway_secret_file ou service_role_key_file");
+  }
   const key = fs.readFileSync(cfg.service_role_key_file, "utf8").trim();
   return async (fn, body) => {
     const r = await fetch(

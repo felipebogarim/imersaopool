@@ -1,9 +1,10 @@
 {
   "company_id": "<uuid da empresa Newline no PoolFlux>",
   "supabase_url": "https://<projeto>.supabase.co",
-  "service_role_key_file": "~/.config/poolflux/supabase-service-role.key",
+  "gateway_url": "https://<domínio do app>/api/public/newline-worker",
+  "gateway_secret_file": "~/.config/poolflux/newline-worker.secret",
   "worker_name": "vps-poolflux",
-  "lote": 1000,
+  "lote": 500,
   "sql": {
     "server": "<host do SQL Server da Newline>",
     "port": 1433,
