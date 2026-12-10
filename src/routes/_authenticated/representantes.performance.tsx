@@ -81,6 +81,8 @@ type Row = {
   total_meta: number | null;
   total_pct: number | null;
   total_pct_status: FarolStatus | null;
+  /** Versões Newline marcam aqui a linha sem vínculo confiável ("Newline: vínculo pendente (...)"). */
+  observacao?: string | null;
 };
 
 type StatusCarrier = {
@@ -257,6 +259,7 @@ export function PerformancePageContent() {
           total_meta: r.total_meta,
           total_pct: r.total_pct ?? null,
           total_pct_status: (r.total_pct_status ?? null) as FarolStatus | null,
+          observacao: r.observacao ?? null,
         })),
     [dbRows],
   );
@@ -1586,7 +1589,13 @@ function MatrixCell({
 
   // O valor numérico da célula define primeiro a faixa percentual; a cor é
   // sempre consequência dessa faixa, inclusive para 0%.
-  const faixa = status ? FAROL_FAIXA_TEXT[status] : "Sem dado";
+  // Linha Newline sem vínculo confiável: o cliente não foi conciliado (não é falta de dado nem zero).
+  const pendenteNewline = !!row.observacao?.startsWith("Newline: vínculo pendente");
+  const faixa = status
+    ? FAROL_FAIXA_TEXT[status]
+    : pendenteNewline && meta != null
+      ? "Vínculo pendente"
+      : "Sem dado";
 
   if (viewMode === "percentual") {
     return (

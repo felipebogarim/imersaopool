@@ -40,7 +40,11 @@ export interface GerarArgs {
   linhasDaBase?: (uploadId: string) => Promise<LinhaPct[]>;
 }
 
-export type LinhaPct = { razao_social: string; familia_pct: Record<string, number> | null };
+export type LinhaPct = {
+  razao_social: string;
+  ordem?: number | null;
+  familia_pct: Record<string, number> | null;
+};
 
 type Agregado = {
   cod_cliente: number | null;
@@ -103,8 +107,13 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
     const linhas = a.linhasDaBase
       ? await a.linhasDaBase(a.baseUploadId)
       : ((await rpc("newline_q_linhas_upload", { _upload_id: a.baseUploadId })) as LinhaPct[]);
-    const pct = new Map(linhas.map((l) => [l.razao_social, l.familia_pct]));
-    base.rows = base.rows.map((r) => ({ ...r, familia_pct: pct.get(r.razao_social) ?? null }));
+    // a mesma razão social pode aparecer em mais de uma linha: casa por nome e ordem
+    const pct = new Map(linhas.map((l) => [`${l.razao_social}|${l.ordem ?? ""}`, l.familia_pct]));
+    const soNome = new Map(linhas.map((l) => [l.razao_social, l.familia_pct]));
+    base.rows = base.rows.map((r) => ({
+      ...r,
+      familia_pct: pct.get(`${r.razao_social}|${r.ordem}`) ?? soNome.get(r.razao_social) ?? null,
+    }));
   }
   const regra = a.regraEntregaFutura ?? "faturamento";
   const competencias = competenciasEntre(base.periodo_inicio, base.periodo_fim);

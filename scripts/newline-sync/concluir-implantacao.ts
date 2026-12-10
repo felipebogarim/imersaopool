@@ -24,7 +24,7 @@ const SAIDA = path.join(
 const CARGA_INTEGRAL = "2026-12-10T18:34:00Z";
 // Versões geradas antes da escolha de modalidade pelos atingimentos da planilha usaram sempre o
 // realizado acumulado; se a modalidade correta for outra, são regeneradas (a antiga fica no histórico).
-const CORRECAO_MODALIDADE = "2026-12-10T21:30:00Z";
+const CORRECAO_MODALIDADE = "2026-12-10T20:40:00Z";
 
 const cfgPath =
   process.env.NEWLINE_SYNC_CONFIG ?? path.join(os.homedir(), ".config/poolflux/newline-sync.json");

@@ -97,7 +97,7 @@ export const CONSULTAS: Partial<Record<ChamadaWorker, Consulta>> = {
     }),
   // Empresa do upload conferida antes (referenciasDaChamada).
   newline_q_linhas_upload: (db, a) =>
-    todas(db, "rep_performance_rows", "razao_social,familia_pct", {
+    todas(db, "rep_performance_rows", "razao_social,ordem,familia_pct", {
       upload_id: a._upload_id as string,
     }),
   newline_q_vincular: async (db, a) => {

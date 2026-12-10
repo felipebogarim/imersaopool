@@ -119,7 +119,7 @@ export const gerarUploadNewlineFn = createServerFn({ method: "POST" })
           }
         )
           .from("rep_performance_rows")
-          .select("razao_social, familia_pct")
+          .select("razao_social, ordem, familia_pct")
           .eq("upload_id", uploadId);
         if (error) throw new Error(error.message);
         return linhas ?? [];
