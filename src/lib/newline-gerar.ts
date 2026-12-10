@@ -32,6 +32,47 @@ export interface GerarArgs {
   ativar?: boolean;
 }
 
+type Agregado = {
+  cod_cliente: number | null;
+  competencia: string;
+  familia: string | null;
+  valor: number | string;
+};
+
+/** Limite de linhas por resposta da API do banco (max_rows do PostgREST no Supabase). */
+export const LIMITE_LINHAS_API = 1000;
+
+/**
+ * Agregados do representante buscados mês a mês: numa chamada só, o período inteiro passa do
+ * limite de linhas da API e a resposta vem truncada sem erro (valor da Performance subestimado).
+ * Um mês fica bem abaixo do limite; se algum chegar nele, a geração é recusada em vez de truncar.
+ */
+export async function agregadosPorMes(
+  rpc: Rpc,
+  companyId: string,
+  codRepresentante: number,
+  competencias: string[],
+  regra: RegraEntregaFutura,
+): Promise<Agregado[]> {
+  const out: Agregado[] = [];
+  for (const c of competencias) {
+    const linhas =
+      ((await rpc("newline_svc_fat_agregado", {
+        _company: companyId,
+        _cod_representante: codRepresentante,
+        _inicio: c,
+        _fim: c,
+        _regra: regra,
+      })) as Agregado[] | null) ?? [];
+    if (linhas.length >= LIMITE_LINHAS_API)
+      throw new Error(
+        `Faturamento de ${c.slice(0, 7)} chegou ao limite de ${LIMITE_LINHAS_API} linhas da API: geração recusada para não truncar valores`,
+      );
+    out.push(...linhas);
+  }
+  return out;
+}
+
 export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
   const base = (await rpc("newline_svc_base_upload", {
     _upload_id: a.baseUploadId,
@@ -49,20 +90,7 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
   const competencias = competenciasEntre(base.periodo_inicio, base.periodo_fim);
 
   const [agregados, clientesNL, clientesPF, decisoes] = await Promise.all([
-    rpc("newline_svc_fat_agregado", {
-      _company: a.companyId,
-      _cod_representante: a.codRepresentante,
-      _inicio: base.periodo_inicio,
-      _fim: base.periodo_fim,
-      _regra: regra,
-    }) as Promise<
-      {
-        cod_cliente: number | null;
-        competencia: string;
-        familia: string | null;
-        valor: number | string;
-      }[]
-    >,
+    agregadosPorMes(rpc, a.companyId, a.codRepresentante, competencias, regra),
     rpc("newline_svc_clientes", { _company: a.companyId }) as Promise<ClienteNL[]>,
     rpc("newline_svc_clientes_pf", {
       _representative_id: a.representativeId,
