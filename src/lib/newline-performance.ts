@@ -385,9 +385,41 @@ export function montarPerformanceNewline(args: {
 }
 
 /** Compara, célula a célula, o upload-base (planilha) com o resultado Newline. */
+/** Faixa do farol para um atingimento (mesmos limites de performance_private.farol_from_ratio). */
+export function faixaFarol(ratio: number): string {
+  if (ratio <= 0) return "sem_compra";
+  if (ratio < 0.5) return "abaixo_meta";
+  if (ratio < 0.7) return "pode_melhorar";
+  if (ratio < 0.9) return "proximo";
+  if (ratio <= 1) return "otimo";
+  return "excelente";
+}
+
+/**
+ * Coeficientes que a importação grava quando a planilha só traz a cor do farol (não é atingimento
+ * medido; ver performance-bi-engine). Com eles a comparação é por faixa, nunca por valor estimado.
+ */
+const COEFICIENTE_FAROL: Record<string, string> = {
+  "0.25": "abaixo_meta",
+  "0.6": "pode_melhorar",
+  "0.8": "proximo",
+  "0.95": "otimo",
+  "1.1": "excelente",
+};
+const chaveCoef = (p: number) => String(Math.round(p * 100) / 100);
+
+/** true quando todos os percentuais da planilha são coeficientes de farol. */
+export function percentuaisSaoFarol(base: BaseUpload): boolean {
+  const vals = base.rows.flatMap((r) => Object.values(r.familia_pct ?? {}));
+  return vals.length > 0 && vals.every((p) => chaveCoef(p) in COEFICIENTE_FAROL);
+}
+
+export type TipoComparacao = "valor" | "percentual" | "farol";
+
 export function compararComBase(base: BaseUpload, res: ResultadoNewline, tolerancia = 0.01) {
   const campo = res.modalidade === "media" ? "media" : "realizado";
   const porNome = new Map(res.linhas.map((l) => [normTexto(l.razao_social), l]));
+  const farol = percentuaisSaoFarol(base);
   const celulas: {
     razao_social: string;
     familia: string;
@@ -395,48 +427,82 @@ export function compararComBase(base: BaseUpload, res: ResultadoNewline, toleran
     newline: number;
     dif: number;
     ok: boolean;
+    faixa_planilha?: string;
+    faixa_newline?: string;
   }[] = [];
+  let tipo: TipoComparacao = "valor";
   for (const r of base.rows) {
     const l = porNome.get(normTexto(r.razao_social));
     if (!l || !VINCULO_CONFIAVEL.has(l.vinculo.status)) continue;
-    // Planilha com o realizado (ou média) em valor; sem ele, realizado implícito = meta × atingimento,
-    // com folga do arredondamento do percentual (meio ponto percentual da meta).
+    const valores = (l[campo] as Record<string, number>) ?? {};
     const vals = (r[campo] ?? {}) as Record<string, number>;
-    const doPct = !Object.keys(vals).length && campo === "realizado";
-    const fontes: [string, number, number][] = doPct
-      ? Object.entries(r.familia_pct ?? {}).flatMap(([f, pct]) => {
-          const meta = r.metas?.[f];
-          return typeof pct === "number" &&
-            Number.isFinite(pct) &&
-            typeof meta === "number" &&
-            meta > 0
-            ? [[f, meta * pct, meta * 0.005] as [string, number, number]]
-            : [];
-        })
-      : Object.entries(vals).map(([f, pv]) => [f, pv, 0] as [string, number, number]);
-    for (const [f, pv, folga] of fontes) {
-      if (typeof pv !== "number" || !Number.isFinite(pv)) continue;
-      const nv = (l[campo] as Record<string, number>)[f] ?? 0;
+    if (Object.keys(vals).length) {
+      // Planilha com o valor (realizado ou média): comparação direta.
+      for (const [f, pv] of Object.entries(vals)) {
+        if (typeof pv !== "number" || !Number.isFinite(pv)) continue;
+        const nv = valores[f] ?? 0;
+        const dif = nv - pv;
+        celulas.push({
+          razao_social: r.razao_social,
+          familia: f,
+          planilha: pv,
+          newline: nv,
+          dif: arred(dif),
+          ok: Math.abs(dif) <= Math.max(1, Math.abs(pv) * tolerancia),
+        });
+      }
+      continue;
+    }
+    // Sem valor na planilha: compara com meta × atingimento. Se o atingimento for coeficiente de
+    // farol, compara a faixa (o valor estimado serve só de referência).
+    for (const [f, pct] of Object.entries(r.familia_pct ?? {})) {
+      const meta = r.metas?.[f];
+      if (typeof pct !== "number" || !Number.isFinite(pct) || typeof meta !== "number" || meta <= 0)
+        continue;
+      const pv = meta * pct;
+      const nv = valores[f] ?? 0;
       const dif = nv - pv;
-      celulas.push({
-        razao_social: r.razao_social,
-        familia: f,
-        planilha: arred(pv),
-        newline: nv,
-        dif: arred(dif),
-        ok: Math.abs(dif) <= Math.max(1, Math.abs(pv) * tolerancia, folga),
-      });
+      if (farol) {
+        tipo = "farol";
+        const fp = COEFICIENTE_FAROL[chaveCoef(pct)];
+        const fnRaw = faixaFarol(nv / meta);
+        // a cor "abaixo da meta" da planilha cobre também quem não comprou
+        const fn = fnRaw === "sem_compra" ? "abaixo_meta" : fnRaw;
+        celulas.push({
+          razao_social: r.razao_social,
+          familia: f,
+          planilha: arred(pv),
+          newline: nv,
+          dif: arred(dif),
+          ok: fp === fn,
+          faixa_planilha: fp,
+          faixa_newline: fnRaw,
+        });
+      } else {
+        tipo = "percentual";
+        celulas.push({
+          razao_social: r.razao_social,
+          familia: f,
+          planilha: arred(pv),
+          newline: nv,
+          dif: arred(dif),
+          // folga do arredondamento do percentual: meio ponto percentual da meta
+          ok: Math.abs(dif) <= Math.max(1, Math.abs(pv) * tolerancia, meta * 0.005),
+        });
+      }
     }
   }
   const tp = celulas.reduce((s, c) => s + c.planilha, 0);
   const tn = celulas.reduce((s, c) => s + c.newline, 0);
   return {
+    tipo,
     celulas,
     total: celulas.length,
     dentro: celulas.filter((c) => c.ok).length,
     total_planilha: arred(tp),
     total_newline: arred(tn),
-    dif_pct: tp ? Math.round(((tn - tp) / tp) * 10000) / 100 : null,
+    // com farol, o total da planilha é só referência (coeficientes), não valor medido
+    dif_pct: tp && tipo !== "farol" ? Math.round(((tn - tp) / tp) * 10000) / 100 : null,
   };
 }
 

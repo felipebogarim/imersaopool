@@ -22,6 +22,9 @@ const SAIDA = path.join(
 );
 // Versões Newline geradas depois da carga integral já contam como geradas (não duplica).
 const CARGA_INTEGRAL = "2026-12-10T18:34:00Z";
+// Versões geradas antes da escolha de modalidade pelos atingimentos da planilha usaram sempre o
+// realizado acumulado; se a modalidade correta for outra, são regeneradas (a antiga fica no histórico).
+const CORRECAO_MODALIDADE = "2026-12-10T21:30:00Z";
 
 const cfgPath =
   process.env.NEWLINE_SYNC_CONFIG ?? path.join(os.homedir(), ".config/poolflux/newline-sync.json");
@@ -285,12 +288,15 @@ async function main() {
       conciliacao.push({ ...linha, situacao: "upload manual sem período definido" });
       continue;
     }
-    const jaGerada = uploads.find(
-      (u) =>
-        u.representative_id === v.representative_id &&
-        u.origem === "newline" &&
-        u.created_at >= CARGA_INTEGRAL,
-    );
+    // a mais recente gerada depois da carga integral
+    const jaGerada = uploads
+      .filter(
+        (u) =>
+          u.representative_id === v.representative_id &&
+          u.origem === "newline" &&
+          u.created_at >= CARGA_INTEGRAL,
+      )
+      .sort((x, y) => (x.created_at < y.created_at ? 1 : -1))[0];
     if (SIMULAR) {
       conciliacao.push({
         ...linha,
@@ -299,7 +305,7 @@ async function main() {
       continue;
     }
     try {
-      const r = await gerarUploadNewline(rpc, {
+      let r = await gerarUploadNewline(rpc, {
         companyId: C,
         representativeId: v.representative_id,
         codRepresentante: v.cod_representante,
@@ -308,6 +314,27 @@ async function main() {
         // versão inativa já gerada depois da carga: só recalcula a conciliação (não duplica)
         somenteComparar: !!jaGerada,
       });
+      const fonteNewline = fontes.some(
+        (f) => f.representative_id === v.representative_id && f.fonte === "newline",
+      );
+      if (jaGerada && jaGerada.created_at < CORRECAO_MODALIDADE && r.modalidade !== "realizado") {
+        // versão antiga na modalidade errada: regenera; quem já usa a Newline recebe a corrigida pelo
+        // mecanismo de substituição da versão ativa (histórico preservado)
+        const nova = await gerarUploadNewline(rpc, {
+          companyId: C,
+          representativeId: v.representative_id,
+          codRepresentante: v.cod_representante,
+          baseUploadId: base.id,
+          ativar: fonteNewline,
+        });
+        r = nova;
+        linha.regenerada = {
+          substituiu: nova.substituiu,
+          ativa: nova.ativo,
+          anterior: jaGerada.id,
+        };
+        log("regenerada", { cod: v.cod_representante, ativa: nova.ativo });
+      }
       const cmp = r.comparacao;
       const pctOk = cmp.total ? cmp.dentro_1pct / cmp.total : 0;
       const dif = cmp.dif_pct;
@@ -315,12 +342,16 @@ async function main() {
       const pend = r.diagnostico.total_newline
         ? r.diagnostico.total_codigos_pendentes / r.diagnostico.total_newline
         : 0;
-      const confere = cmp.total >= 5 && dif !== null && Math.abs(dif) <= 3;
+      // Planilha com valores: diferença total (≤1% apto, ≤3% ressalvas). Planilha só com farol:
+      // concordância de faixa célula a célula (≥90% apto, ≥80% ressalvas); não há valor a comparar.
+      const farol = cmp.tipo === "farol";
+      const confere = cmp.total >= 5 && (farol ? pctOk >= 0.8 : dif !== null && Math.abs(dif) <= 3);
+      const pleno = farol ? pctOk >= 0.9 : dif !== null && Math.abs(dif) <= 1 && pctOk >= 0.9;
       const situacao = !confere
         ? "não apto"
         : pend > 0.02
           ? "depende de agrupamentos"
-          : Math.abs(dif!) <= 1 && pctOk >= 0.9
+          : pleno
             ? "apto"
             : "apto com ressalvas";
       conciliacao.push({
@@ -328,8 +359,12 @@ async function main() {
         situacao,
         pct_valor_em_grupos_pendentes: Math.round(pend * 1000) / 10,
         upload_newline_inativo: r.upload_id ?? jaGerada?.id ?? null,
+        tipo_comparacao: cmp.tipo,
+        modalidade: r.modalidade,
+        criterio_modalidade: cmp.criterio_modalidade,
         celulas: cmp.total,
         celulas_dentro_1pct: cmp.dentro_1pct,
+        valor_grupos_pendentes: r.diagnostico.total_codigos_pendentes,
         total_planilha: cmp.total_planilha,
         total_newline: cmp.total_newline,
         dif_pct: dif,

@@ -254,4 +254,43 @@ describe("montarPerformanceNewline", () => {
       ok: false,
     });
   });
+
+  it("com atingimento em coeficiente de farol, compara a faixa e não o valor estimado", () => {
+    const baseFarol = {
+      id: "u",
+      periodo_label: "Jan a Out",
+      periodo_inicio: "2026-01-01",
+      periodo_fim: "2026-10-31",
+      familias: ["PERFIL", "PRO LED", "PRO LAMP"],
+      rows: [
+        {
+          razao_social: "ALFA",
+          categoria: null,
+          ordem: 1,
+          metas: { PERFIL: 1000, "PRO LED": 1000, "PRO LAMP": 1000 },
+          realizado: {},
+          familia_pct: { PERFIL: 0.95, "PRO LED": 0.25, "PRO LAMP": 1.1 },
+        },
+      ],
+    };
+    const res = {
+      modalidade: "media",
+      linhas: [
+        {
+          razao_social: "ALFA",
+          vinculo: { status: "confirmada", cod_clientes: [1], motivo: "" },
+          realizado: {},
+          media: { PERFIL: 990, "PRO LED": 0, "PRO LAMP": 800 },
+        },
+      ],
+    } as unknown as Parameters<typeof compararComBase>[1];
+    const c = compararComBase(baseFarol, res);
+    expect(c.tipo).toBe("farol");
+    expect(c.dif_pct).toBeNull();
+    expect(c.celulas.map((x) => [x.familia, x.ok])).toEqual([
+      ["PERFIL", true],
+      ["PRO LED", true],
+      ["PRO LAMP", false],
+    ]);
+  });
 });

@@ -96,11 +96,10 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
     throw new Error("Upload-base sem período (início/fim) definido");
   if (!base.rows?.length)
     throw new Error("Upload-base sem linhas de clientes: não há metas para comparar com a Newline");
-  if (
-    base.rows.every(
-      (r) => !Object.keys(r.realizado ?? {}).length && !Object.keys(r.media ?? {}).length,
-    )
-  ) {
+  const semValores = base.rows.every(
+    (r) => !Object.keys(r.realizado ?? {}).length && !Object.keys(r.media ?? {}).length,
+  );
+  if (semValores) {
     const linhas = a.linhasDaBase
       ? await a.linhasDaBase(a.baseUploadId)
       : ((await rpc("newline_q_linhas_upload", { _upload_id: a.baseUploadId })) as LinhaPct[]);
@@ -120,7 +119,7 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
     rpc("newline_svc_decisoes", { _company: a.companyId }) as Promise<LinkDecisao[]>,
   ]);
 
-  const res = montarPerformanceNewline({
+  const entrada = {
     base,
     competencias,
     agregados: (agregados ?? []).map((g) => ({
@@ -132,9 +131,26 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
     clientesPF: clientesPF ?? [],
     clientesNL: clientesNL ?? [],
     decisoes: decisoes ?? [],
-  });
-  const comparacao = compararComBase(base, res);
+  };
+  let res = montarPerformanceNewline(entrada);
+  let comparacao = compararComBase(base, res);
+  let criterioModalidade = "valores da planilha";
+  if (semValores && base.rows.some((r) => Object.keys(r.familia_pct ?? {}).length)) {
+    // Planilha só com meta e atingimento: a meta pode ser do período (realizado acumulado) ou mensal
+    // (média). Vale a modalidade que reproduz os atingimentos da própria planilha.
+    const outra = res.modalidade === "media" ? "realizado" : "media";
+    const alt = montarPerformanceNewline({ ...entrada, modalidade: outra });
+    const altCmp = compararComBase(base, alt);
+    const taxa = (c: typeof comparacao) => (c.total ? c.dentro / c.total : 0);
+    if (taxa(altCmp) > taxa(comparacao)) {
+      res = alt;
+      comparacao = altCmp;
+    }
+    criterioModalidade = `atingimentos da planilha (${res.modalidade}: ${Math.round(taxa(comparacao) * 100)}% das células)`;
+  }
   const resumoComparacao = {
+    tipo: comparacao.tipo,
+    criterio_modalidade: criterioModalidade,
     total: comparacao.total,
     dentro_1pct: comparacao.dentro,
     total_planilha: comparacao.total_planilha,
