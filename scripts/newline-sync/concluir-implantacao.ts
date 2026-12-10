@@ -305,20 +305,29 @@ async function main() {
         codRepresentante: v.cod_representante,
         baseUploadId: base.id,
         ativar: false,
+        // versão inativa já gerada depois da carga: só recalcula a conciliação (não duplica)
+        somenteComparar: !!jaGerada,
       });
       const cmp = r.comparacao;
       const pctOk = cmp.total ? cmp.dentro_1pct / cmp.total : 0;
       const dif = cmp.dif_pct;
-      const situacao =
-        cmp.total >= 5 && dif !== null && Math.abs(dif) <= 1 && pctOk >= 0.9
-          ? "apto"
-          : cmp.total >= 5 && dif !== null && Math.abs(dif) <= 3
-            ? "apto com ressalvas"
-            : "não apto";
+      // Valor dos clientes em grupos ainda sem decisão: fica fora da versão Newline até a decisão.
+      const pend = r.diagnostico.total_newline
+        ? r.diagnostico.total_codigos_pendentes / r.diagnostico.total_newline
+        : 0;
+      const confere = cmp.total >= 5 && dif !== null && Math.abs(dif) <= 3;
+      const situacao = !confere
+        ? "não apto"
+        : pend > 0.02
+          ? "depende de agrupamentos"
+          : Math.abs(dif!) <= 1 && pctOk >= 0.9
+            ? "apto"
+            : "apto com ressalvas";
       conciliacao.push({
         ...linha,
         situacao,
-        upload_newline_inativo: r.upload_id,
+        pct_valor_em_grupos_pendentes: Math.round(pend * 1000) / 10,
+        upload_newline_inativo: r.upload_id ?? jaGerada?.id ?? null,
         celulas: cmp.total,
         celulas_dentro_1pct: cmp.dentro_1pct,
         total_planilha: cmp.total_planilha,
@@ -326,7 +335,14 @@ async function main() {
         dif_pct: dif,
         diagnostico: r.diagnostico,
       });
-      log("versao", { cod: v.cod_representante, situacao, dif_pct: dif, celulas: cmp.total });
+      log("versao", {
+        cod: v.cod_representante,
+        situacao,
+        dif_pct: dif,
+        celulas: cmp.total,
+        dentro_1pct: cmp.dentro_1pct,
+        pct_grupos_pendentes: Math.round(pend * 1000) / 10,
+      });
     } catch (e) {
       conciliacao.push({
         ...linha,

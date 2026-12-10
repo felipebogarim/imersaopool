@@ -213,4 +213,45 @@ describe("montarPerformanceNewline", () => {
     expect(c.dentro).toBe(1);
     expect(c.dif_pct).toBe(0);
   });
+
+  it("sem realizado na planilha, compara com meta × atingimento, com folga do arredondamento", () => {
+    const baseMeta = {
+      id: "u",
+      periodo_label: "Jan a Out",
+      periodo_inicio: "2026-01-01",
+      periodo_fim: "2026-10-31",
+      familias: ["PERFIL", "PRO LED"],
+      rows: [
+        {
+          razao_social: "ALFA",
+          categoria: null,
+          ordem: 1,
+          metas: { PERFIL: 1000, "PRO LED": 2000 },
+          realizado: {},
+          familia_pct: { PERFIL: 0.87, "PRO LED": 0.5 },
+        },
+      ],
+    };
+    const res = {
+      modalidade: "realizado",
+      linhas: [
+        {
+          razao_social: "ALFA",
+          vinculo: { status: "confirmada", cod_clientes: [1], motivo: "" },
+          realizado: { PERFIL: 873, "PRO LED": 1200 },
+          media: {},
+        },
+      ],
+    } as unknown as Parameters<typeof compararComBase>[1];
+    const c = compararComBase(baseMeta, res);
+    expect(c.total).toBe(2);
+    expect(c.celulas.find((x) => x.familia === "PERFIL")).toMatchObject({
+      planilha: 870,
+      ok: true,
+    });
+    expect(c.celulas.find((x) => x.familia === "PRO LED")).toMatchObject({
+      planilha: 1000,
+      ok: false,
+    });
+  });
 });

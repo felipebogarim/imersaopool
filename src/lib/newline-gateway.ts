@@ -172,6 +172,7 @@ export const CHAMADAS_WORKER = {
   newline_q_vinculos: z.object({ _company: empresa }).strict(),
   newline_q_uploads: z.object({ _company: empresa }).strict(),
   newline_q_clientes_pf: z.object({ _company: empresa }).strict(),
+  newline_q_linhas_upload: z.object({ _upload_id: uuid }).strict(),
   newline_q_vincular: z
     .object({
       _company: empresa,
@@ -225,7 +226,8 @@ export function referenciasDaChamada(
     if (typeof id === "string") refs.push({ tabela, id });
   };
   if ("_run" in args) add("newline_sync_runs", args._run);
-  if (fn === "newline_svc_base_upload") add("rep_performance_uploads", args._upload_id);
+  if (fn === "newline_svc_base_upload" || fn === "newline_q_linhas_upload")
+    add("rep_performance_uploads", args._upload_id);
   if (fn === "newline_svc_clientes_pf" || fn === "newline_q_vincular")
     add("representatives", args._representative_id);
   if (fn === "newline_svc_store_upload") {

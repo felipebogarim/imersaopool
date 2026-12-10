@@ -13,6 +13,8 @@ export interface BaseRow {
   metas: Record<string, number>;
   realizado?: Record<string, number>;
   media?: Record<string, number>;
+  /** Atingimento por família da planilha (1 = 100%), quando ela traz percentual em vez do realizado. */
+  familia_pct?: Record<string, number> | null;
   total_meta?: number | null;
 }
 export interface BaseUpload {
@@ -397,18 +399,32 @@ export function compararComBase(base: BaseUpload, res: ResultadoNewline, toleran
   for (const r of base.rows) {
     const l = porNome.get(normTexto(r.razao_social));
     if (!l || !VINCULO_CONFIAVEL.has(l.vinculo.status)) continue;
+    // Planilha com o realizado (ou média) em valor; sem ele, realizado implícito = meta × atingimento,
+    // com folga do arredondamento do percentual (meio ponto percentual da meta).
     const vals = (r[campo] ?? {}) as Record<string, number>;
-    for (const [f, pv] of Object.entries(vals)) {
+    const doPct = !Object.keys(vals).length && campo === "realizado";
+    const fontes: [string, number, number][] = doPct
+      ? Object.entries(r.familia_pct ?? {}).flatMap(([f, pct]) => {
+          const meta = r.metas?.[f];
+          return typeof pct === "number" &&
+            Number.isFinite(pct) &&
+            typeof meta === "number" &&
+            meta > 0
+            ? [[f, meta * pct, meta * 0.005] as [string, number, number]]
+            : [];
+        })
+      : Object.entries(vals).map(([f, pv]) => [f, pv, 0] as [string, number, number]);
+    for (const [f, pv, folga] of fontes) {
       if (typeof pv !== "number" || !Number.isFinite(pv)) continue;
       const nv = (l[campo] as Record<string, number>)[f] ?? 0;
       const dif = nv - pv;
       celulas.push({
         razao_social: r.razao_social,
         familia: f,
-        planilha: pv,
+        planilha: arred(pv),
         newline: nv,
         dif: arred(dif),
-        ok: Math.abs(dif) <= Math.max(1, Math.abs(pv) * tolerancia),
+        ok: Math.abs(dif) <= Math.max(1, Math.abs(pv) * tolerancia, folga),
       });
     }
   }

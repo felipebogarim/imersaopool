@@ -5,7 +5,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { Rpc } from "@/lib/newline-gerar";
+import type { LinhaPct, Rpc } from "@/lib/newline-gerar";
 
 type Ctx = {
   supabase: {
@@ -102,6 +102,28 @@ export const gerarUploadNewlineFn = createServerFn({ method: "POST" })
         (cfg.data?.regra_entrega_futura as "faturamento" | "remessa" | undefined) ?? "faturamento",
       geradoPor: (context as unknown as Ctx).userId,
       ativar: false,
+      linhasDaBase: async (uploadId) => {
+        const { data: linhas, error } = await (
+          db as unknown as {
+            from: (t: string) => {
+              select: (c: string) => {
+                eq: (
+                  k: string,
+                  v: string,
+                ) => PromiseLike<{
+                  data: LinhaPct[] | null;
+                  error: { message: string } | null;
+                }>;
+              };
+            };
+          }
+        )
+          .from("rep_performance_rows")
+          .select("razao_social, familia_pct")
+          .eq("upload_id", uploadId);
+        if (error) throw new Error(error.message);
+        return linhas ?? [];
+      },
     });
     return {
       upload_id: r.upload_id,

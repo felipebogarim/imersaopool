@@ -30,7 +30,17 @@ export interface GerarArgs {
   geradoPor?: string | null;
   /** true: substitui o upload Newline ativo gerado da mesma base (regeneração após sincronização). */
   ativar?: boolean;
+  /** true: só compara com a planilha, sem gravar a versão (conciliação de versão já gerada). */
+  somenteComparar?: boolean;
+  /**
+   * Atingimento por família das linhas do upload-base (rep_performance_rows.familia_pct), para
+   * planilhas que trazem meta e percentual em vez do realizado. Sem esta função, usa a consulta
+   * newline_q_linhas_upload do canal do worker.
+   */
+  linhasDaBase?: (uploadId: string) => Promise<LinhaPct[]>;
 }
+
+export type LinhaPct = { razao_social: string; familia_pct: Record<string, number> | null };
 
 type Agregado = {
   cod_cliente: number | null;
@@ -86,6 +96,17 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
     throw new Error("Upload-base sem período (início/fim) definido");
   if (!base.rows?.length)
     throw new Error("Upload-base sem linhas de clientes: não há metas para comparar com a Newline");
+  if (
+    base.rows.every(
+      (r) => !Object.keys(r.realizado ?? {}).length && !Object.keys(r.media ?? {}).length,
+    )
+  ) {
+    const linhas = a.linhasDaBase
+      ? await a.linhasDaBase(a.baseUploadId)
+      : ((await rpc("newline_q_linhas_upload", { _upload_id: a.baseUploadId })) as LinhaPct[]);
+    const pct = new Map(linhas.map((l) => [l.razao_social, l.familia_pct]));
+    base.rows = base.rows.map((r) => ({ ...r, familia_pct: pct.get(r.razao_social) ?? null }));
+  }
   const regra = a.regraEntregaFutura ?? "faturamento";
   const competencias = competenciasEntre(base.periodo_inicio, base.periodo_fim);
 
@@ -124,6 +145,15 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
       .slice(0, 10),
   };
 
+  if (a.somenteComparar)
+    return {
+      upload_id: null as string | null,
+      ativo: false,
+      substituiu: null as string | null,
+      modalidade: res.modalidade,
+      diagnostico: res.diagnostico,
+      comparacao: resumoComparacao,
+    };
   const stored = (await rpc("newline_svc_store_upload", {
     _payload: {
       base_upload_id: a.baseUploadId,
@@ -137,7 +167,7 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
       comparacao: resumoComparacao,
       rows: res.linhas,
     },
-  })) as { upload_id: string; ativo: boolean; substituiu: string | null };
+  })) as { upload_id: string | null; ativo: boolean; substituiu: string | null };
 
   return {
     ...stored,

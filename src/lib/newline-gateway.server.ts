@@ -95,6 +95,11 @@ export const CONSULTAS: Partial<Record<ChamadaWorker, Consulta>> = {
     todas(db, "clients", "representative_id,codigo_erp,cod_representante", {
       company_id: NEWLINE_COMPANY_ID,
     }),
+  // Empresa do upload conferida antes (referenciasDaChamada).
+  newline_q_linhas_upload: (db, a) =>
+    todas(db, "rep_performance_rows", "razao_social,familia_pct", {
+      upload_id: a._upload_id as string,
+    }),
   newline_q_vincular: async (db, a) => {
     const cod = a._cod_representante as number;
     const rep = a._representative_id as string;
