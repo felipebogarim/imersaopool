@@ -49,12 +49,18 @@ type Overview = {
     competencia_min: string | null;
     competencia_max: string | null;
     atualizado_em: string | null;
+    notas?: number;
+    valor?: number;
+    valor_sem_familia?: number;
   };
   clientes: number;
+  consolidadores?: number;
   representantes_newline: {
     cod_representante: number;
     nome: string;
     itens: number;
+    valor?: number;
+    criterio?: string | null;
     representative_id: string | null;
   }[];
 };
@@ -89,6 +95,14 @@ type Grupo = {
   }[];
 };
 
+const brl = (v: number | undefined) =>
+  (v ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const CRITERIO: Record<string, string> = {
+  manual: "Manual",
+  nome_identico: "Automático: nome",
+  clientes_vinculados: "Automático: clientes",
+  carteira_performance: "Automático: carteira da Performance",
+};
 const dt = (s: string | null) => (s ? new Date(s).toLocaleString("pt-BR") : "—");
 const mes = (s: string) => s.slice(0, 7);
 async function rpc(fn: string, a?: Record<string, unknown>) {
@@ -167,7 +181,24 @@ function IntegracaoNewlinePage() {
               Competências {ov.itens.competencia_min ? mes(ov.itens.competencia_min) : "—"} →{" "}
               {ov.itens.competencia_max ? mes(ov.itens.competencia_max) : "—"}
             </Badge>
-            <Badge variant="outline">{ov.clientes} clientes no cadastro Newline</Badge>
+            <Badge variant="outline">
+              {(ov.itens.notas ?? 0).toLocaleString("pt-BR")} notas · {brl(ov.itens.valor)} faturado
+            </Badge>
+            <Badge variant="outline">Sem família: {brl(ov.itens.valor_sem_familia)}</Badge>
+            <Badge variant="outline">
+              {ov.clientes} clientes · {ov.consolidadores ?? "—"} consolidadores no cadastro Newline
+            </Badge>
+            <Badge
+              variant={
+                ov.representantes_newline.some((r) => !r.representative_id)
+                  ? "destructive"
+                  : "outline"
+              }
+            >
+              Representantes: {ov.representantes_newline.filter((r) => r.representative_id).length}{" "}
+              vinculados · {ov.representantes_newline.filter((r) => !r.representative_id).length}{" "}
+              pendentes
+            </Badge>
             <Badge variant="outline">
               Entrega futura: conta a NF de{" "}
               {ov.config?.regra_entrega_futura === "remessa" ? "remessa" : "faturamento"}
@@ -333,7 +364,9 @@ function Representantes({
               <TableHead>Código</TableHead>
               <TableHead>Nome na Newline</TableHead>
               <TableHead className="text-right">Itens</TableHead>
+              <TableHead className="text-right">Faturado</TableHead>
               <TableHead>Representante PoolFlux</TableHead>
+              <TableHead>Vínculo</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -342,6 +375,7 @@ function Representantes({
                 <TableCell>{r.cod_representante}</TableCell>
                 <TableCell>{r.nome}</TableCell>
                 <TableCell className="text-right">{r.itens.toLocaleString("pt-BR")}</TableCell>
+                <TableCell className="text-right">{brl(r.valor)}</TableCell>
                 <TableCell>
                   <Select
                     value={r.representative_id ?? ""}
@@ -358,6 +392,15 @@ function Representantes({
                       ))}
                     </SelectContent>
                   </Select>
+                </TableCell>
+                <TableCell>
+                  {r.representative_id ? (
+                    <Badge variant="outline">
+                      {CRITERIO[r.criterio ?? "manual"] ?? r.criterio}
+                    </Badge>
+                  ) : (
+                    <Badge variant="destructive">Pendente</Badge>
+                  )}
                 </TableCell>
               </TableRow>
             ))}

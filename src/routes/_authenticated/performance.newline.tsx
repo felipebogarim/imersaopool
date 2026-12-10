@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/AppShell";
+import { CarteiraNewline } from "@/components/newline/CarteiraNewline";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -90,6 +91,14 @@ const STATUS_LABEL: Record<string, string> = {
   nao_encontrada: "Não encontrada",
   conflito: "Conflito",
 };
+function periodoCarteira(comps?: string[]) {
+  const hoje = new Date();
+  const ord = [...(comps ?? [])].sort();
+  const ini = ord[0]?.slice(0, 7) ?? `${hoje.getFullYear()}-01`;
+  const ult = ord[ord.length - 1]?.slice(0, 7) ?? hoje.toISOString().slice(0, 7);
+  const [y, m] = ult.split("-").map(Number);
+  return { inicio: `${ini}-01`, fim: new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10) };
+}
 const CONFIAVEL = new Set(["confirmada", "grupo_confirmado", "confirmada_sem_meta"]);
 
 function PerformanceNewlinePage() {
@@ -194,6 +203,14 @@ function PerformanceNewlinePage() {
         </div>
 
         {erro && <p className="text-sm text-destructive">{erro}</p>}
+
+        {repId && (
+          <CarteiraNewline
+            representativeId={repId}
+            uploadId={uploadId || undefined}
+            {...periodoCarteira(dados?.meta?.competencias)}
+          />
+        )}
 
         {dados && (
           <>

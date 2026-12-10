@@ -2,6 +2,7 @@
 //
 //   node --import tsx scripts/newline-sync/sync.ts --once            processa execuções solicitadas pela tela
 //   node --import tsx scripts/newline-sync/sync.ts --once --auto     idem + execução automática (se ligada em newline_config)
+//   node --import tsx scripts/newline-sync/sync.ts --carga-completa  todos os representantes e períodos da origem
 //   node --import tsx scripts/newline-sync/sync.ts --homologacao --inicio 2026-01 --fim 2026-09 [--rep <codigo>]
 //   node --import tsx scripts/newline-sync/sync.ts --extrair-json DIR --inicio 2026-01 --fim 2026-09 [--rep <codigo>]
 //
@@ -130,6 +131,73 @@ async function extrairMes(sql: NewlineSql, ini: string, fim: string, rep?: numbe
   return { lidas, ...normalizarFaturamento(linhas) };
 }
 
+/** Primeira e última data de emissão disponíveis na view de faturamento. */
+async function periodoDisponivel(sql: NewlineSql): Promise<[string, string]> {
+  let r: Record<string, unknown> = {};
+  await sql.comRetentativa("período disponível", () =>
+    sql.consultar<Record<string, unknown>>(
+      "SELECT MIN(DT_EMISSAO_NF) AS INI, MAX(DT_EMISSAO_NF) AS FIM FROM dbo.VW_COMERCIAL_FATURAMENTO",
+      (x) => (r = x),
+    ),
+  );
+  const d = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10);
+  return [d(r.INI), d(r.FIM)];
+}
+
+type Totais = Map<string, { itens: number; valor: number }>;
+/** Totais por representante dos itens normalizados (o que deveria estar gravado). */
+function totaisPorRep(itens: FatItem[]): Totais {
+  const t: Totais = new Map();
+  for (const i of itens) {
+    const k = String(i.cod_representante ?? "");
+    const a = t.get(k) ?? { itens: 0, valor: 0 };
+    a.itens++;
+    a.valor += Number(i.valor_mercadoria) || 0;
+    t.set(k, a);
+  }
+  return t;
+}
+
+/** Compara o gravado no PoolFlux com o extraído do mês; devolve as divergências por representante. */
+async function conferirMes(rpc: Rpc, company: string, ini: string, fim: string, esperado: Totais) {
+  const gravado = (await rpc("newline_svc_totais", {
+    _company: company,
+    _inicio: ini,
+    _fim: fim,
+  })) as { cod_representante: number | null; itens: number; valor: number }[];
+  const g: Totais = new Map();
+  for (const r of gravado ?? []) {
+    const k = String(r.cod_representante ?? "");
+    const a = g.get(k) ?? { itens: 0, valor: 0 };
+    a.itens += Number(r.itens);
+    a.valor += Number(r.valor);
+    g.set(k, a);
+  }
+  const div: { rep: string; esperado: unknown; gravado: unknown }[] = [];
+  for (const k of new Set([...esperado.keys(), ...g.keys()])) {
+    const e = esperado.get(k) ?? { itens: 0, valor: 0 };
+    const x = g.get(k) ?? { itens: 0, valor: 0 };
+    if (e.itens !== x.itens || Math.abs(e.valor - x.valor) > 0.01)
+      div.push({ rep: k, esperado: e, gravado: x });
+  }
+  return div;
+}
+
+/** Contagem independente na origem: itens distintos (filial+nota+série+item) válidos por representante. */
+async function contagemOrigem(sql: NewlineSql, ini: string, fim: string) {
+  const out = new Map<string, number>();
+  await sql.comRetentativa(`contagem ${ini.slice(0, 7)}`, () => {
+    out.clear();
+    return sql.consultar<Record<string, unknown>>(
+      `SELECT CODIGO_REPRESENTANTE AS REP, COUNT(DISTINCT CONCAT(FILIAL, '|', NUMERO_NOTA, '|', SERIE_NOTA, '|', ITN_IN_SEQUENCIA)) AS N ` +
+        `FROM dbo.VW_COMERCIAL_FATURAMENTO WHERE DT_EMISSAO_NF >= '${ini}' AND DT_EMISSAO_NF < DATEADD(day, 1, CAST('${fim}' AS date)) ` +
+        `AND UPPER(LTRIM(RTRIM(NOT_CH_SITUACAO))) IN ('NORMAL', 'IMPRESSA') GROUP BY CODIGO_REPRESENTANTE`,
+      (r) => out.set(r.REP === null || r.REP === undefined ? "" : String(r.REP), Number(r.N)),
+    );
+  });
+  return out;
+}
+
 async function extrairClientes(sql: NewlineSql) {
   let out: Record<string, unknown>[] = [];
   await sql.comRetentativa("cadastro de clientes", () => {
@@ -180,6 +248,8 @@ async function executar(cfg: Config, rpc: Rpc, run: Run) {
   const resultado: Record<string, unknown> = {
     duplicadas: 0,
     descartadas_situacao: 0,
+    valor_extraido: 0,
+    divergencias: [] as unknown[],
     meses: [] as unknown[],
   };
   const sql = new NewlineSql(cfg.sql);
@@ -229,11 +299,35 @@ async function executar(cfg: Config, rpc: Rpc, run: Run) {
           _cod_representante: run.cod_representante,
         })) as number;
         resumo.itens_ausentes += ausentes;
+        const esperado = totaisPorRep(m.itens);
+        const valorMes = [...esperado.values()].reduce((a, b) => a + b.valor, 0);
+        (resultado.valor_extraido as number) += valorMes;
+        // Conferência só faz sentido com leitura da base inteira (sem filtro de representante).
+        const div: unknown[] = run.cod_representante
+          ? []
+          : await conferirMes(rpc, run.company_id, ini, fim, esperado);
+        if (!run.cod_representante) {
+          const origem = await contagemOrigem(sql, ini, fim);
+          for (const k of new Set([...origem.keys(), ...esperado.keys()])) {
+            const o = origem.get(k) ?? 0;
+            const e = esperado.get(k)?.itens ?? 0;
+            if (o !== e) div.push({ rep: k, fonte: "origem", itens_origem: o, itens_extraidos: e });
+          }
+        }
+        if (div.length) {
+          status = "parcial";
+          (resultado.divergencias as unknown[]).push({ mes: ini.slice(0, 7), div });
+          erros.push(
+            `${ini.slice(0, 7)}: ${div.length} representante(s) com total gravado diferente do extraído`,
+          );
+        }
         (resultado.meses as unknown[]).push({
           mes: ini.slice(0, 7),
           linhas: m.lidas,
           itens: m.itens.length,
+          valor: Math.round(valorMes * 100) / 100,
           ausentes,
+          divergencias: div.length,
         });
         log("mes_ok", {
           run: run.id,
@@ -250,6 +344,9 @@ async function executar(cfg: Config, rpc: Rpc, run: Run) {
     }
     sql.fechar();
     if (!leituraCompleta) status = "parcial";
+
+    // Vínculo automático de representantes (só inequívoco; o resto fica pendente na administração).
+    resultado.representantes = await rpc("newline_svc_auto_map_reps", { _company: run.company_id });
 
     // Regenera os uploads de quem já usa a fonte Newline (substitui o upload Newline ativo da mesma base).
     const reps = (await rpc("newline_svc_reps_newline", { _company: run.company_id })) as {
@@ -330,6 +427,21 @@ async function main() {
         _cod_representante: opt("--rep") ? Number(opt("--rep")) : null,
       })) as Run;
       fila.push(run);
+    }
+    if (flag("--carga-completa")) {
+      const sql = new NewlineSql(cfg.sql);
+      const [ini, fim] = await periodoDisponivel(sql);
+      sql.fechar();
+      log("periodo_disponivel", { inicio: ini, fim });
+      fila.push(
+        (await rpc("newline_svc_create_run", {
+          _company: cfg.company_id,
+          _tipo: "carga_completa",
+          _inicio: ini,
+          _fim: fim,
+          _worker: worker,
+        })) as Run,
+      );
     }
     if (flag("--once")) {
       fila.push(...(((await rpc("newline_svc_claim_runs", { _worker: worker })) as Run[]) ?? []));

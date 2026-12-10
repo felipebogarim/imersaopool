@@ -1,10 +1,11 @@
 // Conexão somente leitura ao SQL Server da Newline (BI_STAGING) com identidade do servidor validada
 // por impressão digital SHA-256 do certificado, conferida DENTRO da conexão TLS, antes do LOGIN7.
 // Se o certificado apresentado for outro, o socket é destruído e a credencial nunca é enviada.
+// Falha fechada: se a conferência do pin não tiver rodado numa conexão, ela é encerrada com erro.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import tls from "node:tls";
-import { Connection, Request } from "tedious";
+import type { Connection as TConnection } from "tedious";
 
 export interface SqlConfig {
   server: string;
@@ -19,14 +20,13 @@ export interface SqlConfig {
 const ESCRITA =
   /\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|deny|exec|execute|sp_\w+|xp_\w+|into)\b/i;
 
-let pinInstalado = false;
 let pinEsperado = "";
 let pinFalhou: string | null = null;
+let pinConferido = false;
 
-function instalarPin(sha256: string) {
-  pinEsperado = sha256.replace(/:/g, "").toUpperCase();
-  if (pinInstalado) return;
-  pinInstalado = true;
+// O tedious copia as funções de "tls" quando é carregado (interop do Babel). Por isso o patch é
+// instalado aqui, no carregamento deste módulo, e o tedious só é importado depois (import dinâmico).
+function instalarPin() {
   const original = tls.connect;
   // tedious usa tls.connect para o TLS encapsulado no TDS; o listener roda antes dos do tedious.
   (tls as { connect: typeof tls.connect }).connect = function (this: unknown, ...args: unknown[]) {
@@ -34,7 +34,8 @@ function instalarPin(sha256: string) {
     sock.prependListener("secureConnect", () => {
       const der = sock.getPeerCertificate(false)?.raw;
       const fp = der ? crypto.createHash("sha256").update(der).digest("hex").toUpperCase() : "";
-      if (fp !== pinEsperado) {
+      if (fp && pinEsperado && fp === pinEsperado) pinConferido = true;
+      else {
         pinFalhou = fp || "(sem certificado)";
         sock.destroy(
           new Error(
@@ -46,9 +47,11 @@ function instalarPin(sha256: string) {
     return sock;
   } as typeof tls.connect;
 }
+instalarPin();
+const tedious = import("tedious");
 
 export class NewlineSql {
-  private conn: Connection | null = null;
+  private conn: TConnection | null = null;
   private erroConexao: Error | null = null;
   constructor(private cfg: SqlConfig) {}
 
@@ -70,8 +73,12 @@ export class NewlineSql {
   }
 
   async conectar(): Promise<void> {
-    instalarPin(this.cfg.cert_sha256);
+    const { Connection } = await tedious;
+    pinEsperado = this.cfg.cert_sha256.replace(/:/g, "").toUpperCase();
+    if (!/^[0-9A-F]{64}$/.test(pinEsperado))
+      throw new Error("PIN divergente: cert_sha256 inválido na configuração");
     pinFalhou = null;
+    pinConferido = false;
     this.erroConexao = null;
     const password = fs.readFileSync(this.cfg.password_file, "utf8").replace(/\r?\n$/, "");
     const conn = new Connection({
@@ -103,6 +110,9 @@ export class NewlineSql {
               ? new Error(`PIN divergente: ${pinFalhou}`)
               : new Error(`Falha de conexão: ${err.message}`),
           );
+        } else if (!pinConferido) {
+          conn.close();
+          reject(new Error("PIN divergente: a conferência do certificado não foi executada"));
         } else resolve();
       });
       conn.connect();
@@ -111,8 +121,12 @@ export class NewlineSql {
   }
 
   /** Executa um SELECT e entrega as linhas em lotes (sem acumular a consulta inteira). */
-  consultar<T = Record<string, unknown>>(sql: string, porLinha: (r: T) => void): Promise<number> {
+  async consultar<T = Record<string, unknown>>(
+    sql: string,
+    porLinha: (r: T) => void,
+  ): Promise<number> {
     if (!this.conn) throw new Error("Sem conexão");
+    const { Request } = await tedious;
     if (ESCRITA.test(sql)) throw new Error("Consulta recusada: somente SELECT é permitido");
     const conn = this.conn;
     return new Promise((resolve, reject) => {

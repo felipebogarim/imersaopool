@@ -12,6 +12,9 @@ Roda **no VPS**, nunca no navegador nem no Worker do app. Lê `VW_COMERCIAL_FATU
   configuração. Nenhuma das duas é impressa em log.
 - Consultas com palavras de escrita são recusadas. A sessão usa `READ UNCOMMITTED` e `LOCK_TIMEOUT`.
 - Um lock de processo impede duas sincronizações simultâneas no VPS.
+- O pin é conferido em toda conexão. Se a conferência não rodar, a conexão é recusada (falha fechada).
+  O patch de `tls.connect` é instalado antes de carregar o tedious, que copia as funções de `tls`
+  quando é carregado.
 
 ## Regras de ingestão
 
@@ -28,11 +31,34 @@ Roda **no VPS**, nunca no navegador nem no Worker do app. Lê `VW_COMERCIAL_FATU
 - **Clientes:** o cadastro é espelhado, com histórico de consolidador, situação e representante a
   partir da primeira carga.
 
+## Conferência automática (leituras sem filtro de representante)
+
+Em cada mês, o worker compara três números por representante:
+
+1. itens distintos válidos contados no próprio SQL Server;
+2. itens extraídos e normalizados;
+3. itens e valor gravados no PoolFlux.
+
+Qualquer diferença deixa a execução como `parcial`, com o detalhe em `resultado.divergencias`.
+
+## Vínculo de representantes
+
+Depois da ingestão, códigos da Newline ainda sem vínculo são ligados automaticamente só quando há
+**um único** candidato, e o candidato não tem outro código ativo. Os critérios, em ordem:
+
+- nome ou razão da representação idênticos;
+- clientes do PoolFlux já ligados ao representante;
+- carteira das planilhas ativas: ao menos 3 clientes do código casados nas linhas de um único
+  representante.
+
+Os demais aparecem como pendentes em Admin → Integração Newline → Representantes.
+
 ## Uso
 
 ```bash
 cd scripts/newline-sync && npm ci
 # configuração em ~/.config/poolflux/newline-sync.json (modelo: config.example.json)
+node --import tsx sync.ts --carga-completa  # carga histórica: todos os representantes e todo o período da view
 node --import tsx sync.ts --once            # atende "Atualizar agora" / "Reprocessar competência" da tela
 node --import tsx sync.ts --once --auto     # idem + mês anterior e atual, se a automática estiver ligada
 node --import tsx sync.ts --homologacao --inicio 2026-01 --fim 2026-09 --rep <codigo>
