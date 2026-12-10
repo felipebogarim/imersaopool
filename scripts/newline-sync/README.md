@@ -69,3 +69,19 @@ ausentes, uploads regenerados, erros e resultado. Execuções paradas há mais d
 como erro.
 
 O agendamento está em `systemd/`. Ele **não é instalado** sem autorização para produção.
+
+## Conclusão da implantação
+
+```bash
+node --import tsx concluir-implantacao.ts --simular  # só calcula e relata
+node --import tsx concluir-implantacao.ts            # vincula os inequívocos e gera versões inativas
+```
+
+- **Vínculos.** Para cada código de representante sem vínculo, o script reúne evidências: ERP dos
+  clientes faturados, carteira dos uploads manuais ativos, clientes com o código e nome. Só vincula
+  quando há um único candidato livre com pelo menos duas evidências e nenhum concorrente relevante.
+  Nunca altera um vínculo existente. Os demais ficam na tela "Representantes" para decisão.
+- **Versões e conciliação.** Para cada representante vinculado com upload manual ativo, gera a versão
+  Newline **inativa** sobre esse upload, com as mesmas metas e o mesmo período, e compara com a
+  planilha. Nenhuma fonte da Performance é trocada.
+- **Relatório.** Fica em `~/.local/share/poolflux/conciliacao-newline/saida/implantacao/`.

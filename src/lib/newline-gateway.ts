@@ -165,6 +165,21 @@ export const CHAMADAS_WORKER = {
         .passthrough(),
     })
     .strict(),
+  // Consultas administrativas (somente leitura, executadas no servidor sobre tabelas da empresa
+  // Newline) e o vínculo inequívoco de representante. Não são funções do banco: ver CONSULTAS em
+  // newline-gateway.server.ts.
+  newline_q_representantes: z.object({ _company: empresa }).strict(),
+  newline_q_vinculos: z.object({ _company: empresa }).strict(),
+  newline_q_uploads: z.object({ _company: empresa }).strict(),
+  newline_q_clientes_pf: z.object({ _company: empresa }).strict(),
+  newline_q_vincular: z
+    .object({
+      _company: empresa,
+      _cod_representante: inteiro,
+      _representative_id: uuid,
+      _criterio: z.enum(["evidencia_erp", "evidencia_carteira"]),
+    })
+    .strict(),
 } as const;
 
 export type ChamadaWorker = keyof typeof CHAMADAS_WORKER;
@@ -211,7 +226,8 @@ export function referenciasDaChamada(
   };
   if ("_run" in args) add("newline_sync_runs", args._run);
   if (fn === "newline_svc_base_upload") add("rep_performance_uploads", args._upload_id);
-  if (fn === "newline_svc_clientes_pf") add("representatives", args._representative_id);
+  if (fn === "newline_svc_clientes_pf" || fn === "newline_q_vincular")
+    add("representatives", args._representative_id);
   if (fn === "newline_svc_store_upload") {
     const p = args._payload as { base_upload_id?: unknown; sync_run_id?: unknown };
     add("rep_performance_uploads", p.base_upload_id);
