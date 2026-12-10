@@ -1,5 +1,7 @@
 import {
+  NEWLINE_COMPANY_ID,
   SEGREDO_MINIMO,
+  referenciasDaChamada,
   TAMANHO_MAXIMO_CORPO,
   assinaturaConfere,
   dentroDaJanela,
@@ -12,9 +14,13 @@ export type ExecutarRpc = (
   args: Record<string, unknown>,
 ) => Promise<{ data: unknown; error: { message: string; code?: string } | null }>;
 
+/** Empresa dona do registro (null se não existe). */
+export type EmpresaDoRegistro = (tabela: string, id: string) => Promise<string | null>;
+
 interface Dependencias {
   segredo?: string;
   executar?: ExecutarRpc;
+  empresaDoRegistro?: EmpresaDoRegistro;
   agora?: () => number;
 }
 
@@ -56,6 +62,40 @@ export async function handleNewlineWorkerRequest(
   }
   const v = validarChamada(json);
   if (!v.ok) return resposta(400, { error: v.erro });
+
+  const empresaDoRegistro =
+    deps.empresaDoRegistro ??
+    (async (tabela, id) => {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { data, error } = await (
+        supabaseAdmin as unknown as {
+          from: (t: string) => {
+            select: (c: string) => {
+              eq: (
+                k: string,
+                v: string,
+              ) => {
+                maybeSingle: () => Promise<{
+                  data: { company_id: string } | null;
+                  error: { message: string } | null;
+                }>;
+              };
+            };
+          };
+        }
+      )
+        .from(tabela)
+        .select("company_id")
+        .eq("id", id)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      return data?.company_id ?? null;
+    });
+  for (const ref of referenciasDaChamada(v.fn, v.args)) {
+    if ((await empresaDoRegistro(ref.tabela, ref.id)) !== NEWLINE_COMPANY_ID) {
+      return resposta(403, { error: `${v.fn}: registro fora da empresa Newline` });
+    }
+  }
 
   const executar =
     deps.executar ??

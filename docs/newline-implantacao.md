@@ -136,7 +136,8 @@ do próprio app, `POST /api/public/newline-worker` (`src/lib/newline-gateway.ser
   servidor confere a assinatura em tempo constante e recusa horário fora da janela de 5 minutos.
   Sem o segredo configurado, o endpoint responde 503 e não toca no banco.
 - **Autorização:** só as 16 funções `newline_svc_*` que o worker usa, e sempre com
-  `_company` = empresa Newline. Qualquer outra função é recusada, inclusive as da tela e as de outros
+  `_company` = empresa Newline. Execução, upload e representante citados por id são conferidos no
+  banco antes da chamada (403 se forem de outra empresa). Qualquer outra função é recusada, inclusive as da tela e as de outros
   módulos.
 - **Validação:** formato exato dos argumentos (zod, sem campos extras), itens e clientes campo a
   campo, lotes de até 2.000 registros e corpo de até 8 MB.
@@ -209,9 +210,15 @@ Atualize `cert_sha256` só depois de confirmar a nova impressão digital fora da
    ```
 
 5. **[produção, credencial + publicação]** Segredo do worker no VPS e em Cloud → Secrets, publicação
-   do app com o endpoint e configuração do worker (4.1 e 4.2). Teste do canal sem gravar:
-   `curl -s -X POST https://project--0e829ab7-1b02-45eb-9c72-0f5879d5ecad.lovable.app/api/public/newline-worker` deve responder 401 (`não autorizado`);
-   503 indica que o segredo ainda não chegou ao ambiente.
+   do app com o endpoint e configuração do worker (4.1 e 4.2). Validação do canal sem gravar nada:
+
+   ```bash
+   cd ~/projetos/imersaopool && node --import tsx scripts/newline-sync/testar-canal.ts
+   ```
+
+   Espera 8 linhas `OK`: recusa sem assinatura, com segredo errado e com horário vencido (401), função
+   fora da lista e outra empresa (400), execução de outra empresa (403) e duas leituras assinadas
+   (200). Se as leituras vierem 503, o segredo ainda não chegou ao ambiente; 404, a versão não subiu.
 6. **[produção, gravação]** Carga histórica completa, a partir do VPS:
 
    ```bash

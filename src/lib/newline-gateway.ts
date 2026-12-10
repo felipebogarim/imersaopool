@@ -194,3 +194,28 @@ export function validarChamada(corpo: unknown): ResultadoValidacao {
   }
   return { ok: true, fn: fn as ChamadaWorker, args: r.data as Record<string, unknown> };
 }
+
+type TabelaEmpresa = "rep_performance_uploads" | "representatives" | "newline_sync_runs";
+
+/**
+ * Registros citados por id que precisam ser da empresa Newline. As funções abaixo recebem ids de
+ * upload, representante ou execução sem `_company`; o servidor confere a empresa antes de executar.
+ */
+export function referenciasDaChamada(
+  fn: ChamadaWorker,
+  args: Record<string, unknown>,
+): { tabela: TabelaEmpresa; id: string }[] {
+  const refs: { tabela: TabelaEmpresa; id: string }[] = [];
+  const add = (tabela: TabelaEmpresa, id: unknown) => {
+    if (typeof id === "string") refs.push({ tabela, id });
+  };
+  if ("_run" in args) add("newline_sync_runs", args._run);
+  if (fn === "newline_svc_base_upload") add("rep_performance_uploads", args._upload_id);
+  if (fn === "newline_svc_clientes_pf") add("representatives", args._representative_id);
+  if (fn === "newline_svc_store_upload") {
+    const p = args._payload as { base_upload_id?: unknown; sync_run_id?: unknown };
+    add("rep_performance_uploads", p.base_upload_id);
+    add("newline_sync_runs", p.sync_run_id);
+  }
+  return refs;
+}

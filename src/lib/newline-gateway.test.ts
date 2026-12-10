@@ -209,4 +209,63 @@ describe("endpoint do worker", () => {
     expect(r.status).toBe(422);
     expect(await r.json()).toMatchObject({ code: "P0001" });
   });
+
+  it("confere a empresa de execução, upload e representante citados por id", async () => {
+    const OUTRA = "22222222-2222-4222-8222-222222222222";
+    const RUN = "33333333-3333-4333-8333-333333333333";
+    const UP = "44444444-4444-4444-8444-444444444444";
+    const casos: { c: unknown; dono: string | null; status: number }[] = [
+      {
+        c: { fn: "newline_svc_finish_run", args: { _run: RUN, _status: "sucesso", _resumo: {} } },
+        dono: OUTRA,
+        status: 403,
+      },
+      {
+        c: { fn: "newline_svc_finish_run", args: { _run: RUN, _status: "sucesso", _resumo: {} } },
+        dono: null,
+        status: 403,
+      },
+      { c: { fn: "newline_svc_base_upload", args: { _upload_id: UP } }, dono: OUTRA, status: 403 },
+      {
+        c: {
+          fn: "newline_svc_clientes_pf",
+          args: { _representative_id: UP, _cod_representante: 1 },
+        },
+        dono: OUTRA,
+        status: 403,
+      },
+      {
+        c: {
+          fn: "newline_svc_store_upload",
+          args: {
+            _payload: {
+              base_upload_id: UP,
+              sync_run_id: null,
+              gerado_por: null,
+              ativar: false,
+              rows: [{}],
+            },
+          },
+        },
+        dono: OUTRA,
+        status: 403,
+      },
+      {
+        c: { fn: "newline_svc_finish_run", args: { _run: RUN, _status: "sucesso", _resumo: {} } },
+        dono: NEWLINE_COMPANY_ID,
+        status: 200,
+      },
+    ];
+    for (const { c, dono, status } of casos) {
+      const executar = executarFalso();
+      const r = await handleNewlineWorkerRequest(requisicao(JSON.stringify(c)), {
+        segredo: SEGREDO,
+        executar,
+        empresaDoRegistro: async () => dono,
+        agora: () => AGORA,
+      });
+      expect(r.status).toBe(status);
+      expect(executar).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    }
+  });
 });
