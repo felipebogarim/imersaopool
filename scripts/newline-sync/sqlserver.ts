@@ -31,6 +31,16 @@ function instalarPin() {
   // tedious usa tls.connect para o TLS encapsulado no TDS; o listener roda antes dos do tedious.
   (tls as { connect: typeof tls.connect }).connect = function (this: unknown, ...args: unknown[]) {
     const sock = (original as (...a: unknown[]) => tls.TLSSocket).apply(this, args);
+    // O pin vale só para conexões sem validação por CA (o tedious, com trustServerCertificate).
+    // As demais (ex.: fetch HTTPS ao endpoint do app) seguem a validação normal da cadeia; sem
+    // este filtro, o pin do SQL Server derrubava o TLS delas e o fetch ficava pendurado.
+    const semCa = args.some(
+      (a) =>
+        typeof a === "object" &&
+        a !== null &&
+        (a as tls.ConnectionOptions).rejectUnauthorized === false,
+    );
+    if (!semCa) return sock;
     sock.prependListener("secureConnect", () => {
       const der = sock.getPeerCertificate(false)?.raw;
       const fp = der ? crypto.createHash("sha256").update(der).digest("hex").toUpperCase() : "";
