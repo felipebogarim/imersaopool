@@ -20,16 +20,93 @@ $$;
 
 ALTER TABLE public.newline_rep_map ADD COLUMN IF NOT EXISTS criterio text NOT NULL DEFAULT 'manual';
 
+-- Classificação dos códigos de representação da Newline. Carteiras internas, atendimento direto e
+-- funcionários não são representantes comerciais: nunca são ligados automaticamente a uma pessoa,
+-- e o vínculo manual exige reclassificar o código antes.
+CREATE TABLE IF NOT EXISTS public.newline_rep_codigos (
+  company_id uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+  cod_representante integer NOT NULL,
+  nome text,
+  tipo text NOT NULL DEFAULT 'representante'
+    CHECK (tipo IN ('representante','carteira_interna','atendimento_direto','funcionarios','outro')),
+  tipo_definido_por text NOT NULL DEFAULT 'automatico' CHECK (tipo_definido_por IN ('automatico','manual')),
+  atualizado_por uuid,
+  atualizado_em timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (company_id, cod_representante)
+);
+ALTER TABLE public.newline_rep_codigos ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.newline_rep_codigos FROM anon;
+REVOKE INSERT, UPDATE, DELETE ON public.newline_rep_codigos FROM authenticated;
+GRANT SELECT ON public.newline_rep_codigos TO authenticated;
+GRANT ALL ON public.newline_rep_codigos TO service_role;
+DROP POLICY IF EXISTS newline_rep_codigos_select ON public.newline_rep_codigos;
+CREATE POLICY newline_rep_codigos_select ON public.newline_rep_codigos FOR SELECT TO authenticated
+  USING (company_id = public.current_company_id() AND public.is_admin_or_gestor(auth.uid()));
+DROP POLICY IF EXISTS block_external_rep ON public.newline_rep_codigos;
+CREATE POLICY block_external_rep ON public.newline_rep_codigos AS RESTRICTIVE FOR ALL TO authenticated
+  USING ((SELECT NOT public.is_external_rep(auth.uid()))) WITH CHECK ((SELECT NOT public.is_external_rep(auth.uid())));
+
+CREATE OR REPLACE FUNCTION newline_private.tipo_por_nome(_nome text)
+RETURNS text LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
+  SELECT CASE
+    WHEN newline_private.norm(_nome) LIKE '%CARTEIRA INTERNA%' THEN 'carteira_interna'
+    WHEN newline_private.norm(_nome) LIKE '%ATENDIMENTO DIRETO%' THEN 'atendimento_direto'
+    WHEN newline_private.norm(_nome) LIKE '%FUNCIONARI%' THEN 'funcionarios'
+    ELSE 'representante' END;
+$$;
+
+-- Registra os códigos novos e atualiza nome/tipo automáticos; classificação manual nunca é alterada.
+CREATE OR REPLACE FUNCTION public.newline_svc_classificar_reps(_company uuid)
+RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, newline_private AS $$
+DECLARE _n integer;
+BEGIN
+  INSERT INTO public.newline_rep_codigos (company_id, cod_representante, nome, tipo)
+  SELECT _company, f.cod_representante, max(f.nome_representante), newline_private.tipo_por_nome(max(f.nome_representante))
+  FROM newline_private.fat_itens f
+  WHERE f.company_id = _company AND f.cod_representante IS NOT NULL
+  GROUP BY f.cod_representante
+  ON CONFLICT (company_id, cod_representante) DO UPDATE
+    SET nome = EXCLUDED.nome,
+        tipo = CASE WHEN newline_rep_codigos.tipo_definido_por = 'manual' THEN newline_rep_codigos.tipo ELSE EXCLUDED.tipo END,
+        atualizado_em = CASE WHEN newline_rep_codigos.nome IS DISTINCT FROM EXCLUDED.nome
+                               OR (newline_rep_codigos.tipo_definido_por = 'automatico' AND newline_rep_codigos.tipo <> EXCLUDED.tipo)
+                             THEN now() ELSE newline_rep_codigos.atualizado_em END;
+  GET DIAGNOSTICS _n = ROW_COUNT;
+  RETURN _n;
+END $$;
+
+CREATE OR REPLACE FUNCTION public.newline_set_rep_tipo(_cod_representante integer, _tipo text)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, newline_private AS $$
+DECLARE _company uuid := newline_private.exigir_admin();
+BEGIN
+  IF _tipo NOT IN ('representante','carteira_interna','atendimento_direto','funcionarios','outro') THEN
+    RAISE EXCEPTION 'Tipo inválido';
+  END IF;
+  UPDATE public.newline_rep_codigos SET tipo = _tipo, tipo_definido_por = 'manual', atualizado_por = auth.uid(), atualizado_em = now()
+  WHERE company_id = _company AND cod_representante = _cod_representante;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Código de representação não encontrado'; END IF;
+  -- deixar de ser representante desliga o vínculo ativo (o histórico do vínculo permanece na linha, inativa)
+  IF _tipo <> 'representante' THEN
+    UPDATE public.newline_rep_map SET ativo = false, atualizado_por = auth.uid(), atualizado_em = now()
+    WHERE company_id = _company AND cod_representante = _cod_representante AND ativo;
+  END IF;
+END $$;
+REVOKE ALL ON FUNCTION public.newline_set_rep_tipo(integer, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.newline_set_rep_tipo(integer, text) TO authenticated, service_role;
+
 CREATE OR REPLACE FUNCTION public.newline_svc_auto_map_reps(_company uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, newline_private AS $$
 DECLARE _r record; _cands uuid[]; _crit text; _n int; _map jsonb := '[]'::jsonb; _pend jsonb := '[]'::jsonb;
+  _nao_rep jsonb;
 BEGIN
+  PERFORM public.newline_svc_classificar_reps(_company);
+  SELECT COALESCE(jsonb_agg(jsonb_build_object('cod', cod_representante, 'nome', nome, 'tipo', tipo) ORDER BY nome), '[]'::jsonb)
+    INTO _nao_rep FROM public.newline_rep_codigos WHERE company_id = _company AND tipo <> 'representante';
   FOR _r IN
-    SELECT f.cod_representante AS cod, max(f.nome_representante) AS nome
-    FROM newline_private.fat_itens f
-    WHERE f.company_id = _company AND f.cod_representante IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM public.newline_rep_map m WHERE m.company_id = _company AND m.cod_representante = f.cod_representante)
-    GROUP BY f.cod_representante
+    SELECT k.cod_representante AS cod, k.nome
+    FROM public.newline_rep_codigos k
+    WHERE k.company_id = _company AND k.tipo = 'representante'
+      AND NOT EXISTS (SELECT 1 FROM public.newline_rep_map m WHERE m.company_id = _company AND m.cod_representante = k.cod_representante)
   LOOP
     _crit := NULL;
     SELECT array_agg(p.id) INTO _cands FROM public.representatives p
@@ -67,7 +144,7 @@ BEGIN
       _pend := _pend || jsonb_build_object('cod', _r.cod, 'nome', _r.nome, 'candidatos', COALESCE(array_length(_cands, 1), 0));
     END IF;
   END LOOP;
-  RETURN jsonb_build_object('vinculados', _map, 'pendentes', _pend);
+  RETURN jsonb_build_object('vinculados', _map, 'pendentes', _pend, 'nao_representantes', _nao_rep);
 END $$;
 
 -- Vínculo feito ou corrigido pelo administrador passa a constar como manual
@@ -77,6 +154,14 @@ DECLARE _company uuid := newline_private.exigir_admin();
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.representatives WHERE id = _representative_id AND company_id = _company) THEN
     RAISE EXCEPTION 'Representante de outra empresa';
+  END IF;
+  IF _ativo AND EXISTS (SELECT 1 FROM public.newline_rep_codigos WHERE company_id = _company
+                        AND cod_representante = _cod_representante AND tipo <> 'representante') THEN
+    RAISE EXCEPTION 'Este código é carteira interna, atendimento direto ou funcionários: reclassifique como representante antes de vincular';
+  END IF;
+  IF _ativo AND EXISTS (SELECT 1 FROM public.newline_rep_map WHERE representative_id = _representative_id AND ativo
+                        AND NOT (company_id = _company AND cod_representante = _cod_representante)) THEN
+    RAISE EXCEPTION 'Este representante já está vinculado a outro código Newline';
   END IF;
   INSERT INTO public.newline_rep_map (company_id, cod_representante, representative_id, ativo, atualizado_por, criterio)
   VALUES (_company, _cod_representante, _representative_id, _ativo, auth.uid(), 'manual')
@@ -110,8 +195,8 @@ BEGIN
   IF _uid IS NULL THEN RAISE EXCEPTION 'Não autenticado'; END IF;
   SELECT company_id INTO _company FROM public.representatives WHERE id = _representative_id;
   IF _company IS NULL THEN RAISE EXCEPTION 'Representante não encontrado'; END IF;
-  IF NOT ((_company = public.current_company_id() AND public.is_admin_or_gestor(_uid))
-          OR EXISTS (SELECT 1 FROM public.representatives r WHERE r.id = _representative_id AND r.user_id = _uid)) THEN
+  IF NOT (_company = public.current_company_id() AND public.is_admin_or_gestor(_uid)
+          AND NOT public.is_external_rep(_uid)) THEN
     RAISE EXCEPTION 'Acesso negado';
   END IF;
   SELECT array_agg(cod_representante) INTO _cods FROM public.newline_rep_map WHERE representative_id = _representative_id AND ativo;
@@ -185,16 +270,79 @@ BEGIN
     'clientes', (SELECT count(*) FROM newline_private.clientes WHERE company_id = _company),
     'consolidadores', (SELECT count(DISTINCT consolidador) FROM newline_private.clientes WHERE company_id = _company),
     'representantes_newline', COALESCE((SELECT jsonb_agg(jsonb_build_object('cod_representante', x.cod_representante, 'nome', x.nome,
-                'itens', x.itens, 'valor', x.valor, 'representative_id', m.representative_id, 'criterio', m.criterio) ORDER BY x.nome)
-              FROM (SELECT cod_representante, max(nome_representante) nome, count(*) itens, sum(valor_mercadoria) valor FROM newline_private.fat_itens
+                'itens', x.itens, 'valor', x.valor, 'representative_id', m.representative_id, 'criterio', m.criterio,
+                'tipo', COALESCE(k.tipo, newline_private.tipo_por_nome(x.nome)), 'tipo_definido_por', k.tipo_definido_por,
+                'clientes', x.clientes) ORDER BY x.valor DESC)
+              FROM (SELECT cod_representante, max(nome_representante) nome, count(*) itens, sum(valor_mercadoria) valor,
+                           count(DISTINCT cod_cliente) clientes FROM newline_private.fat_itens
                     WHERE company_id = _company AND cod_representante IS NOT NULL AND ausente_na_origem_em IS NULL GROUP BY cod_representante) x
-              LEFT JOIN public.newline_rep_map m ON m.company_id = _company AND m.cod_representante = x.cod_representante AND m.ativo), '[]'::jsonb),
+              LEFT JOIN public.newline_rep_map m ON m.company_id = _company AND m.cod_representante = x.cod_representante AND m.ativo
+              LEFT JOIN public.newline_rep_codigos k ON k.company_id = _company AND k.cod_representante = x.cod_representante), '[]'::jsonb),
+    'ultima_execucao', (SELECT jsonb_build_object('tipo', tipo, 'status', status, 'iniciado_em', iniciado_em, 'finalizado_em', finalizado_em)
+              FROM public.newline_sync_runs WHERE company_id = _company AND status NOT IN ('solicitada') ORDER BY COALESCE(iniciado_em, solicitado_em) DESC LIMIT 1),
+    'ultima_sincronizacao_ok', (SELECT max(finalizado_em) FROM public.newline_sync_runs WHERE company_id = _company AND status = 'sucesso'),
+    'execucao_pendente', EXISTS (SELECT 1 FROM public.newline_sync_runs WHERE company_id = _company AND status IN ('solicitada','executando')),
     'uploads', COALESCE((SELECT jsonb_agg(jsonb_build_object('id', u.id, 'representative_id', u.representative_id, 'periodo_label', u.periodo_label,
                 'ativo', u.substituida_em IS NULL, 'criado_em', u.created_at, 'base_upload_id', m.base_upload_id, 'modalidade', m.modalidade,
                 'comparacao', m.comparacao - 'maiores_diferencas', 'linhas_por_status', m.diagnostico->'linhas_por_status') ORDER BY u.created_at DESC)
               FROM public.rep_performance_uploads u JOIN newline_private.upload_meta m ON m.upload_id = u.id
               WHERE u.company_id = _company AND u.origem = 'newline'), '[]'::jsonb));
 END $$;
+
+-- Agrupamentos (consolidadores com mais de um cadastro) com os dados para decidir em poucos cliques:
+-- membros com código ERP, CNPJ, razão, fantasia, situação, representante e valor faturado; total do grupo,
+-- representantes envolvidos e se o nome do grupo é linha de alguma planilha ativa (impacta a Performance).
+DROP FUNCTION IF EXISTS public.newline_consolidadores(integer);
+CREATE OR REPLACE FUNCTION public.newline_consolidadores(_cod_representante integer DEFAULT NULL, _somente_pendentes boolean DEFAULT false)
+RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, newline_private AS $$
+DECLARE _company uuid := public.current_company_id();
+BEGIN
+  IF auth.uid() IS NULL OR NOT public.is_admin_or_gestor(auth.uid()) OR public.is_external_rep(auth.uid()) THEN
+    RAISE EXCEPTION 'Acesso negado';
+  END IF;
+  RETURN COALESCE((
+    WITH grupos AS (
+      SELECT consolidador FROM newline_private.clientes WHERE company_id = _company GROUP BY consolidador HAVING count(*) > 1
+    ), fat AS (
+      SELECT f.cod_cliente, sum(f.valor_mercadoria) valor
+      FROM newline_private.fat_itens f WHERE f.company_id = _company AND f.ausente_na_origem_em IS NULL GROUP BY f.cod_cliente
+    ), grupo_reps AS (
+      SELECT c.consolidador, array_agg(DISTINCT f.cod_representante ORDER BY f.cod_representante) reps
+      FROM newline_private.clientes c
+      JOIN newline_private.fat_itens f ON f.company_id = c.company_id AND f.cod_cliente = c.codigo AND f.ausente_na_origem_em IS NULL
+      WHERE c.company_id = _company AND c.consolidador IN (SELECT consolidador FROM grupos) AND f.cod_representante IS NOT NULL
+      GROUP BY c.consolidador
+    ), linhas AS (
+      SELECT DISTINCT newline_private.norm(w.razao_social) nome
+      FROM public.rep_performance_uploads u JOIN public.rep_performance_rows w ON w.upload_id = u.id
+      WHERE u.company_id = _company AND u.substituida_em IS NULL
+    ), g AS (
+      SELECT c.consolidador, max(c.consolidador_nome) nome, COALESCE(max(l.agrupamento), 'pendente') agrupamento,
+        max(l.atualizado_em) decidido_em, count(*) n_clientes, count(fa.cod_cliente) n_com_faturamento,
+        COALESCE(sum(fa.valor), 0) valor,
+        max(gp.reps) reps,
+        jsonb_agg(jsonb_build_object('codigo', c.codigo, 'razao', c.razao, 'fantasia', c.fantasia, 'cnpj', c.cnpj,
+          'status', c.status, 'representante', c.nome_representante, 'valor', COALESCE(fa.valor, 0))
+          ORDER BY fa.valor DESC NULLS LAST, c.codigo) membros
+      FROM newline_private.clientes c
+      JOIN grupos gr ON gr.consolidador = c.consolidador
+      LEFT JOIN fat fa ON fa.cod_cliente = c.codigo
+      LEFT JOIN grupo_reps gp ON gp.consolidador = c.consolidador
+      LEFT JOIN public.newline_client_links l ON l.company_id = c.company_id AND l.cod_cliente = c.consolidador
+      WHERE c.company_id = _company
+      GROUP BY c.consolidador
+    )
+    SELECT jsonb_agg(jsonb_build_object('consolidador', g.consolidador, 'consolidador_nome', g.nome, 'agrupamento', g.agrupamento,
+        'decidido_em', g.decidido_em, 'n_clientes', g.n_clientes, 'n_com_faturamento', g.n_com_faturamento, 'valor', g.valor,
+        'representantes', to_jsonb(g.reps), 'impacta_performance', newline_private.norm(g.nome) IN (SELECT nome FROM linhas),
+        'membros', g.membros) ORDER BY (newline_private.norm(g.nome) IN (SELECT nome FROM linhas)) DESC, g.valor DESC)
+    FROM g
+    WHERE (NOT _somente_pendentes OR g.agrupamento = 'pendente')
+      AND (_cod_representante IS NULL OR _cod_representante = ANY(g.reps))
+  ), '[]'::jsonb);
+END $$;
+REVOKE ALL ON FUNCTION public.newline_consolidadores(integer, boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.newline_consolidadores(integer, boolean) TO authenticated, service_role;
 
 DO $$
 DECLARE fn text;
@@ -212,3 +360,4 @@ REVOKE ALL ON FUNCTION newline_private.norm(text) FROM PUBLIC, anon, authenticat
 ALTER TABLE public.newline_sync_runs DROP CONSTRAINT IF EXISTS newline_sync_runs_tipo_check;
 ALTER TABLE public.newline_sync_runs ADD CONSTRAINT newline_sync_runs_tipo_check
   CHECK (tipo IN ('automatica','manual','reprocessamento','homologacao','carga_completa'));
+REVOKE ALL ON FUNCTION newline_private.tipo_por_nome(text) FROM PUBLIC, anon, authenticated;

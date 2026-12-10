@@ -190,9 +190,12 @@ export function montarPerformanceNewline(args: {
     const n = normTexto(nome);
     const grupos = [...(consoPorNome.get(n) ?? [])];
     const cands = [...(pfPorNome.get(n) ?? [])];
+    // Só um "ambigua" explícito bloqueia o código. "pendente" é o estado padrão da tabela de vínculos
+    // (inclusive quando o administrador reabre a decisão de um grupo no código do consolidador) e não
+    // pode tirar a linha do fluxo de agrupamento nem liberar os códigos reservados do grupo.
     for (const c of cands) {
       const d = decisao.get(c);
-      if (d && (d.status === "ambigua" || d.status === "pendente"))
+      if (d && d.status === "ambigua")
         return {
           status: "ambigua",
           cod_clientes: [],

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { NEWLINE_FAMILIAS } from "@/lib/newline-fat";
+import { mensagemErro } from "./newline-admin";
 
 type Carteira = {
   vinculado: boolean;
@@ -27,8 +28,10 @@ export function CarteiraNewline(props: {
   inicio: string;
   fim: string;
   uploadId?: string;
+  /** Mostra só esta família na tabela mensal (os totais continuam sendo da carteira inteira). */
+  familia?: string;
 }) {
-  const { representativeId, inicio, fim, uploadId } = props;
+  const { representativeId, inicio, fim, uploadId, familia } = props;
   const [c, setC] = useState<Carteira | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -45,8 +48,8 @@ export function CarteiraNewline(props: {
       .then(({ data, error }) => (error ? setErro(error.message) : setC(data as Carteira)));
   }, [representativeId, inicio, fim, uploadId]);
 
-  if (erro) return <p className="text-sm text-destructive">{erro}</p>;
-  if (!c) return null;
+  if (erro) return <p className="text-sm text-destructive">{mensagemErro(new Error(erro))}</p>;
+  if (!c) return <p className="text-sm text-muted-foreground">Carregando a carteira…</p>;
   if (!c.vinculado)
     return (
       <p className="text-sm text-muted-foreground">
@@ -66,7 +69,9 @@ export function CarteiraNewline(props: {
     Number(fim.slice(5, 7)) -
     Number(inicio.slice(5, 7)) +
     1;
-  const familias = [...NEWLINE_FAMILIAS, "SEM FAMÍLIA"].filter((f) => porFamilia[f]);
+  const familias = [...NEWLINE_FAMILIAS, "SEM FAMÍLIA"].filter(
+    (f) => porFamilia[f] && (!familia || f === familia),
+  );
 
   return (
     <Card>

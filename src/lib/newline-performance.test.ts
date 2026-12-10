@@ -139,6 +139,33 @@ describe("montarPerformanceNewline", () => {
     expect(r.diagnostico.total_codigos_pendentes).toBe(600);
   });
 
+  it("grupo reaberto (decisão pendente gravada no consolidador) continua pendente e reservado", () => {
+    const r = montarPerformanceNewline({
+      base,
+      competencias: comp,
+      agregados: ag,
+      clientesPF: pf,
+      clientesNL: nl,
+      decisoes: [{ cod_cliente: 2, status: "pendente", agrupamento: "pendente" }],
+    });
+    const beta = r.linhas.find((l) => l.razao_social === "GRUPO BETA")!;
+    expect(beta.vinculo.status).toBe("grupo_pendente");
+    expect(r.diagnostico.codigos_pendentes).toEqual([2, 3]);
+    expect(r.linhas.some((l) => l.vinculo.cod_clientes.includes(2))).toBe(false);
+  });
+
+  it("vínculo marcado explicitamente como ambíguo bloqueia o código", () => {
+    const r = montarPerformanceNewline({
+      base,
+      competencias: comp,
+      agregados: ag,
+      clientesPF: pf,
+      clientesNL: nl,
+      decisoes: [{ cod_cliente: 1, status: "ambigua", agrupamento: "pendente" }],
+    });
+    expect(r.linhas.find((l) => l.razao_social === "ALFA LTDA")!.vinculo.status).toBe("ambigua");
+  });
+
   it("soma o grupo confirmado pelo administrador uma única vez", () => {
     const r = montarPerformanceNewline({
       base,

@@ -213,10 +213,19 @@ BEGIN
     EXECUTE format('GRANT ALL ON public.%I TO service_role', t);
   END LOOP;
 END $$;
--- O representante vê a fonte de dados da própria carteira
+-- Representante externo (portal) nunca lê estas tabelas direto: regra do portal, mesma policy
+-- RESTRICTIVE block_external_rep de todas as tabelas public com RLS (20261120120100_rep_portal.sql).
 DROP POLICY IF EXISTS performance_data_source_own_rep ON public.performance_data_source;
-CREATE POLICY performance_data_source_own_rep ON public.performance_data_source FOR SELECT TO authenticated
-  USING (EXISTS (SELECT 1 FROM public.representatives r WHERE r.id = representative_id AND r.user_id = auth.uid()));
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['newline_config','newline_rep_map','newline_client_links','newline_sync_runs',
+                           'performance_data_source','performance_data_source_log'] LOOP
+    EXECUTE format('DROP POLICY IF EXISTS block_external_rep ON public.%I', t);
+    EXECUTE format('CREATE POLICY block_external_rep ON public.%I AS RESTRICTIVE FOR ALL TO authenticated '
+      'USING ((SELECT NOT public.is_external_rep(auth.uid()))) WITH CHECK ((SELECT NOT public.is_external_rep(auth.uid())))', t);
+  END LOOP;
+END $$;
 
 -- ---------------------------------------------------------------------------
 -- 3. Funções para usuários autenticados (checam papel e empresa)
@@ -359,7 +368,8 @@ CREATE TRIGGER trg_upload_manual_fonte AFTER INSERT ON public.rep_performance_up
   FOR EACH ROW EXECUTE FUNCTION newline_private.trg_upload_manual_fonte();
 REVOKE ALL ON FUNCTION newline_private.trg_upload_manual_fonte() FROM PUBLIC, anon, authenticated;
 
--- Valores de um upload Newline para a tela de Performance: admin/gestor da empresa ou o próprio representante.
+-- Valores de um upload Newline para a tela de Performance: só admin/gestor da empresa. O representante
+-- externo nunca recebe valores financeiros brutos (o portal entrega só meta oficial e atingimento).
 CREATE OR REPLACE FUNCTION public.get_newline_performance(_upload_id uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, newline_private, performance_private AS $$
 DECLARE _uid uuid := auth.uid(); _up record; _ok boolean;
@@ -367,8 +377,8 @@ BEGIN
   IF _uid IS NULL THEN RAISE EXCEPTION 'Não autenticado'; END IF;
   SELECT u.* INTO _up FROM public.rep_performance_uploads u WHERE u.id = _upload_id AND u.origem = 'newline';
   IF NOT FOUND THEN RAISE EXCEPTION 'Upload Newline não encontrado'; END IF;
-  _ok := (_up.company_id = public.current_company_id() AND public.is_admin_or_gestor(_uid))
-      OR EXISTS (SELECT 1 FROM public.representatives r WHERE r.id = _up.representative_id AND r.user_id = _uid);
+  _ok := _up.company_id = public.current_company_id() AND public.is_admin_or_gestor(_uid)
+      AND NOT public.is_external_rep(_uid);
   IF NOT _ok THEN RAISE EXCEPTION 'Acesso negado'; END IF;
   RETURN jsonb_build_object(
     'upload', jsonb_build_object('id', _up.id, 'representative_id', _up.representative_id, 'periodo_label', _up.periodo_label,

@@ -43,6 +43,8 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
   if (base.origem === "newline") throw new Error("Escolha um upload manual como base (metas)");
   if (!base.periodo_inicio || !base.periodo_fim)
     throw new Error("Upload-base sem período (início/fim) definido");
+  if (!base.rows?.length)
+    throw new Error("Upload-base sem linhas de clientes: não há metas para comparar com a Newline");
   const regra = a.regraEntregaFutura ?? "faturamento";
   const competencias = competenciasEntre(base.periodo_inicio, base.periodo_fim);
 

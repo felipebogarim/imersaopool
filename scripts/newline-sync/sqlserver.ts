@@ -108,7 +108,7 @@ export class NewlineSql {
           reject(
             pinFalhou
               ? new Error(`PIN divergente: ${pinFalhou}`)
-              : new Error(`Falha de conexão: ${err.message}`),
+              : new Error(`Falha de conexão: ${this.ocultarHost(err.message)}`),
           );
         } else if (!pinConferido) {
           conn.close();
@@ -133,7 +133,8 @@ export class NewlineSql {
       let n = 0;
       const req = new Request(
         `SET LOCK_TIMEOUT 3000; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; ${sql}`,
-        (err) => (err ? reject(this.erroConexao ?? err) : resolve(n)),
+        (err) =>
+          err ? reject(new Error(this.ocultarHost((this.erroConexao ?? err).message))) : resolve(n),
       );
       req.on("row", (cols) => {
         const o: Record<string, unknown> = {};
@@ -143,6 +144,11 @@ export class NewlineSql {
       });
       conn.execSql(req);
     });
+  }
+
+  /** Não grava o endereço do servidor nos registros de execução (visíveis na tela de administração). */
+  private ocultarHost(m: string) {
+    return m.split(this.cfg.server).join("servidor Newline");
   }
 
   fechar() {

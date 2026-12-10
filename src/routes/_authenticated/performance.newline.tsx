@@ -3,6 +3,8 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/AppShell";
 import { CarteiraNewline } from "@/components/newline/CarteiraNewline";
+import { fimDoMes, mensagemErro } from "@/components/newline/newline-admin";
+import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -111,6 +113,10 @@ function PerformanceNewlinePage() {
   const [dados, setDados] = useState<Dados | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [aberta, setAberta] = useState<string | null>(null);
+  const [carregando, setCarregando] = useState(false);
+  const [famFiltro, setFamFiltro] = useState("todas");
+  const [perIni, setPerIni] = useState("");
+  const [perFim, setPerFim] = useState("");
 
   useEffect(() => {
     db.from("representatives")
@@ -144,13 +150,30 @@ function PerformanceNewlinePage() {
     setDados(null);
     setErro(null);
     if (!uploadId) return;
+    setCarregando(true);
     db.rpc("get_newline_performance", { _upload_id: uploadId }).then(({ data, error }) => {
-      if (error) setErro(error.message);
-      else setDados(data as Dados);
+      setCarregando(false);
+      if (error) setErro(mensagemErro(new Error(error.message)));
+      else {
+        const d = data as Dados;
+        setDados(d);
+        const p = periodoCarteira(d?.meta?.competencias);
+        setPerIni(p.inicio.slice(0, 7));
+        setPerFim(p.fim.slice(0, 7));
+      }
     });
   }, [uploadId]);
 
-  const familias = useMemo(() => dados?.upload.familias ?? [], [dados]);
+  const todasFamilias = useMemo(() => dados?.upload.familias ?? [], [dados]);
+  const familias = useMemo(
+    () => (famFiltro === "todas" ? todasFamilias : todasFamilias.filter((f) => f === famFiltro)),
+    [todasFamilias, famFiltro],
+  );
+  const periodo = useMemo(() => {
+    if (perIni && perFim && perFim >= perIni)
+      return { inicio: `${perIni}-01`, fim: fimDoMes(perFim) };
+    return periodoCarteira(dados?.meta?.competencias);
+  }, [perIni, perFim, dados]);
   const campo = dados?.meta?.modalidade === "media" ? "media" : "realizado";
   const totais = useMemo(() => {
     const t: Record<string, { meta: number; valor: number }> = {};
@@ -176,7 +199,7 @@ function PerformanceNewlinePage() {
       <div className="px-4 sm:px-8 py-4 space-y-4">
         <div className="flex flex-wrap gap-3">
           <Select value={repId} onValueChange={setRepId}>
-            <SelectTrigger className="w-72">
+            <SelectTrigger className="w-full sm:w-72">
               <SelectValue placeholder="Representante" />
             </SelectTrigger>
             <SelectContent>
@@ -188,7 +211,7 @@ function PerformanceNewlinePage() {
             </SelectContent>
           </Select>
           <Select value={uploadId} onValueChange={setUploadId} disabled={!uploads.length}>
-            <SelectTrigger className="w-96">
+            <SelectTrigger className="w-full sm:w-96">
               <SelectValue placeholder={repId ? "Nenhuma versão Newline gerada" : "Período"} />
             </SelectTrigger>
             <SelectContent>
@@ -200,15 +223,54 @@ function PerformanceNewlinePage() {
               ))}
             </SelectContent>
           </Select>
+          <Select value={famFiltro} onValueChange={setFamFiltro} disabled={!todasFamilias.length}>
+            <SelectTrigger className="w-full sm:w-56">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="todas">Todas as famílias</SelectItem>
+              {todasFamilias.map((f) => (
+                <SelectItem key={f} value={f}>
+                  {f}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {repId && (
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              Carteira de
+              <Input
+                type="month"
+                className="w-36"
+                value={perIni}
+                onChange={(e) => setPerIni(e.target.value)}
+              />
+              a
+              <Input
+                type="month"
+                className="w-36"
+                value={perFim}
+                onChange={(e) => setPerFim(e.target.value)}
+              />
+            </div>
+          )}
         </div>
 
         {erro && <p className="text-sm text-destructive">{erro}</p>}
+        {repId && !uploads.length && !carregando && (
+          <p className="text-sm text-muted-foreground">
+            Este representante ainda não tem versão Newline da Performance. Gere em Admin →
+            Integração Newline → Fonte de dados. O faturamento total da carteira aparece abaixo.
+          </p>
+        )}
+        {carregando && <p className="text-sm text-muted-foreground">Carregando a Performance…</p>}
 
         {repId && (
           <CarteiraNewline
             representativeId={repId}
             uploadId={uploadId || undefined}
-            {...periodoCarteira(dados?.meta?.competencias)}
+            familia={famFiltro === "todas" ? undefined : famFiltro}
+            {...periodo}
           />
         )}
 
