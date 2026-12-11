@@ -37,6 +37,8 @@ async function sha256Hex(buf: ArrayBuffer): Promise<string | null> {
 }
 
 import { BISection } from "@/components/BISection";
+import { PerformanceNewlinePainel } from "@/components/newline/PerformanceNewlinePainel";
+import { db as newlineDb } from "@/components/newline/newline-admin";
 import { exportPerformanceXlsx } from "@/lib/performance-export";
 import { exportPerformanceReport } from "@/lib/performance-report";
 import { PasswordConfirmDialog } from "@/components/PasswordConfirmDialog";
@@ -227,6 +229,22 @@ export function PerformancePageContent() {
       return sortPerformanceVersions((list ?? []) as any[]);
     },
   });
+
+  // Fonte Newline: a Performance vem do faturamento oficial (painel por período), sem planilha.
+  // Só administradores e gestores leem a fonte; para os demais a tela segue com as versões.
+  const { data: fonteRep } = useQuery({
+    queryKey: ["perf-fonte", repId],
+    enabled: !!repId,
+    queryFn: async () => {
+      const { data } = await newlineDb
+        .from("performance_data_source")
+        .select("fonte")
+        .eq("representative_id", repId)
+        .maybeSingle();
+      return (data as { fonte: string } | null) ?? null;
+    },
+  });
+  const isNewline = fonteRep?.fonte === "newline";
 
   const currentUpload = useMemo(
     () => uploads.find((u: any) => u.id === uploadId) ?? uploads[0] ?? null,
@@ -904,15 +922,23 @@ export function PerformancePageContent() {
               <Button variant="outline" onClick={doExport} disabled={!currentUpload}>
                 <FileDown className="h-4 w-4 mr-1" /> Exportar Excel
               </Button>
-              <Button variant="outline" onClick={() => openUpload("replace")} disabled={!currentUpload}>
-                <RefreshCw className="h-4 w-4 mr-1" /> Substituir versão
-              </Button>
-              <Button onClick={() => openUpload("new")}>
-                <Upload className="h-4 w-4 mr-1" /> Nova planilha
-              </Button>
-              <Button variant="outline" onClick={() => setMassaOpen(true)}>
-                <Upload className="h-4 w-4 mr-1" /> Envio em massa
-              </Button>
+              {!isNewline && (
+                <>
+                  <Button
+                    variant="outline"
+                    onClick={() => openUpload("replace")}
+                    disabled={!currentUpload}
+                  >
+                    <RefreshCw className="h-4 w-4 mr-1" /> Substituir versão
+                  </Button>
+                  <Button onClick={() => openUpload("new")}>
+                    <Upload className="h-4 w-4 mr-1" /> Nova planilha
+                  </Button>
+                  <Button variant="outline" onClick={() => setMassaOpen(true)}>
+                    <Upload className="h-4 w-4 mr-1" /> Envio em massa
+                  </Button>
+                </>
+              )}
             </>
           ) : (
             <>
@@ -1079,6 +1105,16 @@ export function PerformancePageContent() {
               </table>
             </div>
           </div>
+        </div>
+      ) : isNewline ? (
+        // Fonte Newline: período livre calculado do faturamento oficial, sem planilha nem versão.
+        <div className="p-4 sm:p-8 space-y-6">
+          <PerformanceNewlinePainel repId={repId} podeAtualizar />
+          <BISection
+            repId={repId}
+            repName={reps.find((r: any) => r.id === repId)?.nome ?? ""}
+            defaultOpen={!!search.bi && repId === search.rep}
+          />
         </div>
       ) : (
 
