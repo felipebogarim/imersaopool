@@ -10,7 +10,7 @@ Roda **no VPS**, nunca no navegador nem no Worker do app. Lê `VW_COMERCIAL_FATU
   credencial não é enviada. O erro aparece na execução como `PIN divergente`.
 - A senha do SQL Server e o segredo do worker (ou a chave service_role, fora do Lovable Cloud) ficam em arquivos com permissão 600, referenciados pela
   configuração. Nenhuma das duas é impressa em log.
-- Consultas com palavras de escrita são recusadas. A sessão usa `READ UNCOMMITTED` e `LOCK_TIMEOUT`.
+- Consultas com palavras de escrita são recusadas. O incremental usa `READ COMMITTED` e `LOCK_TIMEOUT`.
 - Um lock de processo impede duas sincronizações simultâneas no VPS.
 - O pin é conferido em toda conexão. Se a conferência não rodar, a conexão é recusada (falha fechada).
   O patch de `tls.connect` é instalado antes de carregar o tedious, que copia as funções de `tls`
@@ -23,8 +23,8 @@ Roda **no VPS**, nunca no navegador nem no Worker do app. Lê `VW_COMERCIAL_FATU
 - A chave é FILIAL + NÚMERO + SÉRIE + ITEM, gravada com upsert idempotente. Quando o mesmo item aparece
   ligado a dois pedidos, vira um único item com os dois pedidos listados.
 - Entra só NF com situação Normal ou Impressa.
-- Um item que some da origem num reprocessamento não é apagado. Ele fica marcado em
-  `ausente_na_origem_em` e sai do realizado.
+- A ausência em uma extração não altera o estado do item. A conciliação aponta a diferença
+  e exige evidência da Newline antes de qualquer baixa.
 - **Entrega futura:** as duas NFs são guardadas. Quando o mesmo pedido tem simples faturamento
   (623/723) e remessa (517), só uma conta, conforme `newline_config.regra_entrega_futura`.
 - **Famílias:** tudo entra em uma das 7 famílias ou fica como "sem família", nunca distribuído.
@@ -98,3 +98,36 @@ node --import tsx concluir-implantacao.ts            # vincula os inequívocos e
   Newline **inativa** sobre esse upload, com as mesmas metas e o mesmo período, e compara com a
   planilha. Nenhuma fonte da Performance é trocada.
 - **Relatório.** Fica em `~/.local/share/poolflux/conciliacao-newline/saida/implantacao/`.
+
+### Conciliação e abertura de período
+
+- Uma vez por dia, a partir das 06h no relógio da origem, o ciclo inclui o mês corrente e o anterior.
+  Esse agendamento compartilha o lock do consumidor manual. Uma tentativa diária malsucedida não
+  avança o cursor. Para cada snapshot alterado, o worker exige duas leituras confirmadas com a
+  mesma assinatura, valida a contagem independente e confere itens e valores no destino.
+- Quando o último período operacional termina, a primeira atualização do mês abre uma versão
+  Newline mensal. O realizado é o acumulado do mês e a meta vem do item mensal válido no ciclo
+  daquela competência. O cadastro de metas só é lido. Linhas sem meta mantêm o valor faturado,
+  sem percentual ou farol, com pendência visível na versão. Períodos já publicados permanecem
+  consultáveis e uma nova versão do mesmo mês arquiva a anterior.
+- A ativação requer uma comparação por chave e valor, baseada em uma leitura estável da origem
+  e no espelho do destino. Registre o horário SQL Server do início do snapshot confirmado como
+  cursor inicial. A sobreposição cobre alterações contemporâneas; registros excluídos sem
+  tombstone exigem aprovação expressa.
+
+Para recuperar as chaves marcadas na execução original de 11/12/2026, um operador com acesso de
+leitura ao Lovable Cloud pode cruzar a janela da execução e o horário da marcação:
+
+```sql
+SELECT f.competencia, f.filial, f.numero_nota, f.serie_nota, f.item_seq,
+       f.situacao, f.valor_mercadoria, f.ausente_na_origem_em
+FROM public.newline_sync_runs r
+JOIN newline_private.fat_itens f ON f.company_id = r.company_id
+  AND f.competencia BETWEEN r.competencia_inicio AND r.competencia_fim
+  AND f.ausente_na_origem_em BETWEEN r.iniciado_em AND r.finalizado_em
+WHERE r.id = '67a7b336-2e58-44c9-9df4-263728bcbaab'
+ORDER BY f.competencia, f.filial, f.numero_nota, f.serie_nota, f.item_seq;
+```
+
+A consulta retorna as marcações ainda presentes. Se algum item reapareceu e foi desmarcado depois,
+é necessário um snapshot do momento original ou histórico do ERP para recuperar essa chave.

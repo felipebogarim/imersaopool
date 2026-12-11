@@ -214,7 +214,9 @@ function totaisPorRep(itens: FatItem[]): Totais {
 }
 
 /** Compara o gravado no PoolFlux com o extraído do mês; devolve as divergências por representante. */
-async function conferirMes(rpc: Rpc, company: string, ini: string, fim: string, esperado: Totais) {
+async function conferirMes(
+  rpc: Rpc, company: string, ini: string, fim: string, esperado: Totais, rep?: number,
+) {
   const gravado = (await rpc("newline_svc_totais", {
     _company: company,
     _inicio: ini,
@@ -222,6 +224,7 @@ async function conferirMes(rpc: Rpc, company: string, ini: string, fim: string, 
   })) as { cod_representante: number | null; itens: number; valor: number }[];
   const g: Totais = new Map();
   for (const r of gravado ?? []) {
+    if (rep !== undefined && r.cod_representante !== rep) continue;
     const k = String(r.cod_representante ?? "");
     const a = g.get(k) ?? { itens: 0, valor: 0 };
     a.itens += Number(r.itens);
@@ -415,21 +418,14 @@ async function executar(
           resumo.itens_gravados += r.inseridos;
           resumo.itens_alterados += r.alterados;
         }
-        const ausentes = (await rpc("newline_svc_mark_absent", {
-          _run: run.id,
-          _company: run.company_id,
-          _inicio: ini,
-          _fim: fim,
-          _cod_representante: run.cod_representante,
-        })) as number;
-        resumo.itens_ausentes += ausentes;
+        // O staging não expõe tombstones. Ausência em uma leitura não comprova cancelamento.
+        const ausentes = 0;
         const esperado = totaisPorRep(m.itens);
         const valorMes = [...esperado.values()].reduce((a, b) => a + b.valor, 0);
         (resultado.valor_extraido as number) += valorMes;
-        // Conferência só faz sentido com leitura da base inteira (sem filtro de representante).
-        const div: unknown[] = run.cod_representante
-          ? []
-          : await conferirMes(rpc, run.company_id, ini, fim, esperado);
+        const div: unknown[] = await conferirMes(
+          rpc, run.company_id, ini, fim, esperado, run.cod_representante ?? undefined,
+        );
         if (!run.cod_representante) {
           const origem = await contagemOrigem(sql, ini, fim);
           for (const k of new Set([...origem.keys(), ...esperado.keys()])) {
@@ -469,7 +465,7 @@ async function executar(
     sql.fechar();
     if (!leituraCompleta) status = "parcial";
 
-    if (!flag("--somente-faturamento")) {
+    if (!flag("--somente-faturamento") && status === "sucesso") {
       // Vínculo automático de representantes (só inequívoco; o resto fica pendente na administração).
       resultado.representantes = await rpc("newline_svc_auto_map_reps", { _company: run.company_id });
 
@@ -517,9 +513,9 @@ async function sincronizarIncremental(cfg: Config, rpc: Rpc, worker: string, sim
 
   const arquivo = path.join(os.homedir(), ".local/state/poolflux/newline-incremental.json");
   const estado = fs.existsSync(arquivo)
-    ? JSON.parse(fs.readFileSync(arquivo, "utf8")) as { cursor: string; assinaturas: Record<string, string> }
-    : { cursor: "", assinaturas: {} as Record<string, string> };
-  const sql = new NewlineSql(cfg.sql);
+    ? JSON.parse(fs.readFileSync(arquivo, "utf8")) as { cursor: string; assinaturas: Record<string, string>; ultima_conciliacao?: string; competencia_aberta?: string }
+    : { cursor: "", assinaturas: {} as Record<string, string>, ultima_conciliacao: undefined, competencia_aberta: undefined };
+  const sql = new NewlineSql(cfg.sql, true);
   try {
     let agora = "";
     await sql.comRetentativa("relógio da origem", () => sql.consultar<{ agora: string }>(
@@ -550,20 +546,51 @@ async function sincronizarIncremental(cfg: Config, rpc: Rpc, worker: string, sim
       fs.writeFileSync(`${arquivo}.tmp`, JSON.stringify(estado), { mode: 0o600 });
       fs.renameSync(`${arquivo}.tmp`, arquivo);
     };
+    const competenciaAtual = agora.slice(0, 7);
+    const diaOrigem = agora.slice(0, 10);
+    const reconciliar = estado.ultima_conciliacao !== diaOrigem && Number(agora.slice(11, 13)) >= 6;
+    const abertura = estado.competencia_aberta !== competenciaAtual;
+    if (abertura || reconciliar) rows.push({ competencia: competenciaAtual });
+    if (reconciliar) {
+      const atual = new Date(`${competenciaAtual}-01T00:00:00.000Z`);
+      atual.setUTCMonth(atual.getUTCMonth() - 1);
+      rows.push({ competencia: atual.toISOString().slice(0, 7) });
+    }
+    if (!simular && reconciliar) {
+      estado.ultima_conciliacao = diaOrigem;
+      salvar();
+      log("conciliacao_periodica_inicio", { dia: diaOrigem });
+    }
     for (const mes of mesesAlterados(rows)) {
       const ini = mesParaData(mes), fim = mesParaData(mes, true);
       const extraido = await extrairMes(sql, ini, fim);
       const assinatura = assinaturaCompetencia(extraido.itens);
-      if (estado.assinaturas[mes] === assinatura) continue;
       const esperado = totaisPorRep(extraido.itens);
+      if (estado.assinaturas[mes] === assinatura && !(abertura && mes === competenciaAtual)) {
+        if (!reconciliar) continue;
+        const divergencias = await conferirMes(rpc, cfg.company_id, ini, fim, esperado);
+        if (!divergencias.length) {
+          log("conciliacao_periodica_igual", { mes, itens: extraido.itens.length });
+          continue;
+        }
+        log("conciliacao_periodica_divergente", { mes, representantes: divergencias.length });
+      }
       const contagem = await contagemOrigem(sql, ini, fim);
       for (const rep of new Set([...esperado.keys(), ...contagem.keys()])) {
         if ((esperado.get(rep)?.itens ?? 0) !== (contagem.get(rep) ?? 0)) {
           throw new Error(`${mes}: contagem de origem diverge para representante ${rep}`);
         }
       }
+      const confirmado = await extrairMes(sql, ini, fim);
+      if (assinaturaCompetencia(confirmado.itens) !== assinatura) {
+        throw new Error(`${mes}: origem mudou entre as leituras; publicação adiada`);
+      }
       log("incremental_conferido", { mes, itens: extraido.itens.length, simular });
-      if (simular) continue;
+      if (simular) {
+        const divergencias = await conferirMes(rpc, cfg.company_id, ini, fim, esperado);
+        log("simulacao_conferencia_destino", { mes, representantes_divergentes: divergencias.length });
+        continue;
+      }
       const run = await rpc("newline_svc_create_run", {
         _company: cfg.company_id, _tipo: "automatica", _inicio: ini, _fim: fim, _worker: worker,
       }) as Run;
@@ -583,6 +610,7 @@ async function sincronizarIncremental(cfg: Config, rpc: Rpc, worker: string, sim
         }[];
         const regras = await rpc("newline_svc_operational_rules", { _company: cfg.company_id }) as {
           upload_id: string; regra: "faturamento" | "remessa";
+          periodo_fim: string; mensal: boolean;
         }[];
         const versoes: { anterior: string; payload: unknown }[] = [];
         const processados = new Set<string>();
@@ -596,8 +624,12 @@ async function sincronizarIncremental(cfg: Config, rpc: Rpc, worker: string, sim
           if (!base?.periodo_inicio || !base.periodo_fim || !fonte?.upload_newline_id) {
             throw new Error("Fonte Newline ativa sem versão operacional ou período válido");
           }
-          const regra = regras.find((r) => r.upload_id === fonte.upload_newline_id)?.regra;
-          if (!regra) throw new Error("Regra de entrega futura da versão ativa indisponível");
+          const operacional = regras.find((r) => r.upload_id === fonte.upload_newline_id);
+          if (!operacional?.regra) throw new Error("Regra de entrega futura da versão ativa indisponível");
+          const competenciaMensal = operacional.mensal || operacional.periodo_fim < `${competenciaAtual}-01`
+            ? `${competenciaAtual}-01`
+            : undefined;
+          if (abertura && competenciaMensal && mes !== competenciaAtual) continue;
           // Uma NF de entrega futura pode mudar o cálculo de outra competência.
           await gerarUploadNewline(async (fn, args) => {
             if (fn !== "newline_svc_store_upload") return rpc(fn, args);
@@ -606,7 +638,8 @@ async function sincronizarIncremental(cfg: Config, rpc: Rpc, worker: string, sim
           }, {
             companyId: cfg.company_id, representativeId: rep.representative_id,
             codRepresentante: rep.cod_representante, baseUploadId: rep.upload_manual_id,
-            syncRunId: run.id, ativar: true, regraEntregaFutura: regra,
+            syncRunId: run.id, ativar: true, regraEntregaFutura: operacional.regra,
+            competenciaMensal,
           });
         }
         const publicados = versoes.length ? await rpc("newline_svc_publish_incremental", {
@@ -628,6 +661,8 @@ async function sincronizarIncremental(cfg: Config, rpc: Rpc, worker: string, sim
       }
     }
     if (!simular) {
+      if (reconciliar) estado.ultima_conciliacao = diaOrigem;
+      estado.competencia_aberta = competenciaAtual;
       estado.cursor = agora;
       salvar();
     }

@@ -1119,6 +1119,8 @@ export function PerformancePageContent() {
               <p className="mt-1 text-xs text-muted-foreground">
                 Versão Newline publicada com sucesso em{" "}
                 {new Date(currentUpload.created_at).toLocaleString("pt-BR")}.
+                {currentUpload.observacao?.startsWith("Metas vigentes pendentes") &&
+                  ` ${currentUpload.observacao}.`}
               </p>
             )}
           </div>

@@ -27,6 +27,7 @@ export interface GerarArgs {
   baseUploadId: string;
   regraEntregaFutura?: RegraEntregaFutura;
   syncRunId?: string | null;
+  competenciaMensal?: string;
   geradoPor?: string | null;
   /** true: substitui o upload Newline ativo gerado da mesma base (regeneração após sincronização). */
   ativar?: boolean;
@@ -88,7 +89,7 @@ export async function agregadosPorMes(
 }
 
 export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
-  const base = (await rpc("newline_svc_base_upload", {
+  let base = (await rpc("newline_svc_base_upload", {
     _upload_id: a.baseUploadId,
   })) as BaseSvc | null;
   if (!base) throw new Error("Upload-base não encontrado");
@@ -100,7 +101,27 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
     throw new Error("Upload-base sem período (início/fim) definido");
   if (!base.rows?.length)
     throw new Error("Upload-base sem linhas de clientes: não há metas para comparar com a Newline");
-  const semValores = base.rows.every(
+  if (a.competenciaMensal) {
+    const metas = await rpc("newline_svc_monthly_goals", {
+      _upload_id: a.baseUploadId, _competencia: a.competenciaMensal,
+    }) as Record<string, Record<string, number>>;
+    const inicio = new Date(`${a.competenciaMensal}T00:00:00.000Z`);
+    inicio.setUTCMonth(inicio.getUTCMonth() + 1, 0);
+    base = {
+      ...base,
+      periodo_inicio: a.competenciaMensal,
+      periodo_fim: inicio.toISOString().slice(0, 10),
+      rows: base.rows.map((row) => {
+        const valores = metas[String(row.ordem)] ?? {};
+        return {
+          ...row, metas: valores, total_meta: Object.keys(valores).length
+            ? Object.values(valores).reduce((soma, meta) => soma + meta, 0) : null,
+          realizado: {}, media: {}, familia_pct: null,
+        };
+      }),
+    };
+  }
+  const semValores = !a.competenciaMensal && base.rows.every(
     (r) => !Object.keys(r.realizado ?? {}).length && !Object.keys(r.media ?? {}).length,
   );
   if (semValores) {
@@ -141,7 +162,9 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
     clientesNL: clientesNL ?? [],
     decisoes: decisoes ?? [],
   };
-  let res = montarPerformanceNewline(entrada);
+  let res = montarPerformanceNewline({
+    ...entrada, modalidade: a.competenciaMensal ? "realizado" : undefined,
+  });
   let comparacao = compararComBase(base, res);
   let criterioModalidade = "valores da planilha";
   if (semValores && base.rows.some((r) => Object.keys(r.familia_pct ?? {}).length)) {
@@ -188,7 +211,9 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
       sync_run_id: a.syncRunId ?? null,
       gerado_por: a.geradoPor ?? null,
       ativar: a.ativar ?? false,
-      diagnostico: res.diagnostico,
+      diagnostico: a.competenciaMensal
+        ? { ...res.diagnostico, competencia_mensal: a.competenciaMensal, clientes_sem_meta_vigente: res.linhas.filter((linha) => !Object.keys(linha.metas).length).length }
+        : res.diagnostico,
       comparacao: resumoComparacao,
       rows: res.linhas,
     },

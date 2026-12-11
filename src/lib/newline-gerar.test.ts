@@ -111,3 +111,58 @@ describe("gerarUploadNewline com planilha só de meta e farol", () => {
     expect(r.upload_id).toBeNull();
   });
 });
+
+it("abre a competência com metas mensais vigentes e mantém faturamento sem meta", async () => {
+  const calls: string[] = [];
+  const rpc: Rpc = async (fn, args) => {
+    calls.push(fn);
+    switch (fn) {
+      case "newline_svc_base_upload":
+        return {
+          id: "base", company_id: "emp", representative_id: "rep", origem: "manual",
+          periodo_inicio: "2026-01-01", periodo_fim: "2026-10-31", familias: ["PERFIL"],
+          rows: [
+            { ordem: 1, razao_social: "ALFA", categoria: null, metas: { PERFIL: 999 }, media: { PERFIL: 888 } },
+            { ordem: 2, razao_social: "BETA", categoria: null, metas: { PERFIL: 999 } },
+          ],
+        };
+      case "newline_svc_monthly_goals":
+        expect(args).toEqual({ _upload_id: "base", _competencia: "2026-12-01" });
+        return { "1": { PERFIL: 20 } };
+      case "newline_svc_fat_agregado":
+        expect(args).toMatchObject({ _inicio: "2026-12-01", _fim: "2026-12-01" });
+        return [linha("2026-12-01", 1), linha("2026-12-01", 2)];
+      case "newline_svc_clientes":
+        return [
+          { codigo: 1, razao: "ALFA", consolidador: 1 },
+          { codigo: 2, razao: "BETA", consolidador: 2 },
+        ];
+      case "newline_svc_clientes_pf":
+        return [
+          { id: "a", razao_social: "ALFA", codigo_erp: "1" },
+          { id: "b", razao_social: "BETA", codigo_erp: "2" },
+        ];
+      case "newline_svc_decisoes":
+        return [];
+      case "newline_svc_store_upload":
+        expect(args._payload).toMatchObject({
+          modalidade: "realizado",
+          competencias: ["2026-12-01"],
+          diagnostico: { competencia_mensal: "2026-12-01", clientes_sem_meta_vigente: 1 },
+          rows: [
+            { ordem: 1, metas: { PERFIL: 20 }, realizado: { PERFIL: 10 }, media: {}, total_meta: 20 },
+            { ordem: 2, metas: {}, realizado: { PERFIL: 10 }, media: {}, total_meta: null },
+          ],
+        });
+        return { upload_id: "new", ativo: true, substituiu: null };
+      default:
+        throw new Error(`chamada inesperada: ${fn}`);
+    }
+  };
+  const result = await gerarUploadNewline(rpc, {
+    companyId: "emp", representativeId: "rep", codRepresentante: 1, baseUploadId: "base",
+    competenciaMensal: "2026-12-01",
+  });
+  expect(result.upload_id).toBe("new");
+  expect(calls).not.toContain("newline_q_linhas_upload");
+});

@@ -161,10 +161,11 @@ export const CHAMADAS_WORKER = {
     .strict(),
   newline_svc_decisoes: z.object({ _company: empresa }).strict(),
   newline_svc_store_upload: z.object({ _payload: uploadPayload }).strict(),
+  newline_svc_monthly_goals: z.object({ _upload_id: uuid, _competencia: data }).strict(),
   newline_svc_operational_rules: z.object({ _company: empresa }).strict(),
   newline_svc_apply_month: z.object({
     _run: uuid, _company: empresa, _inicio: data, _fim: data,
-    _itens: z.array(fatItem).min(1).max(30000),
+    _itens: z.array(fatItem).max(30000),
   }).strict(),
   newline_svc_publish_incremental: z.object({
     _run: uuid,
@@ -231,7 +232,7 @@ export function referenciasDaChamada(
     if (typeof id === "string") refs.push({ tabela, id });
   };
   if ("_run" in args) add("newline_sync_runs", args._run);
-  if (fn === "newline_svc_base_upload" || fn === "newline_q_linhas_upload")
+  if (fn === "newline_svc_base_upload" || fn === "newline_q_linhas_upload" || fn === "newline_svc_monthly_goals")
     add("rep_performance_uploads", args._upload_id);
   if (fn === "newline_svc_clientes_pf" || fn === "newline_q_vincular")
     add("representatives", args._representative_id);
