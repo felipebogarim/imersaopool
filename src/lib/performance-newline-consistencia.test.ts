@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { calculateRepresentativeBI } from "./performance-bi-engine";
+import { montarPerformanceNewline } from "./newline-performance";
 import { calculateRepresentativeMetrics } from "./performance-metrics";
 import type { LinhaNewline } from "./newline-performance";
 import {
@@ -273,5 +274,96 @@ describe("permissões da Performance Newline", () => {
     expect(() =>
       nivelDeAcesso({ equipe: true, externo: false, empresa: null }, rep, "u-g"),
     ).toThrow();
+  });
+});
+
+describe("decisões de agrupamento refletidas no período (caso ROVA, Norberto)", () => {
+  const membros = [
+    [4832, "VILA DAS LAMPADAS LTDA"],
+    [5026, "ROVA ILUMINACAO LTDA"],
+    [6001, "ROVA ILUMINACAO LTDA"],
+    [6003, "RV SOLUCOES EM ILUMINACAO LTDA"],
+  ] as const;
+  const comps = ["2026-01-01", "2026-02-01"];
+  const baseRova = {
+    id: "b",
+    periodo_label: "Jan-Fev 2026",
+    periodo_inicio: "2026-01-01",
+    periodo_fim: "2026-02-28",
+    familias: ["PERFIL"],
+    rows: [
+      { ordem: 1, razao_social: "ROVA ILUMINACAO LTDA", categoria: null, metas: { PERFIL: 100 } },
+    ],
+  };
+  function periodo(agrupamento: "grupo_confirmado" | "pendente") {
+    const res = montarPerformanceNewline({
+      base: baseRova,
+      competencias: comps,
+      clientesPF: [],
+      clientesNL: membros.map(([codigo, razao]) => ({
+        codigo,
+        razao,
+        fantasia: null,
+        consolidador: 5026,
+        consolidador_nome: "ROVA ILUMINACAO LTDA",
+        status: "A",
+        categoria: null,
+      })),
+      decisoes: [{ cod_cliente: 5026, status: "confirmada", agrupamento }],
+      agregados: membros.flatMap(([cod_cliente]) =>
+        comps.map((competencia) => ({ cod_cliente, competencia, familia: "PERFIL", valor: 25 })),
+      ),
+      modalidade: "media",
+    });
+    const r = calcularPerformancePeriodo({
+      linhas: res.linhas,
+      familias: ["PERFIL"],
+      competencias: comps,
+      metaDe: criarResolvedorMetas(
+        { ...baseRova, modalidade: "media", familias: ["PERFIL"] },
+        [],
+        res.linhas,
+      ),
+    });
+    return {
+      periodo: {
+        tipo: "personalizado" as const,
+        inicio: comps[0],
+        fim: comps[1],
+        rotulo: "Jan-Fev",
+      },
+      competencias: comps,
+      resultado: r,
+    };
+  }
+
+  it("grupo confirmado: os quatro códigos somam na linha consolidada em todas as telas", () => {
+    const d = periodo("grupo_confirmado");
+    const l = d.resultado.linhas[0];
+    expect(l.pendente).toBe(false);
+    expect(l.total.realizado).toBe(200); // 4 códigos × 2 meses × 25
+    expect(l.total.atingimento).toBeCloseTo(1, 10); // meta média 100/mês × 2 meses
+    const bi = calculateRepresentativeBI(versaoVirtual("norberto", d), linhasBI(d));
+    expect(bi.atingimento_geral_ratio).toBeCloseTo(1, 10);
+    expect(linhasExportacao(d).rows).toHaveLength(1);
+  });
+
+  it("decisão reaberta (pendente): a linha sai dos indicadores, BI e exportações", () => {
+    const d = periodo("pendente");
+    expect(d.resultado.linhas[0].pendente).toBe(true);
+    expect(d.resultado.clientes_pendentes).toBe(1);
+    expect(linhasExportacao(d).rows).toHaveLength(0);
+    expect(
+      calculateRepresentativeBI(versaoVirtual("norberto", d), linhasBI(d)).clientes_pendentes,
+    ).toBe(1);
+  });
+
+  it("sem acesso financeiro: a resposta não carrega nenhum valor em R$", () => {
+    const d = periodo("grupo_confirmado");
+    const s = sanitizarResultado(d.resultado);
+    const json = JSON.stringify(s);
+    expect(json).not.toMatch(/"realizado":200\b/);
+    expect(s.linhas[0].total.meta).toBeCloseTo(1_000_000, 0);
+    expect(s.linhas[0].valor_sem_familia).toBe(0);
   });
 });

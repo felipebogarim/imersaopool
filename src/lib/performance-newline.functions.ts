@@ -104,6 +104,7 @@ export const performanceNewlinePeriodoFn = createServerFn({ method: "POST" })
     const { montarPerformanceNewline, modalidadeDaBase } =
       await import("@/lib/newline-performance");
     const { agregadosParalelos } = await import("@/lib/performance-newline-dados");
+    const { lerDecisoesDeVinculoNewline } = await import("@/lib/newline-vinculos.server");
 
     const fonte = await db
       .from("performance_data_source")
@@ -161,7 +162,9 @@ export const performanceNewlinePeriodoFn = createServerFn({ method: "POST" })
           _representative_id: data.representativeId,
           _cod_representante: cod,
         }),
-        rpcAdmin(db, "newline_svc_decisoes", { _company: empresa }),
+        // Decisões vigentes de vínculo e agrupamento (com client_id), lidas a cada consulta: um
+        // agrupamento confirmado vale no período sem gerar nova planilha ou versão.
+        lerDecisoesDeVinculoNewline(db, empresa),
         db
           .from("performance_goal_cycles")
           .select(

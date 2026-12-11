@@ -32,6 +32,13 @@ Aplicar `20261212_newline_atualizacao_protegida.sql`. Não altera dados: cria
 `newline_private.liberacoes` (desligada). Publicar o app com `newline_svc_apply_month_rep` na lista
 do canal do worker (`src/lib/newline-gateway.ts`).
 
+### 2b. Vínculos explícitos no worker (independe do botão)
+
+Aplicar `20261212_newline_decisoes_client_id.sql`: `newline_svc_decisoes` passa a devolver
+`client_id` (mesmo tipo de retorno, mesmo escopo por empresa). Sem ele, a consulta por período do
+app já usa os vínculos explícitos e os agrupamentos (`newline-vinculos.server.ts`), mas a geração de
+versões pelo worker no VPS só enxerga os agrupamentos.
+
 ## 3. Liberação
 
 Com o worker do passo 1 rodando:

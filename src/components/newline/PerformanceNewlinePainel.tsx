@@ -49,19 +49,21 @@ export function PerformanceNewlinePainel({
   const [modo, setModo] = useState<"percentual" | "realizado" | "completo">("completo");
   const [busca, setBusca] = useState("");
 
-  // Mudou o período: o BI (e as telas de cliente abertas a partir dele) recalculam no mesmo período.
-  useEffect(() => {
-    qc.invalidateQueries({ queryKey: [PERFORMANCE_BI_KEY] });
-  }, [qc, periodo.tipo, periodo.inicio, periodo.fim]);
-
   const q = useQuery({
     queryKey: ["perf-newline-periodo", chavePeriodo(repId, periodo)],
     enabled: !!repId,
     // Enquanto recalcula (troca de período ou atualização), o último resultado válido segue na tela.
     placeholderData: keepPreviousData,
     staleTime: 60_000,
-    queryFn: () => carregarPeriodoNewline(repId, periodo),
+    // Sempre do servidor (o React Query controla o cache): decisões de agrupamento salvas invalidam
+    // "perf-newline-periodo" e o novo resultado alimenta o cache lido pelo BI.
+    queryFn: () => carregarPeriodoNewline(repId, periodo, true),
   });
+  // Novo resultado do período (troca de período, atualização ou decisão de agrupamento): o BI e as
+  // telas de cliente abertas a partir dele recalculam com os mesmos dados.
+  useEffect(() => {
+    if (q.dataUpdatedAt) qc.invalidateQueries({ queryKey: [PERFORMANCE_BI_KEY] });
+  }, [qc, q.dataUpdatedAt]);
   const d = q.data ?? null;
   const r = d?.resultado;
   const sigiloso = !equipe || !!(r as { sigiloso?: boolean } | undefined)?.sigiloso;

@@ -39,10 +39,15 @@ export function fonteDoRepresentante(repId: string): Promise<Fonte | null> {
 export const chavePeriodo = (repId: string, p: Periodo) =>
   `${repId}|${p.tipo}|${p.inicio}|${p.fim}`;
 
-export function carregarPeriodoNewline(repId: string, p: Periodo): Promise<DadosPeriodo | null> {
+/** `forcar`: ignora o cache (o painel, cuja consulta é invalidada ao salvar agrupamentos). */
+export function carregarPeriodoNewline(
+  repId: string,
+  p: Periodo,
+  forcar = false,
+): Promise<DadosPeriodo | null> {
   const k = chavePeriodo(repId, p);
   const c = periodos.get(k);
-  if (c && Date.now() - c.em < TTL) return c.p;
+  if (!forcar && c && Date.now() - c.em < TTL) return c.p;
   const prom = performanceNewlinePeriodoFn({
     data: { representativeId: repId, tipo: p.tipo, inicio: p.inicio, fim: p.fim },
   }).then((d) => (d.fonte === "newline" ? (d as DadosPeriodo) : null));
