@@ -232,10 +232,11 @@ export function PerformancePageContent() {
 
   // Fonte Newline: a Performance vem do faturamento oficial (painel por período), sem planilha;
   // BI e exportações usam o mesmo período. Sem acesso à fonte, a tela segue com as versões.
-  const { data: fonteRep } = useQuery({
+  const { data: fonteRep, error: erroFonte } = useQuery({
     queryKey: ["perf-fonte", repId],
     enabled: !!repId,
     staleTime: 60_000,
+    retry: 1,
     queryFn: () => fonteDoRepresentante(repId),
   });
   const isNewline = fonteRep?.fonte === "newline";
@@ -1119,6 +1120,13 @@ export function PerformancePageContent() {
       ) : (
 
       <div className="p-4 sm:p-8 space-y-6">
+        {erroFonte && (
+          // Sem fonte verificada a tela segue com as versões, mas o motivo fica visível.
+          <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm">
+            Não foi possível verificar a fonte de dados da Performance deste representante (a tela
+            mostra as versões de planilha): {(erroFonte as Error).message}
+          </div>
+        )}
         {/* Seletores */}
         <div className="surface rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
