@@ -18,7 +18,7 @@ export type DadosPeriodo = Extract<
   { fonte: "newline" }
 >;
 
-const fontes = new Map<string, { em: number; p: Promise<Fonte | null> }>();
+const fontes = new Map<string, { em: number; p: Promise<Fonte> }>();
 const periodos = new Map<string, { em: number; p: Promise<DadosPeriodo | null> }>();
 const linhasVirtuais = new Map<string, PerformanceRow[]>();
 
@@ -27,14 +27,18 @@ export function limparCacheNewline() {
   periodos.clear();
 }
 
-export function fonteDoRepresentante(repId: string): Promise<Fonte | null> {
+/** Falha na verificação é propagada (a página mostra o motivo); não cai em silêncio nas versões. */
+export function fonteDoRepresentante(repId: string): Promise<Fonte> {
   const c = fontes.get(repId);
   if (c && Date.now() - c.em < TTL) return c.p;
-  // Sem acesso (ou falha): a tela segue com as versões, como antes.
-  const p = fontePerformanceFn({ data: { representativeId: repId } }).catch(() => null);
+  const p = fontePerformanceFn({ data: { representativeId: repId } });
+  p.catch(() => fontes.delete(repId));
   fontes.set(repId, { em: Date.now(), p });
   return p;
 }
+
+/** Para o BI: sem fonte verificável, segue com a versão da planilha (comportamento anterior). */
+const fonteOuNula = (repId: string) => fonteDoRepresentante(repId).catch(() => null);
 
 export const chavePeriodo = (repId: string, p: Periodo) =>
   `${repId}|${p.tipo}|${p.inicio}|${p.fim}`;
@@ -61,7 +65,7 @@ export function carregarPeriodoNewline(
  * faturamento oficial); senão null e o BI segue com a versão ativa da planilha.
  */
 export async function versaoNewlineDoBI(repId: string): Promise<PerformanceVersion | null> {
-  const f = await fonteDoRepresentante(repId);
+  const f = await fonteOuNula(repId);
   if (!f || f.fonte !== "newline") return null;
   const d = await carregarPeriodoNewline(repId, lerPeriodo(repId));
   if (!d) return null;
