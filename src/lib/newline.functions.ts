@@ -4,6 +4,7 @@
 // supabaseAdmin, carregado dinamicamente (este arquivo também vai para o bundle do cliente).
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { LinhaPct, Rpc } from "@/lib/newline-gerar";
 
@@ -38,6 +39,7 @@ export const gerarUploadNewlineFn = createServerFn({ method: "POST" })
     await assertAdmin(context as unknown as Ctx);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { gerarUploadNewline } = await import("@/lib/newline-gerar");
+    const { lerDecisoesDeVinculoNewline } = await import("@/lib/newline-vinculos.server");
     const db = supabaseAdmin as unknown as {
       from: (t: string) => {
         select: (c: string) => {
@@ -71,6 +73,10 @@ export const gerarUploadNewlineFn = createServerFn({ method: "POST" })
     if (rep.error) throw new Error(rep.error.message);
     if (!rep.data) throw new Error("Representante não encontrado");
     const companyId = String(rep.data.company_id);
+    const empresaAtiva = await context.supabase.rpc("current_company_id");
+    if (empresaAtiva.error || empresaAtiva.data !== companyId) {
+      throw new Error("Representante fora da empresa ativa.");
+    }
     const map = await db
       .from("newline_rep_map")
       .select("cod_representante, ativo")
@@ -89,6 +95,9 @@ export const gerarUploadNewlineFn = createServerFn({ method: "POST" })
       .maybeSingle();
 
     const rpc: Rpc = async (fn, args) => {
+      if (fn === "newline_svc_decisoes") {
+        return lerDecisoesDeVinculoNewline(supabaseAdmin as unknown as SupabaseClient, companyId);
+      }
       const { data: d, error } = await db.rpc(fn, args);
       if (error) throw new Error(`${fn}: ${error.message}`);
       return d;

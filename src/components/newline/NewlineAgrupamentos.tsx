@@ -2,6 +2,9 @@
 // usar só o cadastro individual) vale para as próximas gerações da Performance; os itens originais
 // continuam guardados, então dá para mudar de ideia e gerar de novo.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { salvarAgrupamentoNewline } from "@/lib/newline-agrupamento.functions";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -79,6 +82,10 @@ const cnpjFmt = (c: string | null) =>
     : (c ?? "—");
 
 export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
+  const queryClient = useQueryClient();
+  const salvarAgrupamento = useServerFn(salvarAgrupamentoNewline);
+  const atualizarDesempenho = () =>
+    queryClient.invalidateQueries({ queryKey: ["perf-newline-periodo"] });
   const [cod, setCod] = useState<string>("todos");
   const [somentePendentes, setSomentePendentes] = useState(true);
   const [somenteImpacto, setSomenteImpacto] = useState(false);
@@ -185,13 +192,7 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
     const falhas: string[] = [];
     for (const g of l.grupos) {
       try {
-        await rpc("newline_set_client_link", {
-          _cod_cliente: g.consolidador,
-          _status: "confirmada",
-          _agrupamento: l.decisao,
-          _client_id: null,
-          _observacao: "decisão em lote",
-        });
+        await salvarAgrupamento({ data: { consolidador: g.consolidador, agrupamento: l.decisao } });
       } catch (e) {
         falhas.push(`${g.consolidador_nome}: ${mensagemErro(e)}`);
       }
@@ -199,10 +200,10 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
     setAplicandoLote(false);
     setSelecionados(new Set());
     const ok = l.grupos.length - falhas.length;
-    if (ok)
-      toast.success(
-        `${ok} grupo(s): ${DECISAO[l.decisao]}. Vale na próxima geração da Performance.`,
-      );
+    if (ok) {
+      void atualizarDesempenho();
+      toast.success(`${ok} grupo(s): ${DECISAO[l.decisao]}. Versões salvas exigem nova geração.`);
+    }
     if (falhas.length) toast.error(`Não aplicado em ${falhas.length}: ${falhas.join("; ")}`);
     recarregar();
   };
@@ -210,15 +211,10 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
   const decidir = async (g: Grupo, agrupamento: Grupo["agrupamento"]) => {
     setSalvando(g.consolidador);
     try {
-      await rpc("newline_set_client_link", {
-        _cod_cliente: g.consolidador,
-        _status: agrupamento === "pendente" ? "pendente" : "confirmada",
-        _agrupamento: agrupamento,
-        _client_id: null,
-        _observacao: null,
-      });
+      await salvarAgrupamento({ data: { consolidador: g.consolidador, agrupamento } });
+      void atualizarDesempenho();
       toast.success(
-        `${g.consolidador_nome}: ${DECISAO[agrupamento]}. Vale na próxima geração da Performance (sincronização ou "Gerar versão Newline").`,
+        `${g.consolidador_nome}: ${DECISAO[agrupamento]}. Versões salvas exigem nova geração.`,
       );
       recarregar();
     } catch (e) {

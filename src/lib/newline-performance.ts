@@ -44,6 +44,7 @@ export interface ClienteNL {
 export type Agrupamento = "grupo_confirmado" | "individual_confirmado" | "pendente";
 export interface LinkDecisao {
   cod_cliente: number;
+  client_id?: string | null;
   status: "confirmada" | "provavel" | "ambigua" | "pendente" | "sem_cadastro";
   agrupamento: Agrupamento;
 }
@@ -131,7 +132,7 @@ export function montarPerformanceNewline(args: {
   const membros = new Map<number, number[]>();
   for (const c of args.clientesNL) {
     const l = membros.get(c.consolidador) ?? [];
-    l.push(c.codigo);
+    if (!l.includes(c.codigo)) l.push(c.codigo);
     membros.set(c.consolidador, l);
   }
   const consoPorNome = new Map<string, Set<number>>();
@@ -157,6 +158,20 @@ export function montarPerformanceNewline(args: {
     }
   }
   const decisao = new Map((args.decisoes ?? []).map((d) => [d.cod_cliente, d]));
+  const pfPorId = new Map(args.clientesPF.map((c) => [c.id, c]));
+  const explicitosPorNome = new Map<string, Set<number>>();
+  for (const d of decisao.values()) {
+    if (d.status !== "confirmada" || !d.client_id) continue;
+    const cliente = pfPorId.get(d.client_id);
+    if (!cliente) continue;
+    pfPorCodigo.set(d.cod_cliente, cliente);
+    for (const nome of [normTexto(cliente.razao_social), normTexto(cliente.nome_fantasia)]) {
+      if (!nome) continue;
+      const codigos = explicitosPorNome.get(nome) ?? new Set<number>();
+      codigos.add(d.cod_cliente);
+      explicitosPorNome.set(nome, codigos);
+    }
+  }
 
   // valores por código
   const porCodigo = new Map<number, { fam: Map<string, Map<string, number>>; semFam: number }>();
@@ -186,12 +201,15 @@ export function montarPerformanceNewline(args: {
   }
 
   const usados = new Set<number>();
-  const reservadosPendentes = new Set<number>();
+  const reservadosPendentes = new Set<number>(
+    [...decisao.values()].filter((d) => d.status === "ambigua").map((d) => d.cod_cliente),
+  );
 
   function vincular(nome: string): LinhaNewline["vinculo"] {
     const n = normTexto(nome);
     const grupos = [...(consoPorNome.get(n) ?? [])];
-    const cands = [...(pfPorNome.get(n) ?? [])];
+    const explicitos = explicitosPorNome.get(n);
+    const cands = [...(explicitos ?? pfPorNome.get(n) ?? [])];
     // Só um "ambigua" explícito bloqueia o código. "pendente" é o estado padrão da tabela de vínculos
     // (inclusive quando o administrador reabre a decisão de um grupo no código do consolidador) e não
     // pode tirar a linha do fluxo de agrupamento nem liberar os códigos reservados do grupo.
@@ -214,6 +232,10 @@ export function montarPerformanceNewline(args: {
       const cs = grupos[0];
       const ms = [...(membros.get(cs) ?? [])].sort((a, b) => a - b);
       const ag = decisao.get(cs)?.agrupamento ?? "pendente";
+      if (ag === "grupo_confirmado" && ms.some((m) => decisao.get(m)?.status === "ambigua")) {
+        ms.forEach((m) => reservadosPendentes.add(m));
+        return { status: "ambigua", cod_clientes: [], motivo: `grupo ${cs} contém vínculo ambíguo` };
+      }
       if (ag === "grupo_confirmado")
         return {
           status: "grupo_confirmado",
@@ -237,7 +259,7 @@ export function montarPerformanceNewline(args: {
       return {
         status: "confirmada",
         cod_clientes: cands,
-        motivo: "nome → cadastro PoolFlux com código ERP único",
+        motivo: explicitos ? "vínculo de cliente confirmado no PoolFlux" : "nome → cadastro PoolFlux com código ERP único",
       };
     if (cands.length > 1)
       return {
@@ -283,16 +305,38 @@ export function montarPerformanceNewline(args: {
 
   const linhas: LinhaNewline[] = [];
   const baseOrdenada = [...base.rows].sort((a, b) => a.ordem - b.ordem);
-  for (const r of baseOrdenada) {
-    let v = vincular(r.razao_social);
-    if (v.cod_clientes.some((c) => usados.has(c))) {
-      v = {
-        status: "conflito",
-        cod_clientes: [],
-        motivo: "código já usado em outra linha deste upload",
-      };
+  const propostas = baseOrdenada.map((row) => ({ row, vinculo: vincular(row.razao_social) }));
+  const ocupacoesGrupo = new Map<number, number>();
+  for (const { vinculo } of propostas) {
+    if (vinculo.status !== "grupo_confirmado") continue;
+    for (const codigo of vinculo.cod_clientes) ocupacoesGrupo.set(codigo, (ocupacoesGrupo.get(codigo) ?? 0) + 1);
+  }
+  for (const [codigo, qtd] of ocupacoesGrupo) {
+    if (qtd > 1) reservadosPendentes.add(codigo);
+  }
+  // O grupo canônico tem prioridade sobre uma filial que apareça antes na planilha.
+  for (const proposta of propostas) {
+    const v = proposta.vinculo;
+    if (v.status !== "grupo_confirmado") continue;
+    if (v.cod_clientes.some((c) => reservadosPendentes.has(c))) {
+      v.cod_clientes.forEach((c) => reservadosPendentes.add(c));
+      proposta.vinculo = { status: "conflito", cod_clientes: [], motivo: "grupo confirmado em mais de uma linha" };
+    } else {
+      v.cod_clientes.forEach((c) => usados.add(c));
     }
-    v.cod_clientes.forEach((c) => usados.add(c));
+  }
+  for (const { row: r, vinculo } of propostas) {
+    let v = vinculo;
+    if (v.status !== "grupo_confirmado") {
+      if (v.cod_clientes.some((c) => usados.has(c) || reservadosPendentes.has(c))) {
+        v = {
+          status: "conflito",
+          cod_clientes: [],
+          motivo: "código atribuído a outra linha ou reservado para decisão de agrupamento",
+        };
+      }
+      v.cod_clientes.forEach((c) => usados.add(c));
+    }
     const confiavel = VINCULO_CONFIAVEL.has(v.status);
     const val = confiavel
       ? valores(v.cod_clientes)
