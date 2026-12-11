@@ -13,6 +13,13 @@
 --   * lê o faturamento uma vez só, pelo índice fat_itens_cli_comp, apenas dos clientes desses grupos;
 --   * normaliza os nomes das linhas de planilha uma única vez.
 -- Mesma assinatura, permissões e regras de acesso (admin/gestor, nunca representante externo).
+--
+-- COMO APLICAR: colar o arquivo inteiro no SQL Editor do Lovable Cloud e executar uma vez.
+-- Tudo roda numa transação: se a conferência final falhar, nada muda. Não altera dados, só a função.
+-- A última consulta deve devolver uma linha com otimizada = true e as permissões como esperado.
+-- Reverter: reaplicar a definição de newline_consolidadores da migration 20261209230000.
+
+BEGIN;
 
 CREATE OR REPLACE FUNCTION public.newline_consolidadores(_cod_representante integer DEFAULT NULL, _somente_pendentes boolean DEFAULT false)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, newline_private AS $$
@@ -76,3 +83,35 @@ BEGIN
     FROM g
   ), '[]'::jsonb);
 END $$;
+
+REVOKE ALL ON FUNCTION public.newline_consolidadores(integer, boolean) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.newline_consolidadores(integer, boolean) TO authenticated, service_role;
+
+-- Conferência dentro da transação: uma única versão da função, a nova definição e as permissões.
+DO $$
+DECLARE _n int;
+BEGIN
+  SELECT count(*) INTO _n FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public' AND p.proname = 'newline_consolidadores';
+  IF _n <> 1 THEN RAISE EXCEPTION 'Esperada 1 função newline_consolidadores, encontradas %', _n; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = 'public.newline_consolidadores(integer, boolean)'::regprocedure
+      AND prosrc LIKE '%fat_cr%' AND prosrc LIKE '%MATERIALIZED%' AND prosecdef) THEN
+    RAISE EXCEPTION 'Definição otimizada não encontrada';
+  END IF;
+  IF has_function_privilege('anon', 'public.newline_consolidadores(integer, boolean)', 'EXECUTE')
+     OR NOT has_function_privilege('authenticated', 'public.newline_consolidadores(integer, boolean)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'Permissões inesperadas';
+  END IF;
+END $$;
+
+COMMIT;
+
+-- Verificação após o COMMIT (somente leitura).
+SELECT p.oid::regprocedure AS funcao,
+       p.prosrc LIKE '%fat_cr%' AND p.prosrc LIKE '%MATERIALIZED%' AS otimizada,
+       p.prosecdef AS security_definer,
+       has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated_executa,
+       has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role_executa,
+       NOT has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_bloqueado
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public' AND p.proname = 'newline_consolidadores';
