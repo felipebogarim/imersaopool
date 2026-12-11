@@ -3,7 +3,11 @@
 //
 //   node --import tsx conferir-integridade.ts
 //
-// Saída: ~/.local/state/poolflux/newline-integridade-<data>.json (600) com totais e divergências. A
+// Saída: ~/.local/state/poolflux/newline-integridade-<data>.json e newline-integridade-ultimo.json
+// (600) com totais e divergências; código de saída 3 quando há divergência confirmada. Roda todo dia
+// (systemd/newline-integridade.timer), não grava nada no banco e não usa a trava do worker: se uma
+// sincronização estiver em andamento, adia; se começar durante a leitura, o resultado fica
+// "inconclusivo" (a leitura pode ter pego um mês pela metade). A
 // view não emite exclusões: nota removida na origem só deixa de aparecer, e a atualização incremental
 // só revisita meses com inserção/alteração. Competência com banco > origem indica itens removidos na
 // origem que continuam ativos aqui; o tratamento é uma atualização manual daquelas competências.
@@ -50,14 +54,48 @@ const somar = (m: Map<string, Tot>, k: string, valor: number, itens = 1) => {
   m.set(k, e);
 };
 
+const estado = path.join(os.homedir(), ".local/state/poolflux");
+const trava = path.join(estado, "newline-sync.lock");
+/** Sincronização em andamento (mesma trava do sync.ts): pid gravado e vivo. */
+function sincronizando() {
+  try {
+    process.kill(Number(fs.readFileSync(trava, "utf8")), 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+if (sincronizando()) {
+  console.log(JSON.stringify({ situacao: "adiada", motivo: "sincronização em andamento" }));
+  process.exit(0);
+}
+
 const sql = new NewlineSql(cfg.sql);
+// Mês a mês (como o worker): consultas menores e retentativa por mês, não da tabela inteira.
+let limites: Record<string, unknown> = {};
+await sql.comRetentativa("período", () =>
+  sql.consultar(
+    "SELECT MIN(DT_EMISSAO_NF) AS INI, MAX(DT_EMISSAO_NF) AS FIM FROM dbo.VW_COMERCIAL_FATURAMENTO",
+    (r) => (limites = r),
+  ),
+);
+const dia = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10);
 const linhas: Parameters<typeof normalizarFaturamento>[0] = [];
-await sql.comRetentativa("leitura integral", () => {
-  linhas.length = 0;
-  return sql.consultar(`SELECT ${COLUNAS_FAT} FROM dbo.VW_COMERCIAL_FATURAMENTO`, (r) =>
-    linhas.push(r as (typeof linhas)[number]),
-  );
-});
+for (
+  let m = `${dia(limites.INI).slice(0, 7)}-01`;
+  m <= dia(limites.FIM);
+  m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 10)
+) {
+  const doMes: typeof linhas = [];
+  await sql.comRetentativa(`faturamento ${m.slice(0, 7)}`, () => {
+    doMes.length = 0;
+    return sql.consultar(
+      `SELECT ${COLUNAS_FAT} FROM dbo.VW_COMERCIAL_FATURAMENTO WHERE DT_EMISSAO_NF >= '${m}' AND DT_EMISSAO_NF < DATEADD(month, 1, CAST('${m}' AS date))`,
+      (r) => doMes.push(r as (typeof linhas)[number]),
+    );
+  });
+  linhas.push(...doMes);
+}
 sql.fechar();
 const { itens, duplicadas } = normalizarFaturamento(linhas);
 const origem = new Map<string, Tot>();
@@ -99,8 +137,10 @@ const total = (m: Map<string, Tot>) =>
     itens: 0,
     valor: 0,
   });
+const inconclusivo = sincronizando();
 const res = {
   conferido_em: new Date().toISOString(),
+  situacao: inconclusivo ? "inconclusivo" : divergencias.length ? "divergente" : "integro",
   linhas_lidas: linhas.length,
   duplicadas_na_origem: duplicadas,
   origem: total(origem),
@@ -108,8 +148,15 @@ const res = {
   competencias_a_atualizar: [...new Set(divergencias.map((d) => d.competencia))],
   divergencias,
 };
-const dir = path.join(os.homedir(), ".local/state/poolflux");
-fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-const arq = path.join(dir, `newline-integridade-${res.conferido_em.slice(0, 10)}.json`);
+fs.mkdirSync(estado, { recursive: true, mode: 0o700 });
+const arq = path.join(estado, `newline-integridade-${res.conferido_em.slice(0, 10)}.json`);
 fs.writeFileSync(arq, JSON.stringify(res, null, 1), { mode: 0o600 });
+fs.writeFileSync(
+  path.join(estado, "newline-integridade-ultimo.json"),
+  JSON.stringify(res, null, 1),
+  {
+    mode: 0o600,
+  },
+);
 console.log(JSON.stringify({ ...res, divergencias: divergencias.length, arquivo: arq }, null, 1));
+if (res.situacao === "divergente") process.exitCode = 3;

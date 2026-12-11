@@ -1,0 +1,11 @@
+[Unit]
+Description=PoolFlux Newline - agenda da conferência de integridade
+
+[Timer]
+# 05:20 UTC (02:20 em Brasília), antes do ciclo diário do incremental
+OnCalendar=*-*-* 05:20:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
