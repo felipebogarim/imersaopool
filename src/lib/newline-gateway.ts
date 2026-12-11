@@ -127,6 +127,17 @@ export const CHAMADAS_WORKER = {
     })
     .strict(),
   newline_svc_totais: z.object({ _company: empresa, _inicio: data, _fim: data }).strict(),
+  // Atualização protegida (botão da Performance): uma carteira × mês por chamada, tudo ou nada.
+  newline_svc_apply_month_rep: z
+    .object({
+      _run: uuid,
+      _company: empresa,
+      _inicio: data,
+      _fim: data,
+      _cod_representante: inteiro,
+      _itens: z.array(fatItem).max(30000),
+    })
+    .strict(),
   newline_svc_auto_map_reps: z.object({ _company: empresa }).strict(),
   newline_svc_reps_newline: z.object({ _company: empresa }).strict(),
   newline_svc_finish_run: z

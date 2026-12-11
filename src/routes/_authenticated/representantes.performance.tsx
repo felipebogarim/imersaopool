@@ -38,7 +38,7 @@ async function sha256Hex(buf: ArrayBuffer): Promise<string | null> {
 
 import { BISection } from "@/components/BISection";
 import { PerformanceNewlinePainel } from "@/components/newline/PerformanceNewlinePainel";
-import { db as newlineDb } from "@/components/newline/newline-admin";
+import { fonteDoRepresentante } from "@/lib/performance-newline-cliente";
 import { exportPerformanceXlsx } from "@/lib/performance-export";
 import { exportPerformanceReport } from "@/lib/performance-report";
 import { PasswordConfirmDialog } from "@/components/PasswordConfirmDialog";
@@ -230,19 +230,13 @@ export function PerformancePageContent() {
     },
   });
 
-  // Fonte Newline: a Performance vem do faturamento oficial (painel por período), sem planilha.
-  // Só administradores e gestores leem a fonte; para os demais a tela segue com as versões.
+  // Fonte Newline: a Performance vem do faturamento oficial (painel por período), sem planilha;
+  // BI e exportações usam o mesmo período. Sem acesso à fonte, a tela segue com as versões.
   const { data: fonteRep } = useQuery({
     queryKey: ["perf-fonte", repId],
     enabled: !!repId,
-    queryFn: async () => {
-      const { data } = await newlineDb
-        .from("performance_data_source")
-        .select("fonte")
-        .eq("representative_id", repId)
-        .maybeSingle();
-      return (data as { fonte: string } | null) ?? null;
-    },
+    staleTime: 60_000,
+    queryFn: () => fonteDoRepresentante(repId),
   });
   const isNewline = fonteRep?.fonte === "newline";
 
@@ -916,14 +910,14 @@ export function PerformancePageContent() {
                   <Users className="h-4 w-4 mr-1" /> BI dos clientes
                 </Link>
               </Button>
-              <Button variant="outline" onClick={doExportReport} disabled={!currentUpload}>
-                <FileText className="h-4 w-4 mr-1" /> Exportar relatório
-              </Button>
-              <Button variant="outline" onClick={doExport} disabled={!currentUpload}>
-                <FileDown className="h-4 w-4 mr-1" /> Exportar Excel
-              </Button>
               {!isNewline && (
                 <>
+                  <Button variant="outline" onClick={doExportReport} disabled={!currentUpload}>
+                    <FileText className="h-4 w-4 mr-1" /> Exportar relatório
+                  </Button>
+                  <Button variant="outline" onClick={doExport} disabled={!currentUpload}>
+                    <FileDown className="h-4 w-4 mr-1" /> Exportar Excel
+                  </Button>
                   <Button
                     variant="outline"
                     onClick={() => openUpload("replace")}
@@ -1109,7 +1103,13 @@ export function PerformancePageContent() {
       ) : isNewline ? (
         // Fonte Newline: período livre calculado do faturamento oficial, sem planilha nem versão.
         <div className="p-4 sm:p-8 space-y-6">
-          <PerformanceNewlinePainel repId={repId} podeAtualizar />
+          <PerformanceNewlinePainel
+            repId={repId}
+            repNome={reps.find((r: any) => r.id === repId)?.nome ?? ""}
+            equipe={fonteRep?.nivel === "equipe"}
+            atualizacao={fonteRep?.atualizacao ?? "sem_permissao"}
+            motivoBloqueio={fonteRep?.motivo ?? null}
+          />
           <BISection
             repId={repId}
             repName={reps.find((r: any) => r.id === repId)?.nome ?? ""}

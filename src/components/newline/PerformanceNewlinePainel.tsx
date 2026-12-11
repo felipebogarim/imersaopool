@@ -1,8 +1,10 @@
 // Performance de representante com fonte Newline: período livre (mês, trimestre, semestre, ano ou
 // intervalo) calculado do faturamento oficial já sincronizado, sem planilha nem escolha de versão.
-import { useMemo, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Loader2, Search } from "lucide-react";
+// O mesmo período alimenta o BI e as exportações (performance-newline-cliente / -adaptador).
+import { useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, FileDown, FileText, Loader2, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -14,76 +16,56 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { FarolStatus } from "@/lib/performance-farol";
-import {
-  MAX_MESES_PERIODO,
-  competenciasDoPeriodo,
-  opcoesPeriodo,
-  periodoQueContem,
-  rotuloPeriodo,
-  somarMeses,
-  type Periodo,
-  type TipoPeriodo,
-} from "@/lib/performance-newline-periodo";
-import { performanceNewlinePeriodoFn } from "@/lib/performance-newline.functions";
+import { exportPerformanceXlsx } from "@/lib/performance-export";
+import { exportPerformanceReport } from "@/lib/performance-report";
+import { linhasExportacao, type PeriodoCalculado } from "@/lib/performance-newline-adaptador";
+import { carregarPeriodoNewline, chavePeriodo } from "@/lib/performance-newline-cliente";
+import { definirPeriodo, mesAtualISO, usePeriodoNewline } from "@/lib/performance-newline-selecao";
+import { PERFORMANCE_BI_KEY } from "@/lib/use-performance-bi";
 import { AtualizarDadosNewline, useEstadoAtualizacaoNewline } from "./AtualizarDadosNewline";
 import { brl, Celula, Indicador, pct } from "./PerformanceNewlineCelula";
+import { PeriodoNewlineFiltro } from "./PeriodoNewlineFiltro";
 
-const TIPOS: { v: TipoPeriodo; l: string }[] = [
-  { v: "mes", l: "Mês" },
-  { v: "trimestre", l: "Trimestre" },
-  { v: "semestre", l: "Semestre" },
-  { v: "ano", l: "Ano" },
-  { v: "personalizado", l: "Intervalo" },
-];
-
-function mesAtualISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
-}
+const dataHora = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—";
 
 export function PerformanceNewlinePainel({
   repId,
-  podeAtualizar,
+  repNome,
+  equipe,
+  atualizacao,
+  motivoBloqueio,
 }: {
   repId: string;
-  podeAtualizar: boolean;
+  repNome: string;
+  /** Administração/gestão: vê valores em R$ e o botão "Atualizar dados". */
+  equipe: boolean;
+  atualizacao: "disponivel" | "bloqueada" | "sem_permissao";
+  motivoBloqueio: string | null;
 }) {
+  const qc = useQueryClient();
   const mesAtual = mesAtualISO();
-  const [tipo, setTipo] = useState<TipoPeriodo>("mes");
-  const [periodo, setPeriodo] = useState<Periodo>(() => periodoQueContem("mes", mesAtual));
-  const [ini, setIni] = useState(mesAtual.slice(0, 7));
-  const [fim, setFim] = useState(mesAtual.slice(0, 7));
+  const periodo = usePeriodoNewline(repId);
   const [modo, setModo] = useState<"percentual" | "realizado" | "completo">("completo");
   const [busca, setBusca] = useState("");
-  const { estado } = useEstadoAtualizacaoNewline();
 
-  const primeira = somarMeses(mesAtual, -35);
-  const opcoes = useMemo(
-    () => (tipo === "personalizado" ? [] : opcoesPeriodo(tipo, primeira, mesAtual)),
-    [tipo, primeira, mesAtual],
-  );
-  const efetivo: Periodo =
-    tipo === "personalizado" ? { tipo, inicio: `${ini}-01`, fim: `${fim}-01` } : periodo;
-  const nMeses = competenciasDoPeriodo(efetivo.inicio, efetivo.fim).length;
-  const intervaloInvalido = nMeses === 0 || nMeses > MAX_MESES_PERIODO;
+  // Mudou o período: o BI (e as telas de cliente abertas a partir dele) recalculam no mesmo período.
+  useEffect(() => {
+    qc.invalidateQueries({ queryKey: [PERFORMANCE_BI_KEY] });
+  }, [qc, periodo.tipo, periodo.inicio, periodo.fim]);
 
   const q = useQuery({
-    queryKey: ["perf-newline-periodo", repId, efetivo.tipo, efetivo.inicio, efetivo.fim],
-    enabled: !!repId && !intervaloInvalido,
+    queryKey: ["perf-newline-periodo", chavePeriodo(repId, periodo)],
+    enabled: !!repId,
+    // Enquanto recalcula (troca de período ou atualização), o último resultado válido segue na tela.
     placeholderData: keepPreviousData,
     staleTime: 60_000,
-    queryFn: () =>
-      performanceNewlinePeriodoFn({
-        data: {
-          representativeId: repId,
-          tipo: efetivo.tipo,
-          inicio: efetivo.inicio,
-          fim: efetivo.fim,
-        },
-      }),
+    queryFn: () => carregarPeriodoNewline(repId, periodo),
   });
-  const d = q.data && q.data.fonte === "newline" ? q.data : null;
+  const d = q.data ?? null;
   const r = d?.resultado;
+  const sigiloso = !equipe || !!(r as { sigiloso?: boolean } | undefined)?.sigiloso;
+  const estado = useEstadoAtualizacaoNewline(equipe).estado;
   const divergente =
     !!d?.codRepresentante &&
     estado.fase === "parcial" &&
@@ -94,98 +76,77 @@ export function PerformanceNewlinePainel({
     return (r?.linhas ?? []).filter((l) => !t || l.razao_social.toLowerCase().includes(t));
   }, [r, busca]);
 
+  function exportar(tipo: "excel" | "relatorio") {
+    if (!d) return;
+    const calc = d as unknown as PeriodoCalculado;
+    const { rows, rowsRelatorio, totals, atingimento } = linhasExportacao(calc);
+    const nome = `performance-${repNome || "rep"}-${d.periodo.rotulo}`;
+    if (tipo === "excel")
+      exportPerformanceXlsx({
+        filename: nome,
+        representante: repNome,
+        periodo: d.periodo.rotulo,
+        familias: d.resultado.familias,
+        rows,
+        totals,
+        atingimento,
+      });
+    else
+      exportPerformanceReport({
+        representante: repNome,
+        periodo: d.periodo.rotulo,
+        familias: d.resultado.familias,
+        rows: rowsRelatorio,
+      });
+  }
+
   return (
     <div className="space-y-4">
       <div className="surface rounded-xl p-4 flex flex-wrap items-end gap-3">
-        <div className="w-36">
-          <Label className="text-xs uppercase tracking-wider text-muted-foreground">Período</Label>
-          <Select
-            value={tipo}
-            onValueChange={(v) => {
-              const t = v as TipoPeriodo;
-              setTipo(t);
-              if (t !== "personalizado") setPeriodo(periodoQueContem(t, mesAtual));
-            }}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {TIPOS.map((t) => (
-                <SelectItem key={t.v} value={t.v}>
-                  {t.l}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        {tipo === "personalizado" ? (
-          <>
-            <div>
-              <Label className="text-xs uppercase tracking-wider text-muted-foreground">De</Label>
-              <Input
-                type="month"
-                value={ini}
-                max={mesAtual.slice(0, 7)}
-                onChange={(e) => setIni(e.target.value)}
-              />
-            </div>
-            <div>
-              <Label className="text-xs uppercase tracking-wider text-muted-foreground">Até</Label>
-              <Input
-                type="month"
-                value={fim}
-                max={mesAtual.slice(0, 7)}
-                onChange={(e) => setFim(e.target.value)}
-              />
-            </div>
-          </>
-        ) : (
-          <div className="w-56">
-            <Label className="text-xs uppercase tracking-wider text-muted-foreground">&nbsp;</Label>
-            <Select
-              value={periodo.inicio}
-              onValueChange={(v) => setPeriodo(opcoes.find((o) => o.inicio === v) ?? periodo)}
-            >
+        <PeriodoNewlineFiltro
+          periodo={periodo}
+          mesAtual={mesAtual}
+          onChange={(p) => definirPeriodo(repId, p)}
+        />
+        {!sigiloso && (
+          <div className="w-40">
+            <Label className="text-xs uppercase tracking-wider text-muted-foreground">
+              Visualização
+            </Label>
+            <Select value={modo} onValueChange={(v) => setModo(v as typeof modo)}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {opcoes.map((o) => (
-                  <SelectItem key={o.inicio} value={o.inicio}>
-                    {rotuloPeriodo(o)}
-                    {o.fim >= mesAtual ? " (em andamento)" : ""}
-                  </SelectItem>
-                ))}
+                <SelectItem value="completo">Completo</SelectItem>
+                <SelectItem value="percentual">Percentual</SelectItem>
+                <SelectItem value="realizado">Realizado</SelectItem>
               </SelectContent>
             </Select>
           </div>
         )}
-        <div className="w-40">
-          <Label className="text-xs uppercase tracking-wider text-muted-foreground">
-            Visualização
-          </Label>
-          <Select value={modo} onValueChange={(v) => setModo(v as typeof modo)}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="completo">Completo</SelectItem>
-              <SelectItem value="percentual">Percentual</SelectItem>
-              <SelectItem value="realizado">Realizado</SelectItem>
-            </SelectContent>
-          </Select>
+        <div className="flex gap-2">
+          <Button size="sm" variant="outline" onClick={() => exportar("relatorio")} disabled={!d}>
+            <FileText className="h-4 w-4 mr-1" /> Relatório
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => exportar("excel")} disabled={!d}>
+            <FileDown className="h-4 w-4 mr-1" /> Excel
+          </Button>
         </div>
         <div className="ml-auto">
-          <AtualizarDadosNewline podeSolicitar={podeAtualizar} />
+          {equipe ? (
+            <AtualizarDadosNewline
+              podeSolicitar={atualizacao === "disponivel"}
+              bloqueio={atualizacao === "bloqueada" ? motivoBloqueio : null}
+            />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Dados atualizados em <strong>{dataHora(d?.ultimaAtualizacao)}</strong>
+            </p>
+          )}
         </div>
       </div>
 
-      {intervaloInvalido && (
-        <p className="text-sm text-destructive">
-          Escolha um intervalo de 1 a {MAX_MESES_PERIODO} meses, com o início antes do fim.
-        </p>
-      )}
       {q.isError && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm">
           Não foi possível calcular a Performance: {(q.error as Error).message}
@@ -193,9 +154,9 @@ export function PerformanceNewlinePainel({
       )}
       {divergente && (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm flex gap-2">
-          <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />A última atualização encontrou
-          divergência na carteira deste representante ({estado.mesesDivergentes.join(", ")}). Os
-          valores destes meses estão em conferência.
+          <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />A última atualização não aplicou a
+          carteira deste representante em {estado.mesesDivergentes.join(", ")} por divergência: os
+          valores exibidos são os últimos conferidos.
         </div>
       )}
 
@@ -208,16 +169,20 @@ export function PerformanceNewlinePainel({
       {d && r && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-            <Indicador
-              rotulo="Realizado"
-              valor={brl(r.totais.total.realizado)}
-              sub={d.periodo.rotulo}
-            />
-            <Indicador
-              rotulo="Meta do período"
-              valor={brl(r.totais.total.meta)}
-              sub={`${d.competencias.length} mês(es) · clientes com meta completa`}
-            />
+            {!sigiloso && (
+              <Indicador
+                rotulo="Realizado"
+                valor={brl(r.totais.total.realizado)}
+                sub={d.periodo.rotulo}
+              />
+            )}
+            {!sigiloso && (
+              <Indicador
+                rotulo="Meta do período"
+                valor={brl(r.totais.total.meta)}
+                sub={`${d.competencias.length} mês(es) · clientes com meta completa`}
+              />
+            )}
             <Indicador
               rotulo="Atingimento"
               valor={pct(r.totais.total.atingimento)}
@@ -232,7 +197,7 @@ export function PerformanceNewlinePainel({
               rotulo="Vínculo pendente"
               valor={String(r.clientes_pendentes)}
               sub={
-                d.diagnostico.total_codigos_pendentes
+                d.diagnostico?.total_codigos_pendentes
                   ? `${brl(d.diagnostico.total_codigos_pendentes)} fora dos indicadores`
                   : "fora dos indicadores"
               }
@@ -251,8 +216,9 @@ export function PerformanceNewlinePainel({
                 />
               </div>
               <p className="text-xs text-muted-foreground">
-                Faturamento oficial Newline{q.isFetching ? " · atualizando…" : ""}. Metas: planilha
-                oficial ({d.base.periodo_label}) nos meses dela; depois, ciclos de metas vigentes.
+                {d.periodo.rotulo} · faturamento oficial Newline
+                {q.isFetching ? " · atualizando…" : ""}. Metas: planilha oficial (
+                {d.base.periodo_label}) nos meses dela; depois, ciclos de metas vigentes.
               </p>
             </div>
             <div className="overflow-x-auto">
@@ -275,9 +241,9 @@ export function PerformanceNewlinePainel({
                       Total da carteira
                     </td>
                     {r.familias.map((f) => (
-                      <Celula key={f} c={r.totais.familias[f]} modo={modo} />
+                      <Celula key={f} c={r.totais.familias[f]} modo={modo} sigiloso={sigiloso} />
                     ))}
-                    <Celula c={r.totais.total} modo={modo} />
+                    <Celula c={r.totais.total} modo={modo} sigiloso={sigiloso} />
                   </tr>
                   {linhas.map((l) => (
                     <tr
@@ -306,9 +272,9 @@ export function PerformanceNewlinePainel({
                       ) : (
                         <>
                           {r.familias.map((f) => (
-                            <Celula key={f} c={l.familias[f]} modo={modo} />
+                            <Celula key={f} c={l.familias[f]} modo={modo} sigiloso={sigiloso} />
                           ))}
-                          <Celula c={l.total} modo={modo} />
+                          <Celula c={l.total} modo={modo} sigiloso={sigiloso} />
                         </>
                       )}
                     </tr>

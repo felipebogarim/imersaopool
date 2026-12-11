@@ -368,3 +368,61 @@ export function calcularPerformancePeriodo(args: {
     clientes_sem_meta: semMeta,
   };
 }
+
+// ------------------------------------------------------------------ sigilo
+
+/**
+ * Versão sem valores financeiros (usuários fora de administração/gestão e representantes): cada meta
+ * vira um peso relativo (pontos por milhão da meta total da carteira) e o realizado comparável vira
+ * atingimento × peso. Atingimentos e faróis ficam idênticos; nenhum valor em R$ sai do servidor.
+ */
+export function sanitizarResultado(res: ResultadoPeriodo): ResultadoPeriodo & { sigiloso: true } {
+  let total = 0;
+  for (const l of res.linhas)
+    if (!l.pendente) for (const f of res.familias) total += l.familias[f].meta ?? 0;
+  // pontos por milhão da meta total (os totais arredondam em 2 casas: frações se perderiam)
+  const peso = (m: number | null) => (m === null || total <= 0 ? null : (m / total) * 1_000_000);
+  const n = res.competencias.length;
+  const cel = (c: CelulaPeriodo): CelulaPeriodo => {
+    const p = peso(c.meta);
+    const comparavel = p === null || c.atingimento === null ? 0 : c.atingimento * p;
+    return comAtingimento({
+      realizado: comparavel,
+      realizado_com_meta: comparavel,
+      meta: p,
+      meses_com_meta: c.meses_com_meta,
+      origem_meta: c.origem_meta,
+    });
+  };
+  const linhas = res.linhas.map((l) => {
+    const familias = Object.fromEntries(res.familias.map((f) => [f, cel(l.familias[f])]));
+    return {
+      ...l,
+      familias,
+      total: somarCelulas(Object.values(familias), n),
+      valor_sem_familia: 0,
+    };
+  });
+  const ativas = linhas.filter((l) => !l.pendente);
+  const totFam = Object.fromEntries(
+    res.familias.map((f) => [
+      f,
+      somarCelulas(
+        ativas.map((l) => l.familias[f]),
+        n,
+      ),
+    ]),
+  );
+  return {
+    ...res,
+    linhas,
+    totais: {
+      familias: totFam,
+      total: somarCelulas(
+        ativas.map((l) => l.total),
+        n,
+      ),
+    },
+    sigiloso: true,
+  };
+}

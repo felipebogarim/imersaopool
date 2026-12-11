@@ -12,9 +12,12 @@ export const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v *
 export function Celula({
   c,
   modo,
+  sigiloso = false,
 }: {
   c: CelulaPeriodo;
   modo: "percentual" | "realizado" | "completo";
+  /** Sem valores em R$ (usuários fora de administração/gestão): só atingimento e farol. */
+  sigiloso?: boolean;
 }) {
   const farol = c.farol as FarolStatus | null;
   const titulo =
@@ -22,7 +25,9 @@ export function Celula({
       ? c.meses_com_meta
         ? `Meta incompleta no período (${c.meses_com_meta} mês(es) com meta): sem atingimento`
         : "Sem meta vigente no período"
-      : `Meta ${brl(c.meta)}${c.origem_meta === "ciclo" ? " (ciclo de metas)" : c.origem_meta === "mista" ? " (planilha e ciclo)" : ""}`;
+      : sigiloso
+        ? `Meta do período${c.origem_meta === "ciclo" ? " (ciclo de metas)" : ""}`
+        : `Meta ${brl(c.meta)}${c.origem_meta === "ciclo" ? " (ciclo de metas)" : c.origem_meta === "mista" ? " (planilha e ciclo)" : ""}`;
   return (
     <td
       className={cn(
@@ -31,7 +36,13 @@ export function Celula({
       )}
       title={`${titulo}${farol ? ` · ${FAROL_LABEL[farol]}` : ""}`}
     >
-      {modo === "realizado" ? (
+      {sigiloso ? (
+        c.meta === null ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          pct(c.atingimento)
+        )
+      ) : modo === "realizado" ? (
         brl(c.realizado)
       ) : modo === "percentual" ? (
         c.meta === null ? (

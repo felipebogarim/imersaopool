@@ -14,10 +14,16 @@ import {
   type RepresentativeBIResult,
 } from "./performance-bi-engine";
 import { sortPerformanceVersions } from "./performance-periods";
+import { linhasDaVersaoNewline, versaoNewlineDoBI } from "./performance-newline-cliente";
 
 export const PERFORMANCE_BI_KEY = "performance-bi";
 
 async function fetchVersion(repId: string, versionId?: string | null) {
+  // Fonte Newline: o BI usa o período escolhido na Performance (mesmos dados do painel).
+  if (!versionId || versionId.startsWith("newline-periodo:")) {
+    const nl = await versaoNewlineDoBI(repId);
+    if (nl) return nl;
+  }
   if (versionId) {
     const { data, error } = await supabase
       .from("rep_performance_uploads")
@@ -48,6 +54,8 @@ async function fetchVersion(repId: string, versionId?: string | null) {
 }
 
 async function fetchRows(versionId: string): Promise<PerformanceRow[]> {
+  const nl = linhasDaVersaoNewline(versionId);
+  if (nl) return nl;
   // ATENÇÃO: metas/realizado em R$ não existem nesta tabela (privacidade).
   // O motor trabalha com percentuais e faróis.
   const { data, error } = await supabase
