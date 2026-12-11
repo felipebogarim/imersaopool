@@ -22,6 +22,21 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  efeitoPorRepresentante,
+  recomendarAgrupamento,
+  type Recomendacao,
+} from "@/lib/newline-agrupamento-recomendacao";
 import { brl, mensagemErro, normBusca, rpc, type Overview } from "./newline-admin";
 
 type Membro = {
@@ -51,6 +66,13 @@ const DECISAO: Record<Grupo["agrupamento"], string> = {
   grupo_confirmado: "Grupo somado",
   individual_confirmado: "Só o cadastro individual",
 };
+const SUGESTAO: Record<Recomendacao["sugestao"], { texto: string; classe: string }> = {
+  somar: { texto: "Sugere somar", classe: "bg-emerald-50 text-emerald-800 border-emerald-300" },
+  individual: { texto: "Sugere individual", classe: "bg-sky-50 text-sky-800 border-sky-300" },
+  revisar: { texto: "Revisar", classe: "bg-amber-50 text-amber-900 border-amber-300" },
+};
+type Lote = { decisao: "grupo_confirmado" | "individual_confirmado"; grupos: Grupo[] };
+
 const cnpjFmt = (c: string | null) =>
   c && c.length === 14
     ? `${c.slice(0, 2)}.${c.slice(2, 5)}.${c.slice(5, 8)}/${c.slice(8, 12)}-${c.slice(12)}`
@@ -65,6 +87,9 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
   const [erro, setErro] = useState<string | null>(null);
   const [aberto, setAberto] = useState<number | null>(null);
   const [salvando, setSalvando] = useState<number | null>(null);
+  const [selecionados, setSelecionados] = useState<Set<number>>(new Set());
+  const [lote, setLote] = useState<Lote | null>(null);
+  const [aplicandoLote, setAplicandoLote] = useState(false);
 
   const carregar = useCallback(async () => {
     setErro(null);
@@ -81,27 +106,71 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
   }, [cod, somentePendentes]);
   useEffect(() => {
     setGrupos(null);
+    setSelecionados(new Set());
     void carregar();
   }, [carregar]);
 
   const visiveis = useMemo(() => {
     const q = normBusca(busca);
-    return (grupos ?? []).filter(
-      (g) =>
-        (!somenteImpacto || g.impacta_performance) &&
-        (!q ||
-          normBusca(g.consolidador_nome).includes(q) ||
-          String(g.consolidador) === q ||
-          g.membros.some(
-            (m) =>
-              String(m.codigo) === q ||
-              (m.cnpj ?? "").includes(q.replace(/\D/g, "") || "#") ||
-              normBusca(m.razao).includes(q) ||
-              normBusca(m.fantasia).includes(q),
-          )),
-    );
+    // ordem de impacto financeiro: maior faturamento primeiro
+    return [...(grupos ?? [])]
+      .sort((a, b) => b.valor - a.valor)
+      .filter(
+        (g) =>
+          (!somenteImpacto || g.impacta_performance) &&
+          (!q ||
+            normBusca(g.consolidador_nome).includes(q) ||
+            String(g.consolidador) === q ||
+            g.membros.some(
+              (m) =>
+                String(m.codigo) === q ||
+                (m.cnpj ?? "").includes(q.replace(/\D/g, "") || "#") ||
+                normBusca(m.razao).includes(q) ||
+                normBusca(m.fantasia).includes(q),
+            )),
+      );
   }, [grupos, busca, somenteImpacto]);
   const totalVisivel = visiveis.reduce((a, g) => a + g.valor, 0);
+  const recomendacoes = useMemo(
+    () => new Map((grupos ?? []).map((g) => [g.consolidador, recomendarAgrupamento(g)])),
+    [grupos],
+  );
+  const escolhidos = visiveis.filter((g) => selecionados.has(g.consolidador));
+  const alternar = (c: number) =>
+    setSelecionados((s) => {
+      const n = new Set(s);
+      if (n.has(c)) n.delete(c);
+      else n.add(c);
+      return n;
+    });
+
+  // Lote: uma chamada por grupo, em sequência, sem repetição automática em caso de erro.
+  const aplicarLote = async (l: Lote) => {
+    setAplicandoLote(true);
+    const falhas: string[] = [];
+    for (const g of l.grupos) {
+      try {
+        await rpc("newline_set_client_link", {
+          _cod_cliente: g.consolidador,
+          _status: "confirmada",
+          _agrupamento: l.decisao,
+          _client_id: null,
+          _observacao: "decisão em lote",
+        });
+      } catch (e) {
+        falhas.push(`${g.consolidador_nome}: ${mensagemErro(e)}`);
+      }
+    }
+    setAplicandoLote(false);
+    setSelecionados(new Set());
+    const ok = l.grupos.length - falhas.length;
+    if (ok)
+      toast.success(
+        `${ok} grupo(s): ${DECISAO[l.decisao]}. Vale na próxima geração da Performance.`,
+      );
+    if (falhas.length) toast.error(`Não aplicado em ${falhas.length}: ${falhas.join("; ")}`);
+    void carregar();
+  };
 
   const decidir = async (g: Grupo, agrupamento: Grupo["agrupamento"]) => {
     setSalvando(g.consolidador);
@@ -169,8 +238,35 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
           A composição exibida é a atual da Newline. Confirme como grupo só quando ela corresponder
           à composição usada nas planilhas. Enquanto estiver pendente, a linha da Performance com o
           nome do grupo fica sem realizado, e os códigos do grupo não entram em nenhuma outra linha.
-          Grupos marcados como "linha de planilha" afetam a Performance hoje.
+          Grupos marcados como "linha de planilha" afetam a Performance hoje. A recomendação é só
+          uma orientação (raiz de CNPJ, pessoa física, linha de planilha): a decisão é sua.
         </p>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>
+            {escolhidos.length} selecionado(s) · {brl(escolhidos.reduce((a, g) => a + g.valor, 0))}
+          </span>
+          <Button
+            size="sm"
+            disabled={!escolhidos.length || aplicandoLote}
+            onClick={() => setLote({ decisao: "grupo_confirmado", grupos: escolhidos })}
+          >
+            Somar selecionados
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!escolhidos.length || aplicandoLote}
+            onClick={() => setLote({ decisao: "individual_confirmado", grupos: escolhidos })}
+          >
+            Individual para selecionados
+          </Button>
+          {!!escolhidos.length && (
+            <Button size="sm" variant="ghost" onClick={() => setSelecionados(new Set())}>
+              Limpar seleção
+            </Button>
+          )}
+          {aplicandoLote && <span className="text-muted-foreground">aplicando…</span>}
+        </div>
       </CardHeader>
       <CardContent className="p-0 overflow-x-auto">
         {erro && <p className="text-sm text-destructive px-6 pb-4">{erro}</p>}
@@ -180,10 +276,33 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-8">
+                  <input
+                    type="checkbox"
+                    aria-label="Selecionar todos os pendentes visíveis"
+                    checked={
+                      escolhidos.length > 0 &&
+                      escolhidos.length ===
+                        visiveis.filter((g) => g.agrupamento === "pendente").length
+                    }
+                    onChange={(e) =>
+                      setSelecionados(
+                        e.target.checked
+                          ? new Set(
+                              visiveis
+                                .filter((g) => g.agrupamento === "pendente")
+                                .map((g) => g.consolidador),
+                            )
+                          : new Set(),
+                      )
+                    }
+                  />
+                </TableHead>
                 <TableHead>Consolidador</TableHead>
                 <TableHead className="text-right">Clientes</TableHead>
                 <TableHead className="text-right">Faturado (todo o período)</TableHead>
                 <TableHead>Representantes</TableHead>
+                <TableHead>Recomendação</TableHead>
                 <TableHead>Decisão</TableHead>
                 <TableHead />
               </TableRow>
@@ -192,6 +311,14 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
               {visiveis.map((g) => (
                 <Fragment key={g.consolidador}>
                   <TableRow>
+                    <TableCell>
+                      <input
+                        type="checkbox"
+                        aria-label={`Selecionar ${g.consolidador_nome}`}
+                        checked={selecionados.has(g.consolidador)}
+                        onChange={() => alternar(g.consolidador)}
+                      />
+                    </TableCell>
                     <TableCell className="min-w-64">
                       <button
                         type="button"
@@ -219,6 +346,20 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
                     </TableCell>
                     <TableCell className="text-right whitespace-nowrap">{brl(g.valor)}</TableCell>
                     <TableCell className="text-xs">{(g.representantes ?? []).join(", ")}</TableCell>
+                    <TableCell>
+                      {(() => {
+                        const r = recomendacoes.get(g.consolidador);
+                        return r ? (
+                          <Badge
+                            variant="outline"
+                            className={SUGESTAO[r.sugestao].classe}
+                            title={r.motivos.join("; ")}
+                          >
+                            {SUGESTAO[r.sugestao].texto}
+                          </Badge>
+                        ) : null;
+                      })()}
+                    </TableCell>
                     <TableCell>
                       <Badge variant={g.agrupamento === "pendente" ? "destructive" : "outline"}>
                         {DECISAO[g.agrupamento]}
@@ -258,7 +399,33 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
                   </TableRow>
                   {aberto === g.consolidador && (
                     <TableRow>
-                      <TableCell colSpan={6} className="bg-muted/30">
+                      <TableCell colSpan={8} className="bg-muted/30 space-y-2">
+                        <div className="text-sm space-y-1 px-2 pt-1">
+                          <div>
+                            <b>Recomendação:</b>{" "}
+                            {
+                              SUGESTAO[recomendacoes.get(g.consolidador)?.sugestao ?? "revisar"]
+                                .texto
+                            }{" "}
+                            — {recomendacoes.get(g.consolidador)?.motivos.join("; ")}
+                          </div>
+                          <div>
+                            <b>Efeito por representante</b> (faturamento dos cadastros do grupo):{" "}
+                            {efeitoPorRepresentante(g)
+                              .map(
+                                (e) =>
+                                  `${e.representante}: ${brl(e.valor)} em ${e.cadastros} cadastro(s)`,
+                              )
+                              .join(" · ") || "—"}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            Somar: o faturamento de todos os cadastros do grupo, de cada
+                            representante, entra na linha da planilha com o nome do grupo (
+                            {brl(g.valor)} no total). Individual: só o cadastro com o mesmo nome no
+                            PoolFlux entra na linha; os demais ficam fora dela. Pendente: a linha
+                            fica sem atingimento ("Consolidador pendente").
+                          </div>
+                        </div>
                         <Table>
                           <TableHeader>
                             <TableRow>
@@ -296,7 +463,7 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
               ))}
               {!visiveis.length && (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={8} className="text-center text-sm text-muted-foreground">
                     Nenhum agrupamento com estes filtros.
                   </TableCell>
                 </TableRow>
@@ -309,6 +476,53 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
             {visiveis.length} grupos · {brl(totalVisivel)} faturados nestes grupos
           </p>
         )}
+        <AlertDialog open={!!lote} onOpenChange={(o) => !o && setLote(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {lote ? DECISAO[lote.decisao] : ""} para {lote?.grupos.length} grupo(s)?
+              </AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-2 text-sm">
+                  <p>
+                    Faturamento envolvido:{" "}
+                    {brl((lote?.grupos ?? []).reduce((a, g) => a + g.valor, 0))}. A decisão vale nas
+                    próximas gerações da Performance; os itens originais ficam guardados e cada
+                    grupo pode ser reaberto.
+                  </p>
+                  {(() => {
+                    const alvo = lote?.decisao === "grupo_confirmado" ? "somar" : "individual";
+                    const divergentes = (lote?.grupos ?? []).filter(
+                      (g) => recomendacoes.get(g.consolidador)?.sugestao !== alvo,
+                    );
+                    return divergentes.length ? (
+                      <p className="font-medium text-amber-800">
+                        {divergentes.length} grupo(s) com recomendação diferente desta decisão:{" "}
+                        {divergentes
+                          .slice(0, 8)
+                          .map((g) => g.consolidador_nome)
+                          .join(", ")}
+                        {divergentes.length > 8 ? "…" : ""}
+                      </p>
+                    ) : null;
+                  })()}
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancelar</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  const l = lote;
+                  setLote(null);
+                  if (l) void aplicarLote(l);
+                }}
+              >
+                Confirmar
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </CardContent>
     </Card>
   );

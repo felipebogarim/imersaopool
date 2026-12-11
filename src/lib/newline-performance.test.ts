@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aptidaoVersaoNewline,
   compararComBase,
   modalidadeDaBase,
   montarPerformanceNewline,
@@ -292,5 +293,39 @@ describe("montarPerformanceNewline", () => {
       ["PRO LED", true],
       ["PRO LAMP", false],
     ]);
+  });
+});
+
+describe("aptidaoVersaoNewline", () => {
+  const diag = (pend: number) => ({ total_newline: 1000, total_codigos_pendentes: pend });
+  it("farol: ≥90% das células na faixa e sem grupos pendentes → apto", () => {
+    expect(
+      aptidaoVersaoNewline({ tipo: "farol", total: 100, dentro_1pct: 95, dif_pct: null }, diag(0))
+        .situacao,
+    ).toBe("apto");
+  });
+  it("grupos pendentes acima de 2% → depende de agrupamentos, mesmo com conferência boa", () => {
+    const a = aptidaoVersaoNewline(
+      { tipo: "valor", total: 200, dentro_1pct: 198, dif_pct: 0.1 },
+      diag(300),
+    );
+    expect(a.situacao).toBe("depende_de_agrupamentos");
+    expect(a.motivos[0]).toMatch(/30% do faturamento/);
+  });
+  it("sem células para conferir → base insuficiente (não 'não apto')", () => {
+    expect(
+      aptidaoVersaoNewline({ total: 0, dentro_1pct: 0, dif_pct: null }, diag(0)).situacao,
+    ).toBe("base_insuficiente");
+    expect(aptidaoVersaoNewline(null, null).situacao).toBe("base_insuficiente");
+  });
+  it("valor: diferença acima de 3% → não apto; entre 1% e 3% → com ressalvas", () => {
+    expect(
+      aptidaoVersaoNewline({ tipo: "valor", total: 50, dentro_1pct: 40, dif_pct: 4 }, diag(0))
+        .situacao,
+    ).toBe("nao_apto");
+    expect(
+      aptidaoVersaoNewline({ tipo: "valor", total: 50, dentro_1pct: 48, dif_pct: 2 }, diag(0))
+        .situacao,
+    ).toBe("apto_com_ressalvas");
   });
 });

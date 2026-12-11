@@ -507,3 +507,84 @@ export function compararComBase(base: BaseUpload, res: ResultadoNewline, toleran
 }
 
 export { NEWLINE_FAMILIAS };
+
+export type AptidaoNewline =
+  | "apto"
+  | "apto_com_ressalvas"
+  | "depende_de_agrupamentos"
+  | "base_insuficiente"
+  | "nao_apto";
+
+export const APTIDAO_TEXTO: Record<AptidaoNewline, string> = {
+  apto: "Apto",
+  apto_com_ressalvas: "Apto com ressalvas",
+  depende_de_agrupamentos: "Depende de agrupamentos",
+  base_insuficiente: "Base de comparação insuficiente",
+  nao_apto: "Não apto",
+};
+
+/** Limite do faturamento em consolidadores sem decisão para uma versão ser considerada apta. */
+export const LIMITE_PENDENTE_APTIDAO = 0.02;
+
+/**
+ * Aptidão financeira de uma versão Newline, a partir da conferência com a planilha-base e do
+ * diagnóstico gravados na geração. Valores: diferença total (≤1% apto, ≤3% com ressalvas);
+ * farol: concordância de faixa célula a célula (≥90% apto, ≥80% com ressalvas). Mais de 2% do
+ * faturamento em consolidadores pendentes impede a aptidão, qualquer que seja a conferência.
+ */
+export function aptidaoVersaoNewline(
+  comparacao: {
+    tipo?: string | null;
+    total?: number | null;
+    dentro_1pct?: number | null;
+    dif_pct?: number | null;
+  } | null,
+  diagnostico: { total_newline?: number | null; total_codigos_pendentes?: number | null } | null,
+): {
+  situacao: AptidaoNewline;
+  pct_celulas: number | null;
+  pct_pendente: number;
+  motivos: string[];
+} {
+  const total = comparacao?.total ?? 0;
+  const dentro = comparacao?.dentro_1pct ?? 0;
+  const dif = comparacao?.dif_pct ?? null;
+  const farol = comparacao?.tipo === "farol";
+  const pctOk = total ? dentro / total : null;
+  const pend = diagnostico?.total_newline
+    ? (diagnostico.total_codigos_pendentes ?? 0) / diagnostico.total_newline
+    : 0;
+  const motivos: string[] = [];
+  if (pend > LIMITE_PENDENTE_APTIDAO)
+    motivos.push(
+      `${Math.round(pend * 1000) / 10}% do faturamento está em consolidadores sem decisão de agrupamento`,
+    );
+  let situacao: AptidaoNewline;
+  if (total < 5) {
+    situacao = "base_insuficiente";
+    motivos.unshift(
+      "A planilha-base não traz realizado nem atingimento suficiente para conferir a versão",
+    );
+  } else {
+    const confere = farol ? pctOk! >= 0.8 : dif !== null && Math.abs(dif) <= 3;
+    const pleno = farol ? pctOk! >= 0.9 : dif !== null && Math.abs(dif) <= 1 && pctOk! >= 0.9;
+    if (!confere) {
+      situacao = "nao_apto";
+      motivos.unshift(
+        farol
+          ? `Só ${Math.round(pctOk! * 100)}% das células na mesma faixa de farol da planilha`
+          : `Diferença de ${dif ?? "—"}% em relação à planilha`,
+      );
+    } else if (pend > LIMITE_PENDENTE_APTIDAO) situacao = "depende_de_agrupamentos";
+    else if (pleno) situacao = "apto";
+    else {
+      situacao = "apto_com_ressalvas";
+      motivos.unshift(
+        farol
+          ? `${Math.round(pctOk! * 100)}% das células na mesma faixa de farol`
+          : `Diferença de ${dif}% em relação à planilha`,
+      );
+    }
+  }
+  return { situacao, pct_celulas: pctOk, pct_pendente: pend, motivos };
+}

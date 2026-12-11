@@ -21,7 +21,22 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { gerarUploadNewlineFn } from "@/lib/newline.functions";
+import {
+  APTIDAO_TEXTO,
+  aptidaoVersaoNewline,
+  type AptidaoNewline,
+} from "@/lib/newline-performance";
 import { db, dt, mensagemErro, rpc, type Overview, type RepPoolFlux } from "./newline-admin";
 
 type UploadRow = {
@@ -31,6 +46,25 @@ type UploadRow = {
   substituida_em: string | null;
   created_at: string;
 };
+
+type Aptidao = ReturnType<typeof aptidaoVersaoNewline>;
+
+const APTIDAO_CLASSE: Record<AptidaoNewline, string> = {
+  apto: "bg-emerald-100 text-emerald-800 border-emerald-300",
+  apto_com_ressalvas: "bg-lime-100 text-lime-800 border-lime-300",
+  depende_de_agrupamentos: "bg-amber-100 text-amber-900 border-amber-300",
+  base_insuficiente: "bg-slate-100 text-slate-700 border-slate-300",
+  nao_apto: "bg-red-100 text-red-800 border-red-300",
+};
+
+function SeloAptidao({ a }: { a: Aptidao | undefined }) {
+  if (!a) return <span className="text-xs text-muted-foreground">avaliando…</span>;
+  return (
+    <Badge variant="outline" className={APTIDAO_CLASSE[a.situacao]} title={a.motivos.join("; ")}>
+      {APTIDAO_TEXTO[a.situacao]}
+    </Badge>
+  );
+}
 
 export function NewlineFonte({ ov, reps }: { ov: Overview | null; reps: RepPoolFlux[] }) {
   const mapeados = new Set(
@@ -47,6 +81,9 @@ export function NewlineFonte({ ov, reps }: { ov: Overview | null; reps: RepPoolF
     ReturnType<typeof gerarUploadNewlineFn>
   > | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  // aptidão financeira de cada versão Newline (conferência e diagnóstico gravados na geração)
+  const [aptidoes, setAptidoes] = useState<Record<string, Aptidao>>({});
+  const [confirmar, setConfirmar] = useState<UploadRow | null>(null);
 
   const carregar = useCallback(async () => {
     if (!repId) return;
@@ -59,6 +96,26 @@ export function NewlineFonte({ ov, reps }: { ov: Overview | null; reps: RepPoolF
       .limit(40);
     if (u.error) toast.error(mensagemErro(new Error(u.error.message)));
     setUploads(u.data ?? []);
+    const nl = ((u.data ?? []) as UploadRow[]).filter((x) => x.origem === "newline");
+    const pares = await Promise.all(
+      nl.map(async (x) => {
+        try {
+          const r = (await rpc("get_newline_performance", { _upload_id: x.id })) as {
+            meta: {
+              comparacao: Record<string, number | string | null>;
+              diagnostico: Record<string, number>;
+            } | null;
+          };
+          return [
+            x.id,
+            aptidaoVersaoNewline(r.meta?.comparacao ?? null, r.meta?.diagnostico ?? null),
+          ] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    setAptidoes(Object.fromEntries(pares.filter((p): p is NonNullable<typeof p> => !!p)));
     const f = await db
       .from("performance_data_source")
       .select("fonte, upload_newline_id, upload_manual_id")
@@ -137,6 +194,11 @@ export function NewlineFonte({ ov, reps }: { ov: Overview | null; reps: RepPoolF
                   ? "Newline"
                   : "Manual (planilha)"}
             </Badge>
+            {fonte?.fonte === "newline" && fonte.upload_newline_id && (
+              <>
+                · aptidão da versão em uso: <SeloAptidao a={aptidoes[fonte.upload_newline_id]} />
+              </>
+            )}
             {fonte?.fonte === "newline" && (
               <Button
                 size="sm"
@@ -155,8 +217,14 @@ export function NewlineFonte({ ov, reps }: { ov: Overview | null; reps: RepPoolF
         {resultado && (
           <div className="text-sm border rounded-md p-3 space-y-1">
             <div>
+              Aptidão financeira:{" "}
+              <SeloAptidao a={aptidaoVersaoNewline(resultado.comparacao, resultado.diagnostico)} />
+            </div>
+            <div>
               Conferência com a planilha: <b>{resultado.comparacao.dentro_1pct}</b> de{" "}
-              <b>{resultado.comparacao.total}</b> células dentro de 1% · diferença{" "}
+              <b>{resultado.comparacao.total}</b> células{" "}
+              {resultado.comparacao.tipo === "farol" ? "na mesma faixa de farol" : "dentro de 1%"} ·
+              diferença{" "}
               <b>
                 {resultado.comparacao.dif_pct == null ? "—" : `${resultado.comparacao.dif_pct}%`}
               </b>
@@ -178,6 +246,7 @@ export function NewlineFonte({ ov, reps }: { ov: Overview | null; reps: RepPoolF
               <TableHead>Período</TableHead>
               <TableHead>Origem</TableHead>
               <TableHead>Situação</TableHead>
+              <TableHead>Aptidão financeira</TableHead>
               <TableHead>Criado em</TableHead>
               <TableHead />
             </TableRow>
@@ -192,6 +261,9 @@ export function NewlineFonte({ ov, reps }: { ov: Overview | null; reps: RepPoolF
                 <TableCell>
                   {u.substituida_em ? "inativo" : <Badge variant="outline">ativo</Badge>}
                 </TableCell>
+                <TableCell>
+                  {u.origem === "newline" ? <SeloAptidao a={aptidoes[u.id]} /> : "—"}
+                </TableCell>
                 <TableCell>{dt(u.created_at)}</TableCell>
                 <TableCell className="text-right">
                   {u.origem !== "newline" ? (
@@ -204,11 +276,7 @@ export function NewlineFonte({ ov, reps }: { ov: Overview | null; reps: RepPoolF
                       Gerar versão Newline com estas metas
                     </Button>
                   ) : u.substituida_em ? (
-                    <Button
-                      size="sm"
-                      disabled={ocupado}
-                      onClick={() => void aplicar("newline", u.id)}
-                    >
+                    <Button size="sm" disabled={ocupado} onClick={() => setConfirmar(u)}>
                       Usar na Performance
                     </Button>
                   ) : null}
@@ -217,6 +285,50 @@ export function NewlineFonte({ ov, reps }: { ov: Overview | null; reps: RepPoolF
             ))}
           </TableBody>
         </Table>
+        <AlertDialog open={!!confirmar} onOpenChange={(o) => !o && setConfirmar(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Usar a versão Newline como fonte oficial?</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-2 text-sm">
+                  <div>
+                    {confirmar?.periodo_label} · aptidão financeira:{" "}
+                    <SeloAptidao a={confirmar ? aptidoes[confirmar.id] : undefined} />
+                  </div>
+                  {confirmar && aptidoes[confirmar.id]?.motivos.length ? (
+                    <ul className="list-disc pl-5">
+                      {aptidoes[confirmar.id].motivos.map((m) => (
+                        <li key={m}>{m}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {confirmar && aptidoes[confirmar.id]?.situacao !== "apto" && (
+                    <p className="font-medium text-amber-800">
+                      A versão não está plenamente apta: clientes com vínculo ou consolidador
+                      pendente aparecem sem atingimento na Performance. A planilha continua guardada
+                      e pode ser restaurada a qualquer momento.
+                    </p>
+                  )}
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancelar</AlertDialogCancel>
+              <AlertDialogAction
+                disabled={!confirmar || !aptidoes[confirmar.id]}
+                onClick={() => {
+                  const u = confirmar;
+                  setConfirmar(null);
+                  if (u) void aplicar("newline", u.id);
+                }}
+              >
+                {confirmar && aptidoes[confirmar.id]?.situacao === "apto"
+                  ? "Usar na Performance"
+                  : "Usar mesmo assim"}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </CardContent>
     </Card>
   );

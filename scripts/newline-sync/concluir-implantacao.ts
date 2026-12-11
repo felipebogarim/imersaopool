@@ -12,6 +12,7 @@ import path from "node:path";
 import { NEWLINE_COMPANY_ID as C, assinarChamada } from "../../src/lib/newline-gateway";
 import { agregadosPorMes, gerarUploadNewline, type Rpc } from "../../src/lib/newline-gerar";
 import { competenciasEntre, normTexto } from "../../src/lib/newline-fat";
+import { APTIDAO_TEXTO, aptidaoVersaoNewline } from "../../src/lib/newline-performance";
 
 const SIMULAR = process.argv.includes("--simular");
 const INICIO = "2025-08-01";
@@ -336,24 +337,9 @@ async function main() {
         log("regenerada", { cod: v.cod_representante, ativa: nova.ativo });
       }
       const cmp = r.comparacao;
-      const pctOk = cmp.total ? cmp.dentro_1pct / cmp.total : 0;
-      const dif = cmp.dif_pct;
-      // Valor dos clientes em grupos ainda sem decisão: fica fora da versão Newline até a decisão.
-      const pend = r.diagnostico.total_newline
-        ? r.diagnostico.total_codigos_pendentes / r.diagnostico.total_newline
-        : 0;
-      // Planilha com valores: diferença total (≤1% apto, ≤3% ressalvas). Planilha só com farol:
-      // concordância de faixa célula a célula (≥90% apto, ≥80% ressalvas); não há valor a comparar.
-      const farol = cmp.tipo === "farol";
-      const confere = cmp.total >= 5 && (farol ? pctOk >= 0.8 : dif !== null && Math.abs(dif) <= 3);
-      const pleno = farol ? pctOk >= 0.9 : dif !== null && Math.abs(dif) <= 1 && pctOk >= 0.9;
-      const situacao = !confere
-        ? "não apto"
-        : pend > 0.02
-          ? "depende de agrupamentos"
-          : pleno
-            ? "apto"
-            : "apto com ressalvas";
+      const apt = aptidaoVersaoNewline(cmp, r.diagnostico);
+      const pend = apt.pct_pendente;
+      const situacao = APTIDAO_TEXTO[apt.situacao].toLowerCase();
       conciliacao.push({
         ...linha,
         situacao,
@@ -367,13 +353,13 @@ async function main() {
         valor_grupos_pendentes: r.diagnostico.total_codigos_pendentes,
         total_planilha: cmp.total_planilha,
         total_newline: cmp.total_newline,
-        dif_pct: dif,
+        dif_pct: cmp.dif_pct,
         diagnostico: r.diagnostico,
       });
       log("versao", {
         cod: v.cod_representante,
         situacao,
-        dif_pct: dif,
+        dif_pct: cmp.dif_pct,
         celulas: cmp.total,
         dentro_1pct: cmp.dentro_1pct,
         pct_grupos_pendentes: Math.round(pend * 1000) / 10,
