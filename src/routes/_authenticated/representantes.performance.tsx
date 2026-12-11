@@ -15,6 +15,11 @@ import { EnvioMassaDialog } from "@/components/performance/EnvioMassaDialog";
 import { ExportacaoMassaDialog } from "@/components/performance/ExportacaoMassaDialog";
 import { toast } from "sonner";
 import { cn, famLabel } from "@/lib/utils";
+import {
+  MOTIVO_CELULA_DETALHE,
+  MOTIVO_CELULA_TEXTO,
+  motivoCelula,
+} from "@/lib/performance-celula-motivo";
 import { parseWorkbook, validatePerformanceStatusCoverage } from "@/lib/performance-parser";
 import { conflictMessage, CONFLICT_LABEL } from "@/lib/performance-cell-status";
 import { isClientRow } from "@/lib/client-row-filter";
@@ -1357,6 +1362,7 @@ export function PerformancePageContent() {
                                 currentUpload?.origem === "ia" ||
                                 currentUpload?.origem === "ia-atualizada"
                               }
+                              versaoNewline={currentUpload?.origem === "newline"}
                               onChange={(v) => updateCell(rowIdx, f, v)}
                             />
                           ))}
@@ -1554,6 +1560,7 @@ function MatrixCell({
   editing,
   viewMode,
   iaMode = false,
+  versaoNewline = false,
   onChange,
 }: {
   row: Row;
@@ -1561,6 +1568,7 @@ function MatrixCell({
   editing: boolean;
   viewMode: ViewMode;
   iaMode?: boolean;
+  versaoNewline?: boolean;
   onChange: (v: number) => void;
 }) {
   const metaValue = row.metas?.[familia];
@@ -1589,17 +1597,27 @@ function MatrixCell({
 
   // O valor numérico da célula define primeiro a faixa percentual; a cor é
   // sempre consequência dessa faixa, inclusive para 0%.
-  // Linha Newline sem vínculo confiável: o cliente não foi conciliado (não é falta de dado nem zero).
-  const pendenteNewline = !!row.observacao?.startsWith("Newline: vínculo pendente");
-  const faixa = status
-    ? FAROL_FAIXA_TEXT[status]
-    : pendenteNewline && meta != null
-      ? "Vínculo pendente"
+  // Sem atingimento útil: mostra a causa quando ela é conhecida (versões Newline), "Sem dado" se não.
+  const motivo = motivoCelula({ status, observacao: row.observacao, versaoNewline });
+  const faixa = motivo
+    ? MOTIVO_CELULA_TEXTO[motivo]
+    : status
+      ? FAROL_FAIXA_TEXT[status]
       : "Sem dado";
+  const titulo = motivo ? MOTIVO_CELULA_DETALHE[motivo] : undefined;
+  const clsMotivo =
+    motivo === "consolidador_pendente" || motivo === "cliente_sem_vinculo"
+      ? "text-amber-700 dark:text-amber-400 italic"
+      : "";
 
   if (viewMode === "percentual") {
     return (
-      <td className={cn("px-2 py-1 text-center font-semibold text-xs", cls)}>{faixa}</td>
+      <td
+        className={cn("px-2 py-1 text-center font-semibold text-xs", cls, clsMotivo)}
+        title={titulo}
+      >
+        {faixa}
+      </td>
     );
   }
 
@@ -1614,7 +1632,7 @@ function MatrixCell({
 
   return (
 
-    <td className={cn("px-3 py-2 text-right tabular-nums", cls)}>
+    <td className={cn("px-3 py-2 text-right tabular-nums", cls, clsMotivo)} title={titulo}>
       {viewMode === "completo" && real != null && meta != null && meta > 0 ? (
         <div className="leading-tight">
           <div className="text-[10px] opacity-70">Meta: {fmtNum(meta)}</div>

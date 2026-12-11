@@ -343,6 +343,9 @@ function RelatorioExecutivoPage() {
         categoria: res.categoria,
         geralPct: res.geralPct,
         periodoLabel: res.periodoLabel,
+        // versão de Performance em que o cliente foi encontrado (o gráfico lê a mesma)
+        versionId: res.source === "performance_bi" ? (res.versionId ?? null) : null,
+        source: res.source ?? null,
       };
     },
   });
@@ -859,6 +862,8 @@ function RelatorioExecutivoPage() {
               razaoSocial={commercial.razaoSocial}
               companyId={null}
               filterFams={[]}
+              versionId={commercial.versionId}
+              semPerformance={commercial.source !== "performance_bi"}
               reportId={reportId}
               clientName={commercial.nomeFantasia || commercial.razaoSocial || clientName}
             />

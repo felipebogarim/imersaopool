@@ -52,7 +52,9 @@ async function fetchRows(versionId: string): Promise<PerformanceRow[]> {
   // O motor trabalha com percentuais e faróis.
   const { data, error } = await supabase
     .from("rep_performance_rows")
-    .select("razao_social, categoria, ordem, familia_pct, metas_status, total_pct, total_pct_status")
+    .select(
+      "razao_social, categoria, ordem, familia_pct, metas_status, total_pct, total_pct_status, observacao",
+    )
 
     .eq("upload_id", versionId)
     .order("ordem", { ascending: true });
@@ -70,8 +72,11 @@ export function usePerformanceVersion(repId: string, versionId?: string | null) 
 }
 
 /** BI de um cliente, derivado exclusivamente da versão de Performance. */
+/** BI do cliente + observação da linha (versões Newline registram ali o vínculo pendente). */
+export type ClientBIComObservacao = ClientBIResult & { observacao: string | null };
+
 export function useClientBI(repId: string, razaoSocial: string, versionId?: string | null) {
-  return useQuery<ClientBIResult | null>({
+  return useQuery<ClientBIComObservacao | null>({
     queryKey: [PERFORMANCE_BI_KEY, "client", repId, razaoSocial, versionId ?? "active"],
     enabled: !!repId && !!razaoSocial,
     queryFn: async () => {
@@ -80,9 +85,17 @@ export function useClientBI(repId: string, razaoSocial: string, versionId?: stri
       const rows = await fetchRows(version.id);
       const target = String(razaoSocial).trim().toUpperCase();
       const row =
-        rows.find((r) => String(r.razao_social ?? "").trim().toUpperCase() === target) ?? null;
+        rows.find(
+          (r) =>
+            String(r.razao_social ?? "")
+              .trim()
+              .toUpperCase() === target,
+        ) ?? null;
       if (!row) return null;
-      return calculateClientBI(version, row);
+      return {
+        ...calculateClientBI(version, row),
+        observacao: (row as { observacao?: string | null }).observacao ?? null,
+      };
     },
   });
 }

@@ -22,6 +22,11 @@ import {
   uploadChartImageToStorage,
 } from "@/lib/executive-report/chart-image";
 import { Button } from "@/components/ui/button";
+import {
+  MOTIVO_CELULA_DETALHE,
+  MOTIVO_CELULA_TEXTO,
+  vinculoPendenteDaLinha,
+} from "@/lib/performance-celula-motivo";
 import { toast } from "sonner";
 
 const fmtPct = (n: number | null | undefined) =>
@@ -70,6 +75,7 @@ export function ClientFamiliasChart({
   versionId = null,
   reportId,
   clientName,
+  semPerformance = false,
 }: {
   repId: string;
   razaoSocial: string;
@@ -78,6 +84,8 @@ export function ClientFamiliasChart({
   versionId?: string | null;
   reportId?: string;
   clientName?: string;
+  /** O cliente não foi localizado em nenhuma versão de Performance (dados do cadastro/legado). */
+  semPerformance?: boolean;
 }) {
   // Fonte única: exatamente os mesmos dados derivados usados pelos cards.
   const { data: bi = null, isLoading } = useClientBI(repId, razaoSocial, versionId);
@@ -100,9 +108,24 @@ export function ClientFamiliasChart({
       }));
   }, [bi, filterFams]);
 
+  // Nenhuma família com atingimento: o gráfico ficaria só com barras zeradas. Explica a causa.
+  const semAtingimento =
+    chartData.length > 0 && (bi?.familias ?? []).every((f) => f.atingimento_ratio == null);
+  const vinculo = vinculoPendenteDaLinha(bi?.observacao);
+  const motivoVazio = semPerformance
+    ? "Cliente não localizado nas versões de Performance do representante."
+    : !bi
+      ? "Sem dados de Performance para este cliente na versão selecionada."
+      : semAtingimento
+        ? vinculo
+          ? `${MOTIVO_CELULA_TEXTO[vinculo]} na versão Newline ativa: ${MOTIVO_CELULA_DETALHE[vinculo].charAt(0).toLowerCase()}${MOTIVO_CELULA_DETALHE[vinculo].slice(1)}`
+          : "A versão de Performance não informa atingimento por família para este cliente."
+        : null;
+  const exibir = motivoVazio ? [] : chartData;
+
   // Sincroniza automaticamente o print em alta resolução para ser a imagem do card de WhatsApp
   useEffect(() => {
-    if (!reportId || chartData.length === 0 || autoSavedRef.current === reportId) return;
+    if (!reportId || exibir.length === 0 || autoSavedRef.current === reportId) return;
     autoSavedRef.current = reportId;
 
     void (async () => {
@@ -118,10 +141,10 @@ export function ClientFamiliasChart({
         console.warn("Auto-sync do print do gráfico para WhatsApp:", err);
       }
     })();
-  }, [reportId, chartData, clientName, razaoSocial]);
+  }, [reportId, exibir, chartData, clientName, razaoSocial]);
 
   async function handleSavePrint() {
-    if (chartData.length === 0) return;
+    if (exibir.length === 0) return;
     setSavingOg(true);
     try {
       const blob = await generateFamiliasChartBlob(chartData, {
@@ -167,7 +190,7 @@ export function ClientFamiliasChart({
             Resultado por família
           </p>
         </div>
-        {chartData.length > 0 && (
+        {exibir.length > 0 && (
           <Button
             type="button"
             size="sm"
@@ -191,9 +214,9 @@ export function ClientFamiliasChart({
       <div className="p-4">
         {isLoading ? (
           <div className="text-sm text-muted-foreground">Carregando…</div>
-        ) : chartData.length === 0 ? (
+        ) : exibir.length === 0 ? (
           <div className="text-sm text-muted-foreground">
-            Sem dados de Performance para este cliente na versão selecionada.
+            {motivoVazio ?? "Sem dados de Performance para este cliente na versão selecionada."}
           </div>
         ) : (
           <div className="h-[380px] w-full">
@@ -208,11 +231,7 @@ export function ClientFamiliasChart({
                   height={70}
                   tick={{ fontSize: 11 }}
                 />
-                <YAxis
-                  tickFormatter={(v) => `${v}%`}
-                  domain={[0, yMax]}
-                  ticks={yTicks}
-                />
+                <YAxis tickFormatter={(v) => `${v}%`} domain={[0, yMax]} ticks={yTicks} />
                 <Tooltip content={<PerformanceTooltip />} />
                 <ReferenceLine y={100} stroke="#94a3b8" strokeDasharray="4 4" />
                 <Bar dataKey="atingimento" name="Atingimento real" radius={[4, 4, 0, 0]}>
