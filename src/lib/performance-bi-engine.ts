@@ -15,6 +15,7 @@ import {
   type FarolStatus,
 } from "./performance-farol";
 import { normalizeFamilyName } from "./client-bi-familias";
+import { vinculoPendenteDaLinha } from "./performance-celula-motivo";
 import {
   FAROL_COEFFICIENT,
   METRICS_VERSION,
@@ -64,6 +65,8 @@ export type PerformanceRow = {
   metas_status?: Record<string, string | null> | null;
   total_pct?: number | null;
   total_pct_status?: string | null;
+  /** Versões Newline: "Newline: vínculo pendente (...)" quando o cliente não foi conciliado. */
+  observacao?: string | null;
 };
 
 
@@ -126,7 +129,11 @@ export type RepresentativeBIResult = {
     indice: number | null;
     atingimento_ratio: number | null;
     farol: FarolStatus | null;
+    /** Cliente de versão Newline sem vínculo confiável: fora dos indicadores consolidados. */
+    pendente?: "consolidador_pendente" | "cliente_sem_vinculo";
   }>;
+  /** Clientes fora dos indicadores por vínculo ou consolidador pendente (versões Newline). */
+  clientes_pendentes?: number;
   categorias: Array<{
     categoria: string;
     participacao: number | null;
@@ -322,7 +329,12 @@ export function calculateRepresentativeBI(
 ): RepresentativeBIResult {
   const erros: string[] = [];
   const familias = versionFamilies(version, rows);
-  const clientBIs = rows.map((r) => calculateClientBI(version, r, familias));
+  // Cliente sem vínculo confiável numa versão Newline não tem resultado apurado: entra na lista, mas
+  // não nos indicadores (senão o peso das suas famílias rebaixaria o índice como se fosse zero).
+  const pendencia = rows.map((r) => vinculoPendenteDaLinha(r.observacao));
+  const avaliadas = rows.filter((_, i) => !pendencia[i]);
+  const todosBIs = rows.map((r) => calculateClientBI(version, r, familias));
+  const clientBIs = todosBIs.filter((_, i) => !pendencia[i]);
   for (const c of clientBIs) erros.push(...c.erros.map((e) => `${c.cliente}: ${e}`));
 
   // ---- agregações -----------------------------------------------------------
@@ -415,7 +427,7 @@ export function calculateRepresentativeBI(
 
   // Métricas oficiais do representante (camada central).
   const detalhado = calculateRepresentativeMetrics(
-    rows.map((r) => ({
+    avaliadas.map((r) => ({
       razao_social: r.razao_social,
       categoria: r.categoria ?? null,
       metas: r.metas ?? null,
@@ -433,13 +445,25 @@ export function calculateRepresentativeBI(
     calculation_version: CALCULATION_VERSION,
     calculated_at: new Date().toISOString(),
     periodo_label: version.periodo_label ?? null,
-    clientes: clientBIs.map((c) => ({
-      razao_social: c.cliente,
-      categoria: c.categoria,
-      indice: c.indice_geral,
-      atingimento_ratio: c.atingimento_geral_ratio,
-      farol: c.farol,
-    })),
+    clientes: todosBIs.map((c, i) =>
+      pendencia[i]
+        ? {
+            razao_social: c.cliente,
+            categoria: c.categoria,
+            indice: null,
+            atingimento_ratio: null,
+            farol: null,
+            pendente: pendencia[i]!,
+          }
+        : {
+            razao_social: c.cliente,
+            categoria: c.categoria,
+            indice: c.indice_geral,
+            atingimento_ratio: c.atingimento_geral_ratio,
+            farol: c.farol,
+          },
+    ),
+    clientes_pendentes: pendencia.filter(Boolean).length,
     categorias,
     farol,
     familiasPorCategoria,

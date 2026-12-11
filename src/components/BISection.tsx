@@ -273,6 +273,14 @@ export function BISection({ repId, repName, defaultOpen = false }: { repId: stri
               Performance: {version.periodo_label}
             </span>
           )}
+          {!!repBI?.clientes_pendentes && (
+            <span
+              className="text-xs text-amber-700 dark:text-amber-400"
+              title="Clientes da versão Newline com vínculo ou consolidador pendente: não entram nos indicadores até a decisão."
+            >
+              {repBI.clientes_pendentes} cliente(s) fora dos indicadores (vínculo pendente)
+            </span>
+          )}
           <Button size="sm" variant="outline" onClick={onRecalc} disabled={busy}>
             <RefreshCw className="h-3.5 w-3.5 mr-1" />
             Atualizar BI
