@@ -174,6 +174,7 @@ export function PerformancePageContent() {
   // de Performance (fonte única de verdade; o BI é derivado dela).
   const { data: repList = [], isLoading: loadingList } = useQuery({
     queryKey: ["perf-rep-list"],
+    refetchInterval: editing ? false : 30_000,
     queryFn: async () => {
       const { data: ups } = await supabase
         .from("rep_performance_uploads")
@@ -201,6 +202,7 @@ export function PerformancePageContent() {
 
   const { data: uploads = [] } = useQuery({
     queryKey: ["perf-uploads", repId],
+    refetchInterval: editing ? false : 30_000,
     enabled: !!repId,
     queryFn: async () => {
       const { data: list } = await supabase
@@ -216,6 +218,7 @@ export function PerformancePageContent() {
 
   const { data: allVersions = [] } = useQuery({
     queryKey: ["perf-all-versions", repId],
+    refetchInterval: editing ? false : 30_000,
     enabled: !!repId,
     queryFn: async () => {
       const { data: list } = await supabase
@@ -229,8 +232,15 @@ export function PerformancePageContent() {
   });
 
   const currentUpload = useMemo(
-    () => uploads.find((u: any) => u.id === uploadId) ?? uploads[0] ?? null,
-    [uploads, uploadId],
+    () => {
+      const anterior = allVersions.find((u: any) => u.id === uploadId);
+      return uploads.find((u: any) => u.id === uploadId) ??
+        (anterior?.origem === "newline" ? uploads.find((u: any) =>
+          u.origem === "newline" && u.periodo_inicio === anterior.periodo_inicio &&
+          u.periodo_fim === anterior.periodo_fim) : undefined) ??
+        uploads[0] ?? null;
+    },
+    [uploads, allVersions, uploadId],
   );
   const effectiveUploadId = currentUpload?.id ?? "";
 
@@ -1105,6 +1115,12 @@ export function PerformancePageContent() {
                 ))}
               </SelectContent>
             </Select>
+            {currentUpload?.origem === "newline" && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Versão Newline publicada com sucesso em{" "}
+                {new Date(currentUpload.created_at).toLocaleString("pt-BR")}.
+              </p>
+            )}
           </div>
           <div>
             <Label className="text-xs uppercase tracking-wider text-muted-foreground">Visualização</Label>

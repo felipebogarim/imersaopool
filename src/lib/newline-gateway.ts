@@ -97,6 +97,14 @@ const clienteDim = z
   })
   .strict();
 
+const uploadPayload = z.object({
+  base_upload_id: uuid,
+  sync_run_id: uuid.nullable(),
+  gerado_por: uuid.nullable(),
+  ativar: z.boolean(),
+  rows: z.array(z.record(z.unknown())).min(1).max(20000),
+}).passthrough();
+
 /** Funções aceitas e o formato exato dos argumentos. Qualquer outra é recusada. */
 export const CHAMADAS_WORKER = {
   newline_svc_auto_enabled: z.object({ _company: empresa }).strict(),
@@ -152,19 +160,16 @@ export const CHAMADAS_WORKER = {
     .object({ _representative_id: uuid, _cod_representante: inteiro })
     .strict(),
   newline_svc_decisoes: z.object({ _company: empresa }).strict(),
-  newline_svc_store_upload: z
-    .object({
-      _payload: z
-        .object({
-          base_upload_id: uuid,
-          sync_run_id: uuid.nullable(),
-          gerado_por: uuid.nullable(),
-          ativar: z.boolean(),
-          rows: z.array(z.record(z.unknown())).min(1).max(20000),
-        })
-        .passthrough(),
-    })
-    .strict(),
+  newline_svc_store_upload: z.object({ _payload: uploadPayload }).strict(),
+  newline_svc_operational_rules: z.object({ _company: empresa }).strict(),
+  newline_svc_apply_month: z.object({
+    _run: uuid, _company: empresa, _inicio: data, _fim: data,
+    _itens: z.array(fatItem).min(1).max(30000),
+  }).strict(),
+  newline_svc_publish_incremental: z.object({
+    _run: uuid,
+    _versoes: z.array(z.object({ anterior: uuid, payload: uploadPayload }).strict()).max(100),
+  }).strict(),
   // Consultas administrativas (somente leitura, executadas no servidor sobre tabelas da empresa
   // Newline) e o vínculo inequívoco de representante. Não são funções do banco: ver CONSULTAS em
   // newline-gateway.server.ts.
@@ -234,6 +239,12 @@ export function referenciasDaChamada(
     const p = args._payload as { base_upload_id?: unknown; sync_run_id?: unknown };
     add("rep_performance_uploads", p.base_upload_id);
     add("newline_sync_runs", p.sync_run_id);
+  }
+  if (fn === "newline_svc_publish_incremental") {
+    for (const v of args._versoes as { anterior: string; payload: { base_upload_id: string } }[]) {
+      add("rep_performance_uploads", v.anterior);
+      add("rep_performance_uploads", v.payload.base_upload_id);
+    }
   }
   return refs;
 }

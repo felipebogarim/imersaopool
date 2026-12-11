@@ -5,7 +5,7 @@
   "description": "Worker do VPS: sincroniza VW_COMERCIAL_FATURAMENTO/VW_DIM_CLIENTES da Newline com o PoolFlux (somente leitura na origem).",
   "scripts": {
     "sync": "node --import tsx sync.ts --once",
-    "sync:auto": "node --import tsx sync.ts --once --auto"
+    "sync:auto": "node --import tsx sync.ts --once --somente-faturamento --auto"
   },
   "dependencies": {
     "tedious": "19.2.2",

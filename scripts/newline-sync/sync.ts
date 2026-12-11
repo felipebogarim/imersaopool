@@ -19,6 +19,7 @@ import {
 } from "../../src/lib/newline-fat";
 import { gerarUploadNewline, type Rpc } from "../../src/lib/newline-gerar";
 import { SEGREDO_MINIMO, assinarChamada } from "../../src/lib/newline-gateway";
+import { assinaturaCompetencia, mesesAlterados } from "./incremental";
 import { COLUNAS_DIM, COLUNAS_FAT, NewlineSql, type SqlConfig } from "./sqlserver";
 
 interface Config {
@@ -34,6 +35,7 @@ interface Config {
   worker_name?: string;
   sql: SqlConfig;
   lote?: number;
+  cursor_incremental_inicial?: string;
 }
 
 const args = process.argv.slice(2);
@@ -65,6 +67,7 @@ function gatewayRpc(cfg: Config): Rpc {
     const corpo = JSON.stringify({ fn, args });
     // Falha de rede ou da hospedagem (não do banco): até 3 novas tentativas. As gravações são
     // idempotentes (upsert por chave do item/cliente).
+    const tentativas = ["newline_svc_claim_runs", "newline_svc_create_run"].includes(fn) ? 0 : 3;
     for (let tentativa = 0; ; tentativa++) {
       const ts = String(Date.now());
       let r: Response;
@@ -80,7 +83,7 @@ function gatewayRpc(cfg: Config): Rpc {
           signal: AbortSignal.timeout(120_000),
         });
       } catch (e) {
-        if (tentativa < 3) {
+        if (tentativa < tentativas) {
           await new Promise((ok) => setTimeout(ok, 2000 * 2 ** tentativa));
           continue;
         }
@@ -89,7 +92,7 @@ function gatewayRpc(cfg: Config): Rpc {
       const txt = await r.text();
       const transitorio =
         r.status === 500 || r.status === 502 || r.status === 504 || r.status >= 520;
-      if (transitorio && tentativa < 3) {
+      if (transitorio && tentativa < tentativas) {
         await new Promise((ok) => setTimeout(ok, 2000 * 2 ** tentativa));
         continue;
       }
@@ -285,9 +288,76 @@ interface Run {
   competencia_fim: string;
   cod_representante: number | null;
   solicitado_por: string | null;
+  iniciado_em?: string;
 }
 
-async function executar(cfg: Config, rpc: Rpc, run: Run) {
+interface Checkpoint {
+  runs: Run[];
+  finalizacao?: Record<string, unknown>;
+}
+
+async function consumirSolicitacoes(cfg: Config, rpc: Rpc, worker: string) {
+  const arquivo = path.join(os.homedir(), ".local/state/poolflux/newline-manual.json");
+  const salvar = (lote: Checkpoint) => {
+    fs.writeFileSync(`${arquivo}.tmp`, JSON.stringify(lote), { mode: 0o600 });
+    fs.renameSync(`${arquivo}.tmp`, arquivo);
+  };
+  let lote: Checkpoint;
+  if (fs.existsSync(arquivo)) {
+    lote = JSON.parse(fs.readFileSync(arquivo, "utf8")) as Checkpoint;
+    log("checkpoint_recuperado", { runs: lote.runs.map((run) => run.id) });
+  } else {
+    // Sem retry no claim: uma resposta perdida pode significar que a fila já foi reservada.
+    const runs = ((await rpc("newline_svc_claim_runs", { _worker: worker })) as Run[]) ?? [];
+    lote = { runs };
+    if (runs.length) salvar(lote);
+  }
+  const esperado = opt("--periodo-esperado");
+  if (esperado && (
+    lote.runs.length !== 1 ||
+    lote.runs[0].tipo === "automatica" ||
+    `${lote.runs[0].competencia_inicio}:${lote.runs[0].competencia_fim}` !== esperado
+  )) {
+    throw new Error("A fila reservada não corresponde à única solicitação esperada. Confira o checkpoint.");
+  }
+
+  let falhas = 0;
+  for (const run of [...lote.runs]) {
+    if (run.company_id !== cfg.company_id || !["manual", "reprocessamento", "homologacao"].includes(run.tipo)) {
+      throw new Error(`Execução fora do escopo manual: ${run.id}`);
+    }
+    const idade = Date.now() - Date.parse(run.iniciado_em ?? "");
+    if (lote.finalizacao) {
+      await rpc("newline_svc_finish_run", lote.finalizacao);
+      log("finalizacao_recuperada", { run: run.id, status: lote.finalizacao._status });
+    } else if (!Number.isFinite(idade) || idade >= 90 * 60_000) {
+      await rpc("newline_svc_finish_run", {
+        _run: run.id,
+        _status: "erro",
+        _resumo: { erros: ["Execução interrompida. Solicite reprocessamento da competência."] },
+      });
+      log("checkpoint_expirado", { run: run.id });
+      falhas++;
+    } else {
+      const status = await executar(cfg, rpc, run, (finalizacao) => {
+        lote.finalizacao = finalizacao;
+        salvar(lote);
+      });
+      if (status !== "sucesso") falhas++;
+    }
+    lote = { runs: lote.runs.slice(1) };
+    salvar(lote);
+  }
+  fs.rmSync(arquivo, { force: true });
+  if (falhas) process.exitCode = 1;
+}
+
+async function executar(
+  cfg: Config,
+  rpc: Rpc,
+  run: Run,
+  salvarFinalizacao?: (dados: Record<string, unknown>) => void,
+) {
   const erros: string[] = [];
   const resumo = {
     linhas_lidas: 0,
@@ -315,13 +385,15 @@ async function executar(cfg: Config, rpc: Rpc, run: Run) {
     rep: run.cod_representante,
   });
   try {
-    const clientes = await extrairClientes(sql);
-    for (let i = 0; i < clientes.length; i += lote) {
-      const r = (await rpc("newline_svc_ingest_clientes", {
-        _company: run.company_id,
-        _clientes: clientes.slice(i, i + lote),
-      })) as { clientes: number };
-      resumo.clientes_gravados += r.clientes;
+    if (!flag("--somente-faturamento")) {
+      const clientes = await extrairClientes(sql);
+      for (let i = 0; i < clientes.length; i += lote) {
+        const r = (await rpc("newline_svc_ingest_clientes", {
+          _company: run.company_id,
+          _clientes: clientes.slice(i, i + lote),
+        })) as { clientes: number };
+        resumo.clientes_gravados += r.clientes;
+      }
     }
     const meses = mesesEntre(run.competencia_inicio, run.competencia_fim);
     let leituraCompleta = true;
@@ -397,45 +469,171 @@ async function executar(cfg: Config, rpc: Rpc, run: Run) {
     sql.fechar();
     if (!leituraCompleta) status = "parcial";
 
-    // Vínculo automático de representantes (só inequívoco; o resto fica pendente na administração).
-    resultado.representantes = await rpc("newline_svc_auto_map_reps", { _company: run.company_id });
+    if (!flag("--somente-faturamento")) {
+      // Vínculo automático de representantes (só inequívoco; o resto fica pendente na administração).
+      resultado.representantes = await rpc("newline_svc_auto_map_reps", { _company: run.company_id });
 
-    // Regenera os uploads de quem já usa a fonte Newline (substitui o upload Newline ativo da mesma base).
-    const reps = (await rpc("newline_svc_reps_newline", { _company: run.company_id })) as {
-      representative_id: string;
-      cod_representante: number;
-      upload_manual_id: string;
-    }[];
-    for (const r of reps ?? []) {
-      if (run.cod_representante && r.cod_representante !== run.cod_representante) continue;
-      try {
-        await gerarUploadNewline(rpc, {
-          companyId: run.company_id,
-          representativeId: r.representative_id,
-          codRepresentante: r.cod_representante,
-          baseUploadId: r.upload_manual_id,
-          syncRunId: run.id,
-          ativar: true,
-        });
-        resumo.uploads_regenerados++;
-      } catch (e) {
-        status = "parcial";
-        erros.push(`regeneração ${r.representative_id}: ${(e as Error).message}`);
-      }
-    }
+      // Regenera os uploads de quem já usa a fonte Newline (substitui o upload Newline ativo da mesma base).
+      const reps = (await rpc("newline_svc_reps_newline", { _company: run.company_id })) as {
+        representative_id: string;
+        cod_representante: number;
+        upload_manual_id: string;
+      }[];
+      for (const r of reps ?? []) {
+        if (run.cod_representante && r.cod_representante !== run.cod_representante) continue;
+        try {
+          await gerarUploadNewline(rpc, {
+            companyId: run.company_id,
+            representativeId: r.representative_id,
+            codRepresentante: r.cod_representante,
+            baseUploadId: r.upload_manual_id,
+            syncRunId: run.id,
+            ativar: true,
+          });
+          resumo.uploads_regenerados++;
+        } catch (e) {
+          status = "parcial";
+          erros.push(`regeneração ${r.representative_id}: ${(e as Error).message}`);
+        }
+      }    }
+
   } catch (e) {
     status = "erro";
     erros.push((e as Error).message);
     log("execucao_erro", { run: run.id, erro: (e as Error).message });
     sql.fechar();
   }
-  await rpc("newline_svc_finish_run", {
-    _run: run.id,
-    _status: status,
-    _resumo: { ...resumo, erros, resultado },
-  });
+  const finalizacao = { _run: run.id, _status: status, _resumo: { ...resumo, erros, resultado } };
+  if (salvarFinalizacao) salvarFinalizacao(finalizacao);
+  await rpc("newline_svc_finish_run", finalizacao);
   log("execucao_fim", { run: run.id, status, ...resumo, erros: erros.length });
   return status;
+}
+
+/** Usa o relógio da origem para não perder alterações por fuso ou diferença de relógio. */
+async function sincronizarIncremental(cfg: Config, rpc: Rpc, worker: string, simular: boolean) {
+  if (!simular && process.env.NEWLINE_INCREMENTAL_APROVADO !== "1") return;
+  if (!simular && !(await rpc("newline_svc_auto_enabled", { _company: cfg.company_id }))) return;
+
+  const arquivo = path.join(os.homedir(), ".local/state/poolflux/newline-incremental.json");
+  const estado = fs.existsSync(arquivo)
+    ? JSON.parse(fs.readFileSync(arquivo, "utf8")) as { cursor: string; assinaturas: Record<string, string> }
+    : { cursor: "", assinaturas: {} as Record<string, string> };
+  const sql = new NewlineSql(cfg.sql);
+  try {
+    let agora = "";
+    await sql.comRetentativa("relógio da origem", () => sql.consultar<{ agora: string }>(
+      "SELECT CONVERT(varchar(23), GETDATE(), 121) AS agora", (row) => { agora = row.agora; },
+    ));
+    const timestamp = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/;
+    if (!timestamp.test(agora) || (estado.cursor && !timestamp.test(estado.cursor))) {
+      throw new Error("Cursor incremental inválido");
+    }
+    if (estado.cursor && agora < estado.cursor) throw new Error("Relógio da origem retrocedeu");
+    const cursor = estado.cursor || cfg.cursor_incremental_inicial ||
+      (simular ? `${agora.slice(0, 10)} 00:00:00.000` : "");
+    if (!timestamp.test(cursor) || cursor > agora) {
+      throw new Error("Informe cursor_incremental_inicial no horário da origem após validar a carga-base");
+    }
+    const rows: { competencia: string }[] = [];
+    await sql.comRetentativa("competências alteradas", () => {
+      rows.length = 0;
+      return sql.consultar<{ competencia: string }>(
+        `SELECT DISTINCT CONVERT(varchar(7), DT_EMISSAO_NF, 120) AS competencia
+         FROM dbo.VW_COMERCIAL_FATURAMENTO
+         WHERE (DT_INSERCAO >= DATEADD(minute, -15, CAST('${cursor}' AS datetime2)) AND DT_INSERCAO <= '${agora}')
+            OR (DT_ALTERACAO >= DATEADD(minute, -15, CAST('${cursor}' AS datetime2)) AND DT_ALTERACAO <= '${agora}')`,
+        (row) => rows.push(row),
+      );
+    });
+    const salvar = () => {
+      fs.writeFileSync(`${arquivo}.tmp`, JSON.stringify(estado), { mode: 0o600 });
+      fs.renameSync(`${arquivo}.tmp`, arquivo);
+    };
+    for (const mes of mesesAlterados(rows)) {
+      const ini = mesParaData(mes), fim = mesParaData(mes, true);
+      const extraido = await extrairMes(sql, ini, fim);
+      const assinatura = assinaturaCompetencia(extraido.itens);
+      if (estado.assinaturas[mes] === assinatura) continue;
+      const esperado = totaisPorRep(extraido.itens);
+      const contagem = await contagemOrigem(sql, ini, fim);
+      for (const rep of new Set([...esperado.keys(), ...contagem.keys()])) {
+        if ((esperado.get(rep)?.itens ?? 0) !== (contagem.get(rep) ?? 0)) {
+          throw new Error(`${mes}: contagem de origem diverge para representante ${rep}`);
+        }
+      }
+      log("incremental_conferido", { mes, itens: extraido.itens.length, simular });
+      if (simular) continue;
+      const run = await rpc("newline_svc_create_run", {
+        _company: cfg.company_id, _tipo: "automatica", _inicio: ini, _fim: fim, _worker: worker,
+      }) as Run;
+      try {
+        const gravacao = await rpc("newline_svc_apply_month", {
+          _run: run.id, _company: cfg.company_id, _inicio: ini, _fim: fim, _itens: extraido.itens,
+        }) as { inseridos: number; alterados: number };
+        const divergencias = await conferirMes(rpc, cfg.company_id, ini, fim, esperado);
+        if (divergencias.length) throw new Error(`${mes}: divergência no espelho do PoolFlux`);
+
+        const fontes = await rpc("newline_q_uploads", { _company: cfg.company_id }) as {
+          fontes: { fonte: string; representative_id: string; upload_newline_id: string }[];
+          uploads: { id: string; periodo_inicio: string; periodo_fim: string }[];
+        };
+        const ativos = await rpc("newline_svc_reps_newline", { _company: cfg.company_id }) as {
+          representative_id: string; cod_representante: number; upload_manual_id: string;
+        }[];
+        const regras = await rpc("newline_svc_operational_rules", { _company: cfg.company_id }) as {
+          upload_id: string; regra: "faturamento" | "remessa";
+        }[];
+        const versoes: { anterior: string; payload: unknown }[] = [];
+        const processados = new Set<string>();
+        for (const rep of ativos) {
+          if (processados.has(rep.representative_id)) continue;
+          processados.add(rep.representative_id);
+          const codigos = ativos.filter((r) => r.representative_id === rep.representative_id);
+          if (codigos.length !== 1) throw new Error("Representante com múltiplos códigos: requer validação");
+          const base = fontes.uploads.find((u) => u.id === rep.upload_manual_id);
+          const fonte = fontes.fontes.find((f) => f.representative_id === rep.representative_id);
+          if (!base?.periodo_inicio || !base.periodo_fim || !fonte?.upload_newline_id) {
+            throw new Error("Fonte Newline ativa sem versão operacional ou período válido");
+          }
+          const regra = regras.find((r) => r.upload_id === fonte.upload_newline_id)?.regra;
+          if (!regra) throw new Error("Regra de entrega futura da versão ativa indisponível");
+          // Uma NF de entrega futura pode mudar o cálculo de outra competência.
+          await gerarUploadNewline(async (fn, args) => {
+            if (fn !== "newline_svc_store_upload") return rpc(fn, args);
+            versoes.push({ anterior: fonte.upload_newline_id, payload: args._payload });
+            return { upload_id: null, ativo: false, substituiu: null };
+          }, {
+            companyId: cfg.company_id, representativeId: rep.representative_id,
+            codRepresentante: rep.cod_representante, baseUploadId: rep.upload_manual_id,
+            syncRunId: run.id, ativar: true, regraEntregaFutura: regra,
+          });
+        }
+        const publicados = versoes.length ? await rpc("newline_svc_publish_incremental", {
+          _run: run.id, _versoes: versoes,
+        }) : 0;
+        await rpc("newline_svc_finish_run", {
+          _run: run.id, _status: "sucesso",
+          _resumo: { linhas_lidas: extraido.lidas, itens_gravados: gravacao.inseridos,
+            itens_alterados: gravacao.alterados, itens_ausentes: 0, uploads_regenerados: publicados,
+            resultado: { assinatura, competencia: mes, cursor: agora } },
+        });
+        estado.assinaturas[mes] = assinatura;
+        salvar();
+      } catch (e) {
+        await rpc("newline_svc_finish_run", {
+          _run: run.id, _status: "erro", _resumo: { erros: [(e as Error).message] },
+        });
+        throw e;
+      }
+    }
+    if (!simular) {
+      estado.cursor = agora;
+      salvar();
+    }
+  } finally {
+    sql.fechar();
+  }
 }
 
 async function main() {
@@ -468,6 +666,25 @@ async function main() {
   const destravar = travar();
   try {
     const rpc = supabaseRpc(cfg);
+    if (flag("--simular-incremental")) {
+      await sincronizarIncremental(cfg, rpc, worker, true);
+      return;
+    }
+    if (flag("--auto")) {
+      if (!flag("--once") || !flag("--somente-faturamento")) {
+        throw new Error("--auto exige --once --somente-faturamento");
+      }
+      await consumirSolicitacoes(cfg, rpc, worker);
+      await sincronizarIncremental(cfg, rpc, worker, false);
+      return;
+    }
+    if (flag("--somente-faturamento")) {
+      if (!flag("--once") || flag("--auto") || flag("--carga-completa") || flag("--homologacao")) {
+        throw new Error("--somente-faturamento exige --once sem modos de criação de execução");
+      }
+      await consumirSolicitacoes(cfg, rpc, worker);
+      return;
+    }
     const fila: Run[] = [];
     if (flag("--homologacao")) {
       const run = (await rpc("newline_svc_create_run", {
@@ -497,29 +714,6 @@ async function main() {
     }
     if (flag("--once")) {
       fila.push(...(((await rpc("newline_svc_claim_runs", { _worker: worker })) as Run[]) ?? []));
-    }
-    if (flag("--auto")) {
-      const hoje = new Date();
-      const ini = new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth() - 1, 1))
-        .toISOString()
-        .slice(0, 10);
-      const fim = new Date(Date.UTC(hoje.getUTCFullYear(), hoje.getUTCMonth() + 1, 0))
-        .toISOString()
-        .slice(0, 10);
-      const ativa = (await rpc("newline_svc_auto_enabled", {
-        _company: cfg.company_id,
-      })) as boolean;
-      if (ativa) {
-        fila.push(
-          (await rpc("newline_svc_create_run", {
-            _company: cfg.company_id,
-            _tipo: "automatica",
-            _inicio: ini,
-            _fim: fim,
-            _worker: worker,
-          })) as Run,
-        );
-      } else log("automatica_desligada", { company: cfg.company_id });
     }
     let falhas = 0;
     for (const run of fila) if ((await executar(cfg, rpc, run)) === "erro") falhas++;

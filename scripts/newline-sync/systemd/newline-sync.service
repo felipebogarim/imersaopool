@@ -7,6 +7,6 @@ After=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=%h/projetos/imersaopool/scripts/newline-sync
-ExecStart=/usr/bin/env node --import tsx sync.ts --once --auto
+ExecStart=/usr/bin/env node --import tsx sync.ts --once --somente-faturamento --auto
 TimeoutStartSec=1800
 NoNewPrivileges=true

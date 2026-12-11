@@ -66,6 +66,7 @@ async function fetchRows(versionId: string): Promise<PerformanceRow[]> {
 export function usePerformanceVersion(repId: string, versionId?: string | null) {
   return useQuery({
     queryKey: [PERFORMANCE_BI_KEY, "version", repId, versionId ?? "active"],
+    refetchInterval: versionId ? false : 30_000,
     enabled: !!repId,
     queryFn: () => fetchVersion(repId, versionId),
   });
@@ -78,6 +79,7 @@ export type ClientBIComObservacao = ClientBIResult & { observacao: string | null
 export function useClientBI(repId: string, razaoSocial: string, versionId?: string | null) {
   return useQuery<ClientBIComObservacao | null>({
     queryKey: [PERFORMANCE_BI_KEY, "client", repId, razaoSocial, versionId ?? "active"],
+    refetchInterval: versionId ? false : 30_000,
     enabled: !!repId && !!razaoSocial,
     queryFn: async () => {
       const version = await fetchVersion(repId, versionId);
@@ -104,6 +106,7 @@ export function useClientBI(repId: string, razaoSocial: string, versionId?: stri
 export function useRepresentativeBI(repId: string, versionId?: string | null) {
   return useQuery<{ version: PerformanceVersion; bi: RepresentativeBIResult } | null>({
     queryKey: [PERFORMANCE_BI_KEY, "rep", repId, versionId ?? "active"],
+    refetchInterval: versionId ? false : 30_000,
     enabled: !!repId,
     queryFn: async () => {
       const version = await fetchVersion(repId, versionId);
@@ -124,6 +127,7 @@ export function useRecalcBI() {
 export function useAllClientBIs(repId: string, versionId?: string | null) {
   return useQuery<{ version: PerformanceVersion; bis: ClientBIResult[] } | null>({
     queryKey: [PERFORMANCE_BI_KEY, "clients", repId, versionId ?? "active"],
+    refetchInterval: versionId ? false : 30_000,
     enabled: !!repId,
     queryFn: async () => {
       const version = await fetchVersion(repId, versionId);

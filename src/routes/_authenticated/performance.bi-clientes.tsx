@@ -37,6 +37,7 @@ function BIClientesPage() {
 
   const { data: uploads = [], isLoading: loadingUploads } = useQuery({
     queryKey: ["all-performance-uploads"],
+    refetchInterval: 30_000,
     queryFn: async () => {
       const { data } = await supabase
         .from("rep_performance_uploads")

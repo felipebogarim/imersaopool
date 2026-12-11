@@ -60,7 +60,7 @@ cd scripts/newline-sync && npm ci
 # configuração em ~/.config/poolflux/newline-sync.json (modelo: config.example.json)
 node --import tsx sync.ts --carga-completa  # carga histórica: todos os representantes e todo o período da view
 node --import tsx sync.ts --once            # atende "Atualizar agora" / "Reprocessar competência" da tela
-node --import tsx sync.ts --once --auto     # idem + mês anterior e atual, se a automática estiver ligada
+node --import tsx sync.ts --once --somente-faturamento --auto  # fila + incremental (dupla habilitação)
 node --import tsx sync.ts --homologacao --inicio 2026-01 --fim 2026-09 --rep <codigo>
 ```
 
@@ -68,7 +68,20 @@ Cada execução fica em `newline_sync_runs`, com início, fim, linhas lidas, ite
 ausentes, uploads regenerados, erros e resultado. Execuções paradas há mais de 2 horas são encerradas
 como erro.
 
-O agendamento está em `systemd/`. Ele **não é instalado** sem autorização para produção.
+O agendamento de referência está em `systemd/`. Use apenas um timer para o consumidor no VPS.
+O modo incremental continua bloqueado até configurar `NEWLINE_INCREMENTAL_APROVADO=1`, informar
+`cursor_incremental_inicial` no horário do SQL Server, implantar os RPCs e ligar a flag na administração.
+`--simular-incremental` lê e confere somente a origem e não avança o cursor.
+
+A cada ciclo o cursor consulta `DT_INSERCAO` e `DT_ALTERACAO` com 15 minutos de sobreposição.
+Só as competências encontradas são extraídas. A assinatura do período evita novas gravações
+de snapshots iguais durante a sobreposição. A publicação recalcula as carteiras já Newline
+e preserva a base de metas, o período e o histórico. A validação e troca das versões operacionais
+acontecem numa única transação; qualquer falha preserva a versão anterior. A sincronização
+incremental não infere cancelamentos por ausência e aborta se um item ativo deixou de aparecer
+numa competência selecionada. Exclusões silenciosas fora das competências detectadas e mudanças
+de data da nota precisam de um feed de exclusões ou conciliação supervisionada. O estado local
+do cursor deve acompanhar o worker numa migração de VPS.
 
 ## Conclusão da implantação
 
