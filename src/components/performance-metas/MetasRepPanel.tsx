@@ -39,6 +39,7 @@ import {
 import { getMetasBi } from "@/lib/performance-metas.functions";
 import { CenarioMMToggle, fmtCenarioMM } from "./MetaAtualGaugeCard";
 import { useMetasCarteira } from "./use-metas-carteira";
+import { aplicarNewlineNoBiMetas, useNewlineDosReps } from "./use-metas-newline";
 import { AtingCell, MetasMatrix, MultiFilter, type MatrixMetric } from "./MetasBiTables";
 
 const FILTER_DIMS: MetasBiDimension[] = ["representante", "regiao", "uf", "categoria"];
@@ -83,12 +84,28 @@ export function MetasRepPanel() {
 
   // Cenário de meta total da empresa (mesma regra do BI Metas); null = metas reais.
   const [cenarioMM, setCenarioMM] = useState<number | null>(null);
+  // Representantes Newline: realizado do motor por período nos meses escolhidos (não da versão).
+  const newlineRepIds = useMemo(
+    () => rows.map((r) => r.repId).filter((r): r is string => !!r),
+    [rows],
+  );
+  const { data: newlineMeses } = useNewlineDosReps(newlineRepIds, periodMonths);
+  const backend = useMemo(
+    () =>
+      aplicarNewlineNoBiMetas(
+        bi?.available ? bi.rows : [],
+        rows,
+        newlineMeses,
+        periodMonths.length,
+      ),
+    [bi, rows, newlineMeses, periodMonths.length],
+  );
   const allFacts = useMemo(() => {
-    const raw = buildMetasBiFacts(rows, bi?.available ? bi.rows : [], periodMonths);
+    const raw = buildMetasBiFacts(rows, backend, periodMonths);
     return cenarioMM == null
       ? raw
       : scaleMetasBiFactsToMonthlyTarget(raw, cenarioMM * 1_000_000, periodMonths.length);
-  }, [rows, bi, periodMonths, cenarioMM]);
+  }, [rows, backend, periodMonths, cenarioMM]);
   const facts = useMemo(() => applyMetasBiFilters(allFacts, filters), [allFacts, filters]);
   const total = useMemo(() => totalMetasBi(facts), [facts]);
   const matrix = useMemo(() => matrixMetasBi(facts, "representante", sort), [facts, sort]);

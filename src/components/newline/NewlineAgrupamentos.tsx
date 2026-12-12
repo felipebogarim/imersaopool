@@ -41,6 +41,7 @@ import {
   type Recomendacao,
 } from "@/lib/newline-agrupamento-recomendacao";
 import { brl, mensagemErro, normBusca, rpc, type Overview } from "./newline-admin";
+import { invalidarPerformanceNewline } from "@/lib/performance-newline-cliente";
 
 type Membro = {
   codigo: number;
@@ -84,8 +85,8 @@ const cnpjFmt = (c: string | null) =>
 export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
   const queryClient = useQueryClient();
   const salvarAgrupamento = useServerFn(salvarAgrupamentoNewline);
-  const atualizarDesempenho = () =>
-    queryClient.invalidateQueries({ queryKey: ["perf-newline-periodo"] });
+  // Agrupamento confirmado vale em todas as telas do período (Performance, BI, Metas, Visão 2).
+  const atualizarDesempenho = () => invalidarPerformanceNewline(queryClient);
   const [cod, setCod] = useState<string>("todos");
   const [somentePendentes, setSomentePendentes] = useState(true);
   const [somenteImpacto, setSomenteImpacto] = useState(false);

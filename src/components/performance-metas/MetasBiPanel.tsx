@@ -58,6 +58,7 @@ import {
 } from "@/lib/performance-metas-bi";
 import { getMetasBi } from "@/lib/performance-metas.functions";
 import { useMetasCarteira } from "./use-metas-carteira";
+import { aplicarNewlineNoBiMetas, useNewlineDosReps } from "./use-metas-newline";
 import { BreakdownTable, MetasMatrix, MultiFilter, type MatrixMetric } from "./MetasBiTables";
 
 const FILTER_DIMS: MetasBiDimension[] = [
@@ -133,9 +134,25 @@ export function MetasBiPanel() {
   // Reescala os fatos antes de qualquer agregação: KPIs, gráficos, tabelas e matriz refletem.
   const [cenarioMM, setCenarioMM] = useState<number | null>(null);
 
+  // Representantes Newline: realizado do motor por período nos meses escolhidos (não da versão).
+  const newlineRepIds = useMemo(
+    () => rows.map((r) => r.repId).filter((r): r is string => !!r),
+    [rows],
+  );
+  const { data: newlineMeses } = useNewlineDosReps(newlineRepIds, periodMonths);
+  const backend = useMemo(
+    () =>
+      aplicarNewlineNoBiMetas(
+        bi?.available ? bi.rows : [],
+        rows,
+        newlineMeses,
+        periodMonths.length,
+      ),
+    [bi, rows, newlineMeses, periodMonths.length],
+  );
   const allFactsRaw = useMemo(
-    () => buildMetasBiFacts(rows, bi?.available ? bi.rows : [], periodMonths),
-    [rows, bi, periodMonths],
+    () => buildMetasBiFacts(rows, backend, periodMonths),
+    [rows, backend, periodMonths],
   );
 
   const allFacts = useMemo(() => {

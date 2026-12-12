@@ -1,12 +1,18 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/AppShell";
 import { MetasPainel, type MetasClienteInfo } from "@/components/performance-metas/MetasPainel";
 import { useMetasViewer } from "@/components/performance-metas/use-metas-viewer";
 import { getMetasGoals } from "@/lib/performance-metas.functions";
+import { baseMetasDaLinha, metaDoPeriodo } from "@/lib/performance-newline-metas";
+import {
+  linhaNewlineDaCarteira,
+  situacaoNewlineDaCarteira,
+  useNewlineDosReps,
+} from "@/components/performance-metas/use-metas-newline";
 
 export const Route = createFileRoute("/_authenticated/performance/metas/$rowId")({
   head: () => ({ meta: [{ title: "Metas do cliente — PoolFlux" }] }),
@@ -56,6 +62,47 @@ function MetasClientePage() {
     },
   });
 
+  // Representante Newline: indicadores e base do motor por período (o período escolhido na
+  // Performance), no lugar dos valores da versão gravada. Excel: nada muda.
+  const { data: newline, isLoading: loadingNewline } = useNewlineDosReps(
+    cliente?.repId ? [cliente.repId] : [],
+  );
+  const clienteEfetivo = useMemo((): MetasClienteInfo | null => {
+    if (!cliente) return null;
+    const nl = cliente.repId ? newline?.get(cliente.repId) : undefined;
+    if (!nl) return cliente;
+    const r = linhaNewlineDaCarteira(nl, cliente.razaoSocial);
+    const situacaoNewline = situacaoNewlineDaCarteira(nl, cliente.razaoSocial);
+    if (!r)
+      return {
+        ...cliente,
+        baseNewline: null,
+        metaPeriodo: null,
+        situacaoNewline,
+        totalPct: null,
+        familiaPct: {},
+      };
+    const l = r.linha && !r.linha.pendente ? r.linha : null;
+    const comps = r.dados.competencias;
+    const ult = comps[comps.length - 1];
+    const familiaPct: Record<string, number | null> = {};
+    if (l) for (const [f, c] of Object.entries(l.familias)) familiaPct[f] = c.atingimento;
+    return {
+      ...cliente,
+      categoria: r.linha?.categoria ?? cliente.categoria,
+      periodoLabel: r.dados.periodo.rotulo,
+      periodoInicio: comps[0] ?? cliente.periodoInicio,
+      periodoFim: ult
+        ? new Date(Date.UTC(+ult.slice(0, 4), +ult.slice(5, 7), 0)).toISOString().slice(0, 10)
+        : cliente.periodoFim,
+      totalPct: l ? l.total.atingimento : null,
+      familiaPct,
+      baseNewline: l ? baseMetasDaLinha(r.dados.resultado, l) : null,
+      metaPeriodo: metaDoPeriodo(r.dados.resultado, l, r.dados.periodo.rotulo),
+      situacaoNewline,
+    };
+  }, [cliente, newline]);
+
   const isGestor = viewer.role === "gestor";
   // Metas gravadas (gestão). Funções ausentes no banco → { available: false } (tela avisa).
   const { data: persisted, isLoading: loadingGoals } = useQuery({
@@ -89,7 +136,10 @@ function MetasClientePage() {
           <ArrowLeft className="h-3.5 w-3.5" /> Voltar para a carteira
         </Link>
 
-        {isLoading || viewer.loading || (isGestor && loadingGoals) ? (
+        {isLoading ||
+        viewer.loading ||
+        (isGestor && loadingGoals) ||
+        (!!cliente?.repId && loadingNewline) ? (
           <div className="flex justify-center py-16">
             <Loader2 className="h-6 w-6 animate-spin text-primary" />
           </div>
@@ -103,7 +153,7 @@ function MetasClientePage() {
           <MetasPainel
             rowId={rowId}
             persisted={persisted ?? { available: false }}
-            cliente={cliente}
+            cliente={clienteEfetivo ?? cliente}
             role={role}
             canPreview={isGestor}
             previewRep={previewRep}

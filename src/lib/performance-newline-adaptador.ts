@@ -67,6 +67,7 @@ export function linhasBI(d: PeriodoCalculado): PerformanceRow[] {
       total_pct: l.total.atingimento,
       total_pct_status: l.total.farol,
       observacao: l.pendente ? `Newline: vínculo pendente (${l.status_vinculo})` : null,
+      cod_clientes: [...(l.cod_clientes ?? [])],
     };
   });
 }

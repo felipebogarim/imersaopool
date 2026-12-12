@@ -7,8 +7,16 @@ import {
   versaoVirtual,
   type PeriodoCalculado,
 } from "./performance-newline-adaptador";
+import type { QueryClient } from "@tanstack/react-query";
 import { lerPeriodo } from "./performance-newline-selecao";
-import type { Periodo } from "./performance-newline-periodo";
+import type { LinhaPeriodo, Periodo } from "./performance-newline-periodo";
+import {
+  casarCliente,
+  situacaoDoCliente,
+  type AlvoCliente,
+  type CriterioCasamento,
+  type SituacaoCliente,
+} from "./performance-newline-metas";
 import { fontePerformanceFn, performanceNewlinePeriodoFn } from "./performance-newline.functions";
 
 const TTL = 60_000;
@@ -18,7 +26,7 @@ export type DadosPeriodo = Extract<
   { fonte: "newline" }
 >;
 
-const fontes = new Map<string, { em: number; p: Promise<Fonte | null> }>();
+const fontes = new Map<string, { em: number; p: Promise<Fonte> }>();
 const periodos = new Map<string, { em: number; p: Promise<DadosPeriodo | null> }>();
 const linhasVirtuais = new Map<string, PerformanceRow[]>();
 
@@ -27,13 +35,28 @@ export function limparCacheNewline() {
   periodos.clear();
 }
 
-export function fonteDoRepresentante(repId: string): Promise<Fonte | null> {
+/** Falha na verificação é propagada (a página mostra o motivo); não cai em silêncio nas versões. */
+export function fonteDoRepresentante(repId: string): Promise<Fonte> {
   const c = fontes.get(repId);
   if (c && Date.now() - c.em < TTL) return c.p;
-  // Sem acesso (ou falha): a tela segue com as versões, como antes.
-  const p = fontePerformanceFn({ data: { representativeId: repId } }).catch(() => null);
+  const p = fontePerformanceFn({ data: { representativeId: repId } });
+  p.catch(() => fontes.delete(repId));
   fontes.set(repId, { em: Date.now(), p });
   return p;
+}
+
+/**
+ * Fonte confirmada ou erro com a causa: quem lê a Performance (BI, Metas, Visão Imersão 2) nunca
+ * troca em silêncio a fonte Newline pela versão de planilha quando a verificação falha.
+ */
+export async function fonteVerificada(repId: string): Promise<Fonte> {
+  try {
+    return await fonteDoRepresentante(repId);
+  } catch (e) {
+    throw new Error(
+      `Não foi possível verificar a fonte de dados da Performance: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
 }
 
 export const chavePeriodo = (repId: string, p: Periodo) =>
@@ -58,10 +81,11 @@ export function carregarPeriodoNewline(
 
 /**
  * Para o BI: com fonte Newline, a "versão" é o período escolhido na Performance (calculado do
- * faturamento oficial); senão null e o BI segue com a versão ativa da planilha.
+ * faturamento oficial); fonte manual (Excel): null e o BI segue com a versão ativa da planilha.
+ * Falha ao verificar a fonte: erro (a tela mostra a causa), sem cair na versão da planilha.
  */
 export async function versaoNewlineDoBI(repId: string): Promise<PerformanceVersion | null> {
-  const f = await fonteDoRepresentante(repId);
+  const f = await fonteVerificada(repId);
   if (!f || f.fonte !== "newline") return null;
   const d = await carregarPeriodoNewline(repId, lerPeriodo(repId));
   if (!d) return null;
@@ -72,4 +96,60 @@ export async function versaoNewlineDoBI(repId: string): Promise<PerformanceVersi
 
 export function linhasDaVersaoNewline(versionId: string): PerformanceRow[] | null {
   return ehVersaoNewline(versionId) ? (linhasVirtuais.get(versionId) ?? []) : null;
+}
+
+/** Um cliente no período escolhido na Performance: a mesma linha que o painel e o BI usam. */
+export interface ClienteNewline {
+  dados: DadosPeriodo;
+  linha: LinhaPeriodo | null;
+  criterio: CriterioCasamento | null;
+  situacao: SituacaoCliente;
+  /** Versão virtual do período e a linha no formato do BI (a mesma do gráfico por família). */
+  versao: PerformanceVersion;
+  row: PerformanceRow | null;
+}
+
+/**
+ * Cliente na Performance Newline do representante. null quando o representante não tem fonte
+ * Newline (a tela segue com as versões de planilha); lança quando a consulta do período falha, para
+ * a tela distinguir falha de integração de ausência de dados.
+ */
+export async function clienteNewlineNoPeriodo(
+  repId: string,
+  alvo: AlvoCliente,
+  periodo: Periodo = lerPeriodo(repId),
+): Promise<ClienteNewline | null> {
+  const f = await fonteVerificada(repId);
+  if (!f || f.fonte !== "newline") return null;
+  const dados = await carregarPeriodoNewline(repId, periodo);
+  if (!dados) return null;
+  const calc = dados as unknown as PeriodoCalculado;
+  const versao = versaoVirtual(repId, calc);
+  const rows = linhasBI(calc);
+  linhasVirtuais.set(versao.id, rows);
+  const achado = casarCliente(dados.resultado.linhas, alvo);
+  const linha = achado?.linha ?? null;
+  return {
+    dados,
+    linha,
+    criterio: achado && achado.linha ? achado.criterio : null,
+    situacao: situacaoDoCliente(
+      linha,
+      dados.periodo.rotulo,
+      achado && !achado.linha ? achado.homonimas : 0,
+    ),
+    versao,
+    // linhasBI converte as linhas uma a uma, na mesma ordem do resultado.
+    row: linha ? (rows[dados.resultado.linhas.indexOf(linha)] ?? null) : null,
+  };
+}
+
+/**
+ * Depois de mudar vínculo, agrupamento ou dados Newline: descarta o cache e recarrega todas as telas
+ * que leem o período (Performance, BI, Metas e Visão Imersão 2), sem novo upload.
+ */
+export function invalidarPerformanceNewline(qc: QueryClient) {
+  limparCacheNewline();
+  for (const k of ["perf-newline-periodo", "performance-bi", "performance-metas", "vi2-commercial"])
+    void qc.invalidateQueries({ queryKey: [k] });
 }

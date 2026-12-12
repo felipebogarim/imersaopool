@@ -1,5 +1,7 @@
-// Carteira da área Metas: versão mais recente de cada representante (mesma regra do BI de
-// Clientes), sem linhas de resumo da planilha. Compartilhada pela lista e pelo BI Metas.
+// Carteira da área Metas, compartilhada pela lista e pelo BI Metas. A identidade dos clientes (as
+// linhas que as metas usam) vem da versão mais recente de cada representante, sem linhas de resumo.
+// Os indicadores vêm da fonte do representante: Newline = motor por período da Performance
+// (faturamento oficial, agrupamentos e vínculos vigentes); Excel = a própria versão.
 
 import { useMemo } from "react";
 import { statusRevisaoCliente } from "@/lib/performance-metas-bulk";
@@ -17,6 +19,12 @@ import type { FarolStatus } from "@/lib/performance-farol";
 import { sanitizeRatio } from "@/lib/performance-metrics";
 import { getLatestActiveVersionByRep } from "@/lib/performance-periods";
 import { isClientRow } from "@/lib/client-row-filter";
+import {
+  linhaNewlineDaCarteira,
+  situacaoNewlineDaCarteira,
+  useNewlineDosReps,
+  type NewlineDoRep,
+} from "./use-metas-newline";
 
 export type CarteiraRow = {
   id: string;
@@ -33,6 +41,12 @@ export type CarteiraRow = {
   metasEmMassaCount: number;
   /** Gestor marcou "Em investigação" (investigação detalhada antes de definir a meta). */
   emInvestigacao: boolean;
+  /** Origem dos indicadores: motor Newline por período ou versão de planilha. */
+  fonte: "newline" | "planilha";
+  /** Período dos indicadores (Newline: o escolhido na Performance do representante). */
+  periodoLabel: string | null;
+  /** Newline sem atingimento: o motivo (pendência, sem meta, falha de consulta). */
+  situacao: string | null;
 };
 
 type InvestigacoesClient = {
@@ -72,6 +86,11 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
   });
 
   const uploadIds = useMemo(() => uploads.map((u) => u.id), [uploads]);
+  const repIds = useMemo(
+    () => uploads.map((u) => u.representative_id).filter((r): r is string => !!r),
+    [uploads],
+  );
+  const { data: newline, isLoading: loadingNewline } = useNewlineDosReps(repIds);
 
   const { data: allRows = [], isLoading: loadingRows } = useQuery({
     queryKey: ["performance-metas", "rows", uploadIds],
@@ -172,15 +191,25 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
         const revisadoCompleto = revStatus?.completo ?? false;
         const metasEmMassaCount = revStatus?.emMassa ?? 0;
 
-        return {
-          id: r.id,
-          razao_social: r.razao_social,
-          categoria: r.categoria,
-          repId,
-          repName: (repId && repById.get(repId)) || "—",
+        const nl = repId ? newline?.get(repId) : undefined;
+        const upload = uploads.find((u) => u.id === r.upload_id);
+        const base = {
           totalPct: sanitizeRatio(r.total_pct),
           familiaPct: (r.familia_pct ?? {}) as Record<string, number | null>,
           metasStatus: (r.metas_status ?? {}) as Record<string, FarolStatus | null>,
+          categoria: r.categoria,
+          fonte: "planilha" as const,
+          periodoLabel: upload?.periodo_label ?? null,
+          situacao: null as string | null,
+        };
+        const ind = nl ? indicadoresNewline(nl, r.razao_social, r.categoria) : base;
+
+        return {
+          id: r.id,
+          razao_social: r.razao_social,
+          repId,
+          repName: (repId && repById.get(repId)) || "—",
+          ...ind,
           revisadoCompleto,
           metasSalvasCount,
           metasEmMassaCount,
@@ -188,12 +217,39 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
         };
       })
       .filter((r) => !restrictToRepIds || (r.repId != null && restrictToRepIds.includes(r.repId)));
-  }, [allRows, uploads, reps, restrictToRepIds, reviewedMap, investigacoes]);
+  }, [allRows, uploads, reps, restrictToRepIds, reviewedMap, investigacoes, newline]);
 
   const visibleReps = useMemo(
     () => (restrictToRepIds ? reps.filter((r) => restrictToRepIds.includes(r.id)) : reps),
     [reps, restrictToRepIds],
   );
 
-  return { rows, visibleReps, isLoading: loadingUploads || loadingRows };
+  return {
+    rows,
+    visibleReps,
+    newline,
+    isLoading: loadingUploads || loadingRows || (repIds.length > 0 && loadingNewline),
+  };
+}
+
+/** Indicadores de um cliente Newline no período (vazios, nunca os da versão, sem linha válida). */
+function indicadoresNewline(nl: NewlineDoRep, razaoSocial: string, categoriaVersao: string | null) {
+  const r = linhaNewlineDaCarteira(nl, razaoSocial);
+  const l = r?.linha && !r.linha.pendente ? r.linha : null;
+  const familiaPct: Record<string, number | null> = {};
+  const metasStatus: Record<string, FarolStatus | null> = {};
+  if (l)
+    for (const [f, c] of Object.entries(l.familias)) {
+      familiaPct[f] = c.atingimento;
+      metasStatus[f] = (c.farol as FarolStatus | null) ?? null;
+    }
+  return {
+    totalPct: l ? sanitizeRatio(l.total.atingimento) : null,
+    familiaPct,
+    metasStatus,
+    categoria: r?.linha?.categoria ?? categoriaVersao,
+    fonte: "newline" as const,
+    periodoLabel: r?.dados.periodo.rotulo ?? null,
+    situacao: situacaoNewlineDaCarteira(nl, razaoSocial),
+  };
 }

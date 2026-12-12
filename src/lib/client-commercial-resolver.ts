@@ -6,6 +6,12 @@ import {
 } from "./performance-bi-engine";
 import { sanitizeRatio } from "./performance-metrics";
 import { sortPerformanceVersions } from "./performance-periods";
+import type { AlvoCliente } from "./performance-newline-metas";
+import type { ClienteNewline } from "./performance-newline-cliente";
+
+type BuscaNewline = (repId: string, alvo: AlvoCliente) => Promise<ClienteNewline | null>;
+const buscaNewlinePadrao: BuscaNewline = async (repId, alvo) =>
+  (await import("./performance-newline-cliente")).clienteNewlineNoPeriodo(repId, alvo);
 
 export interface ResolvedClientCommercialData {
   status: "linked" | "not_found";
@@ -21,8 +27,16 @@ export interface ResolvedClientCommercialData {
     pct: number;
     status: string;
   }>;
-  source: "performance_bi" | "legacy_bi" | "client_record";
+  source: "performance_bi" | "legacy_bi" | "client_record" | "newline_periodo";
   versionId?: string | null;
+  /** Sem atingimento geral: o motivo (vínculo pendente, sem meta, falha de consulta…). */
+  pendencia?: string | null;
+  /**
+   * Newline: identificação da linha resolvida (código ERP do cadastro e códigos do vínculo). O
+   * gráfico por família localiza a mesma linha por eles, não só pela razão social (homônimos).
+   */
+  codigoErp?: string | null;
+  codigosNewline?: number[] | null;
 }
 
 export function normalizeCommercialName(text?: string | null): string {
@@ -91,6 +105,8 @@ export async function resolveClientCommercialData(
   options?: {
     forcedRepresentativeId?: string | null;
     customSupabase?: typeof supabase;
+    /** Performance Newline por período (padrão: o mesmo motor do painel e do BI). */
+    newline?: BuscaNewline;
   },
 ): Promise<ResolvedClientCommercialData | { status: "not_found" }> {
   const sb = options?.customSupabase || supabase;
@@ -98,7 +114,7 @@ export async function resolveClientCommercialData(
   // 1. Busca cadastro canônico do cliente
   const { data: clientInfo } = await sb
     .from("clients")
-    .select("id, razao_social, nome_fantasia, categoria, representative_id")
+    .select("id, razao_social, nome_fantasia, categoria, representative_id, codigo_erp")
     .eq("id", clientId)
     .single();
 
@@ -107,6 +123,58 @@ export async function resolveClientCommercialData(
   }
 
   const targetRepId = options?.forcedRepresentativeId || clientInfo.representative_id;
+
+  // Representante com fonte Newline: o cliente é resolvido no período escolhido na Performance,
+  // pelo vínculo comercial (código ERP no agrupamento confirmado) e com as mesmas regras do gráfico
+  // por família. Versões/snapshots gravados não entram (podem ser anteriores às decisões de vínculo).
+  if (targetRepId) {
+    const nl = await (options?.newline ?? buscaNewlinePadrao)(targetRepId, {
+      codigoErp: (clientInfo as { codigo_erp?: string | null }).codigo_erp ?? null,
+      razaoSocial: clientInfo.razao_social,
+      nomeFantasia: clientInfo.nome_fantasia,
+    }).catch((e: unknown) => ({ erro: e instanceof Error ? e.message : String(e) }));
+    if (nl && "erro" in nl)
+      return {
+        status: "linked",
+        clientId: clientInfo.id,
+        razaoSocial: clientInfo.razao_social,
+        nomeFantasia: clientInfo.nome_fantasia,
+        representativeId: targetRepId,
+        categoria: clientInfo.categoria,
+        geralPct: null,
+        periodoLabel: "",
+        familias: [],
+        source: "newline_periodo",
+        pendencia: `Falha ao consultar a Performance Newline: ${nl.erro}`,
+      };
+    if (nl) {
+      const bi = nl.row ? calculateClientBI(nl.versao, nl.row) : null;
+      const ating = nl.linha && !nl.linha.pendente ? nl.linha.total.atingimento : null;
+      return {
+        status: "linked",
+        clientId: clientInfo.id,
+        // O nome da linha Newline: o gráfico por família procura exatamente esta linha.
+        razaoSocial: nl.linha?.razao_social ?? clientInfo.razao_social,
+        nomeFantasia: clientInfo.nome_fantasia,
+        representativeId: targetRepId,
+        categoria: nl.linha?.categoria ?? clientInfo.categoria,
+        geralPct: ating === null ? null : ating * 100,
+        periodoLabel: nl.dados.periodo.rotulo,
+        familias: (bi?.familias ?? [])
+          .filter((f) => f.atingimento_ratio != null)
+          .map((f) => ({
+            familia: f.familia,
+            pct: (f.atingimento_ratio as number) * 100,
+            status: f.farol ?? "normal",
+          })),
+        source: "newline_periodo",
+        versionId: nl.versao.id,
+        codigoErp: (clientInfo as { codigo_erp?: string | null }).codigo_erp ?? null,
+        codigosNewline: nl.linha ? [...nl.linha.cod_clientes] : null,
+        pendencia: ating === null && nl.situacao.tipo !== "ok" ? nl.situacao.texto : null,
+      };
+    }
+  }
 
   let targetVersion: PerformanceVersion | null = null;
   let targetRow: PerformanceRow | null = null;

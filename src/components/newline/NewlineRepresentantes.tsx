@@ -33,6 +33,7 @@ import {
   type RepPoolFlux,
   type TipoCodigo,
 } from "./newline-admin";
+import { invalidarPerformanceNewline } from "@/lib/performance-newline-cliente";
 
 export function NewlineRepresentantes(props: {
   ov: Overview | null;
@@ -166,7 +167,7 @@ function Linha(props: {
     setOcupado(true);
     try {
       await rpc(fn, args);
-      void queryClient.invalidateQueries({ queryKey: ["perf-newline-periodo"] });
+      invalidarPerformanceNewline(queryClient);
       toast.success(ok);
       setEscolha("");
       onChange();

@@ -244,6 +244,8 @@ export interface LinhaPeriodo {
   categoria: string | null;
   status_vinculo: string;
   motivo_vinculo: string;
+  /** Códigos de cliente Newline da linha (agrupamento confirmado: todos os cadastros do grupo). */
+  cod_clientes: number[];
   /** Vínculo não confiável: fora dos totais (mesma regra do BI). */
   pendente: boolean;
   familias: Record<string, CelulaPeriodo>;
@@ -350,6 +352,7 @@ export function calcularPerformancePeriodo(args: {
       categoria: l.categoria,
       status_vinculo: l.vinculo.status,
       motivo_vinculo: l.vinculo.motivo,
+      cod_clientes: [...l.vinculo.cod_clientes],
       pendente,
       familias: fams,
       total,

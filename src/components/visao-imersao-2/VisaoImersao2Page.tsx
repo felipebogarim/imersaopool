@@ -32,7 +32,10 @@ import { AcoesComerciaisCliente } from "@/components/visao-imersao-2/AcoesComerc
 import { ExecutiveReportButton } from "@/components/executive-report/ExecutiveReportButton";
 import { BrandPositioningRadarV2 } from "@/components/visao-rep2/BrandPositioningRadarV2";
 import { buildPerspectivasVM } from "@/lib/visao-rep2-perspectivas";
-import { resolveClientCommercialData } from "@/lib/client-commercial-resolver";
+import {
+  resolveClientCommercialData,
+  type ResolvedClientCommercialData,
+} from "@/lib/client-commercial-resolver";
 import {
   PARTNER_KIND_LABELS,
   partnerKindLabel,
@@ -1057,6 +1060,7 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
       criticas: [],
       farol: [],
       estimado: false,
+      semAtingimento: cd.geralPct == null ? (cd.pendencia ?? null) : null,
     };
   }, [commercialData]);
 
@@ -1529,7 +1533,9 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
           <ClientFamiliasChart
             repId={(commercialData as any).representativeId}
             razaoSocial={(commercialData as any).razaoSocial}
-
+            versionId={(commercialData as ResolvedClientCommercialData).versionId ?? null}
+            codigoErp={(commercialData as ResolvedClientCommercialData).codigoErp ?? null}
+            codigosNewline={(commercialData as ResolvedClientCommercialData).codigosNewline ?? null}
             companyId={null}
             filterFams={[]}
           />

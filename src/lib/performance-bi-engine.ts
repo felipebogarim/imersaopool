@@ -67,6 +67,8 @@ export type PerformanceRow = {
   total_pct_status?: string | null;
   /** Versões Newline: "Newline: vínculo pendente (...)" quando o cliente não foi conciliado. */
   observacao?: string | null;
+  /** Versões Newline por período: códigos de cliente do vínculo (identificam homônimos). */
+  cod_clientes?: number[] | null;
 };
 
 
