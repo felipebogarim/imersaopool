@@ -103,6 +103,15 @@ export type MetasClienteInfo = {
   totalPct: number | null;
   familiaPct: Record<string, number | null>;
   uploadId?: string | null;
+  /** Ordem da linha na versão (desempata clientes homônimos na Performance Newline). */
+  ordem?: number | null;
+  /**
+   * Representante Newline: base do motor por período (média mensal do faturamento oficial, metas e
+   * atingimento do período). Prevalece sobre a base da versão gravada, inclusive depois de salvar.
+   */
+  baseNewline?: GoalsState["base"] | null;
+  /** Newline: por que não há atingimento (vínculo pendente, sem meta, falha de consulta). */
+  situacaoNewline?: string | null;
 };
 
 /** Competência "infinita": hidrata com a última versão gravada de cada portfólio. */
@@ -190,12 +199,15 @@ export function MetasPainel({
     [cliente.familiaPct],
   );
   // Valor vendido real (R$) do backend; sem ele o atingimento é marcado como estimado.
-  const base = useMemo(() => baseFromBackend(goals?.base), [goals?.base]);
+  // null (Newline sem base: pendente ou fora da carteira) = sem dado, nunca a base da versão.
+  const baseEfetiva =
+    cliente.baseNewline === undefined ? goals?.base : (cliente.baseNewline ?? undefined);
+  const base = useMemo(() => baseFromBackend(baseEfetiva), [baseEfetiva]);
   const { data: minimosRes } = useMetasMinimos(dbEnabled && role === "gestor");
   const minimos = minimosRes?.available ? minimosRes.itens : null;
   // Média mensal de compras: FONTE ÚNICA (performance-media-cliente) para timeline, alerta e
   // gauge. Vem da base já carregada com a página; nenhuma consulta posterior a substitui.
-  const mediaCliente = useMemo(() => mediaMensalCompras(goals?.base), [goals?.base]);
+  const mediaCliente = useMemo(() => mediaMensalCompras(baseEfetiva), [baseEfetiva]);
   // Classificação comercial (Silver/Gold/Black) — independe de "Metas Mínimas" e da meta do
   // gestor. Usa a categoria cadastrada do cliente, a mesma do cabeçalho.
   // Fechamento anual (jan–dez): acumulado do ano até o último mês consolidado da base.
@@ -494,6 +506,11 @@ export function MetasPainel({
         </div>
       </div>
 
+      {cliente.situacaoNewline && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">
+          {cliente.situacaoNewline}
+        </div>
+      )}
       {semReferencia && (
         <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           Categoria “{cliente.categoria ?? "—"}” sem referência padrão. Defina as metas manualmente.

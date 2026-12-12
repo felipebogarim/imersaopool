@@ -555,9 +555,29 @@ export function MetasCarteiraList({
         </div>
       </div>
       <p className="text-[11px] text-muted-foreground">
-        {filtered.length} cliente(s) · Performance exibida a partir da versão mais recente de cada
-        representante.
+        {filtered.length} cliente(s) · {rotuloFontes(filtered)}
       </p>
     </div>
   );
+}
+
+/** Origem dos indicadores exibidos: período Newline (por representante) e/ou versões de planilha. */
+function rotuloFontes(
+  rows: readonly { fonte: "newline" | "planilha"; repName: string; periodoLabel: string | null }[],
+) {
+  const newline = new Map<string, string>();
+  let planilha = false;
+  for (const r of rows) {
+    if (r.fonte === "newline") newline.set(r.repName, r.periodoLabel ?? "—");
+    else planilha = true;
+  }
+  const partes: string[] = [];
+  if (newline.size)
+    partes.push(
+      `Newline: faturamento oficial no período escolhido na Performance (${[...newline]
+        .map(([rep, p]) => `${rep}: ${p}`)
+        .join("; ")})`,
+    );
+  if (planilha) partes.push("Excel: versão mais recente de cada representante");
+  return partes.join(" · ") + ".";
 }
