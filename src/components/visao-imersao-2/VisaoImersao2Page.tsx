@@ -1057,6 +1057,7 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
       criticas: [],
       farol: [],
       estimado: false,
+      semAtingimento: cd.geralPct == null ? (cd.pendencia ?? null) : null,
     };
   }, [commercialData]);
 

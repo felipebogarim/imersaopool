@@ -7,8 +7,16 @@ import {
   versaoVirtual,
   type PeriodoCalculado,
 } from "./performance-newline-adaptador";
+import type { QueryClient } from "@tanstack/react-query";
 import { lerPeriodo } from "./performance-newline-selecao";
-import type { Periodo } from "./performance-newline-periodo";
+import type { LinhaPeriodo, Periodo } from "./performance-newline-periodo";
+import {
+  linhaDoCliente,
+  situacaoDoCliente,
+  type AlvoCliente,
+  type CriterioCasamento,
+  type SituacaoCliente,
+} from "./performance-newline-metas";
 import { fontePerformanceFn, performanceNewlinePeriodoFn } from "./performance-newline.functions";
 
 const TTL = 60_000;
@@ -72,4 +80,57 @@ export async function versaoNewlineDoBI(repId: string): Promise<PerformanceVersi
 
 export function linhasDaVersaoNewline(versionId: string): PerformanceRow[] | null {
   return ehVersaoNewline(versionId) ? (linhasVirtuais.get(versionId) ?? []) : null;
+}
+
+/** Um cliente no período escolhido na Performance: a mesma linha que o painel e o BI usam. */
+export interface ClienteNewline {
+  dados: DadosPeriodo;
+  linha: LinhaPeriodo | null;
+  criterio: CriterioCasamento | null;
+  situacao: SituacaoCliente;
+  /** Versão virtual do período e a linha no formato do BI (a mesma do gráfico por família). */
+  versao: PerformanceVersion;
+  row: PerformanceRow | null;
+}
+
+/**
+ * Cliente na Performance Newline do representante. null quando o representante não tem fonte
+ * Newline (a tela segue com as versões de planilha); lança quando a consulta do período falha, para
+ * a tela distinguir falha de integração de ausência de dados.
+ */
+export async function clienteNewlineNoPeriodo(
+  repId: string,
+  alvo: AlvoCliente,
+  periodo: Periodo = lerPeriodo(repId),
+): Promise<ClienteNewline | null> {
+  const f = await fonteDoRepresentante(repId);
+  if (!f || f.fonte !== "newline") return null;
+  const dados = await carregarPeriodoNewline(repId, periodo);
+  if (!dados) return null;
+  const calc = dados as unknown as PeriodoCalculado;
+  const versao = versaoVirtual(repId, calc);
+  const rows = linhasBI(calc);
+  linhasVirtuais.set(versao.id, rows);
+  const achado = linhaDoCliente(dados.resultado.linhas, alvo);
+  const linha = achado?.linha ?? null;
+  return {
+    dados,
+    linha,
+    criterio: achado?.criterio ?? null,
+    situacao: situacaoDoCliente(linha, dados.periodo.rotulo),
+    versao,
+    row: linha
+      ? (rows.find((r) => r.ordem === linha.ordem && r.razao_social === linha.razao_social) ?? null)
+      : null,
+  };
+}
+
+/**
+ * Depois de mudar vínculo, agrupamento ou dados Newline: descarta o cache e recarrega todas as telas
+ * que leem o período (Performance, BI, Metas e Visão Imersão 2), sem novo upload.
+ */
+export function invalidarPerformanceNewline(qc: QueryClient) {
+  limparCacheNewline();
+  for (const k of ["perf-newline-periodo", "performance-bi", "performance-metas", "vi2-commercial"])
+    void qc.invalidateQueries({ queryKey: [k] });
 }

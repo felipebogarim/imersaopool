@@ -120,6 +120,7 @@ describe("client-commercial-resolver", () => {
 
     const result = await resolveClientCommercialData("client-top-light", {
       customSupabase: mockSupabase,
+      newline: async () => null,
     });
 
     expect(result.status).toBe("linked");
@@ -147,6 +148,7 @@ describe("client-commercial-resolver", () => {
 
     const result = await resolveClientCommercialData("nao-existe", {
       customSupabase: mockSupabase,
+      newline: async () => null,
     });
 
     expect(result.status).toBe("not_found");
@@ -224,6 +226,7 @@ describe("client-commercial-resolver", () => {
 
     const result = await resolveClientCommercialData("client-all-led", {
       customSupabase: mockSupabase,
+      newline: async () => null,
     });
 
     expect(result.status).toBe("linked");

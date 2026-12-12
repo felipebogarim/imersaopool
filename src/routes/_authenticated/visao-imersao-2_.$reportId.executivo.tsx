@@ -346,6 +346,7 @@ function RelatorioExecutivoPage() {
         // versão de Performance em que o cliente foi encontrado (o gráfico lê a mesma)
         versionId: res.source === "performance_bi" ? (res.versionId ?? null) : null,
         source: res.source ?? null,
+        pendencia: res.pendencia ?? null,
       };
     },
   });
@@ -364,7 +365,8 @@ function RelatorioExecutivoPage() {
       ? base.client.attainment || null
       : commercial?.geralPct != null
         ? `${commercial.geralPct.toFixed(1).replace(".", ",")}% · ${commercial.periodoLabel}`
-        : base.client.attainment || null;
+        : // Newline sem atingimento no período: a causa, não um percentual antigo do arquivo.
+          (commercial?.pendencia ?? (base.client.attainment || null));
     // No modelo compacto a leitura vem do próprio arquivo (resumo + tópicos).
     const compact = isCompactLayout(base);
     // Ação rejeitada sai do relatório, junto do bloco de diagnóstico que ficar sem ação.
