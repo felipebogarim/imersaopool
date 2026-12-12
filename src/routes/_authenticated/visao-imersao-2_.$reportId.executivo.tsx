@@ -344,8 +344,13 @@ function RelatorioExecutivoPage() {
         geralPct: res.geralPct,
         periodoLabel: res.periodoLabel,
         // versão de Performance em que o cliente foi encontrado (o gráfico lê a mesma)
-        versionId: res.source === "performance_bi" ? (res.versionId ?? null) : null,
+        versionId:
+          res.source === "performance_bi" || res.source === "newline_periodo"
+            ? (res.versionId ?? null)
+            : null,
         source: res.source ?? null,
+        codigoErp: res.codigoErp ?? null,
+        codigosNewline: res.codigosNewline ?? null,
         pendencia: res.pendencia ?? null,
       };
     },
@@ -865,7 +870,11 @@ function RelatorioExecutivoPage() {
               companyId={null}
               filterFams={[]}
               versionId={commercial.versionId}
-              semPerformance={commercial.source !== "performance_bi"}
+              semPerformance={
+                commercial.source !== "performance_bi" && commercial.source !== "newline_periodo"
+              }
+              codigoErp={commercial.codigoErp}
+              codigosNewline={commercial.codigosNewline}
               reportId={reportId}
               clientName={commercial.nomeFantasia || commercial.razaoSocial || clientName}
             />

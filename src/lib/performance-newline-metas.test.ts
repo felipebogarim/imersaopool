@@ -11,7 +11,9 @@ import {
 import {
   baseMetasDaLinha,
   baseMetasDosPeriodos,
+  casarCliente,
   linhaDoCliente,
+  metaDoPeriodo,
   periodosDosMeses,
   situacaoDoCliente,
 } from "./performance-newline-metas";
@@ -110,16 +112,33 @@ describe("cliente na Performance Newline por período", () => {
     expect(linhaDoCliente(linhas, { codigoErp: 123456, razaoSocial: "OUTRO" })).toBeNull();
   });
 
-  it("homônimos: a ordem da linha da versão desempata (carteira de Metas)", () => {
+  it("homônimos (caso ILLUMIZE): o código distingue; sem código, ambíguo, nunca pela posição", () => {
     const { linhas } = periodo().resultado;
-    const dup = [...linhas, { ...linhas[0], ordem: 99, cod_clientes: [1] }];
-    expect(
-      linhaDoCliente(dup, { razaoSocial: "ROVA ILUMINACAO LTDA", ordem: 25 })?.linha.ordem,
-    ).toBe(25);
-    expect(
-      linhaDoCliente(dup, { razaoSocial: "ROVA ILUMINACAO LTDA", ordem: 99 })?.linha.ordem,
-    ).toBe(99);
-    expect(linhaDoCliente(dup, { razaoSocial: "ROVA ILUMINACAO LTDA", ordem: 7 })).toBeNull();
+    // linha da planilha-base sem vínculo (ambígua) + linha do cadastro 7788 confirmada sem meta
+    const base = { ...linhas[1], razao_social: "ILLUMIZE LTDA", ordem: 50, cod_clientes: [] };
+    const nova = { ...linhas[2], razao_social: "ILLUMIZE LTDA", ordem: 71, cod_clientes: [7788] };
+    const dup = [...linhas, base, nova];
+    const porCodigo = casarCliente(dup, { codigoErp: "7788", razaoSocial: "ILLUMIZE LTDA" });
+    expect(porCodigo).toMatchObject({ criterio: "codigo", linha: { ordem: 71 } });
+    // os códigos já resolvidos (gráfico por família) levam à mesma linha do indicador geral
+    expect(casarCliente(dup, { codigos: [7788], razaoSocial: "ILLUMIZE LTDA" })?.linha).toBe(nova);
+    const semCodigo = casarCliente(dup, { razaoSocial: "ILLUMIZE LTDA" });
+    expect(semCodigo).toEqual({ linha: null, homonimas: 2 });
+    expect(situacaoDoCliente(null, "Jan", 2)).toMatchObject({ tipo: "ambiguo" });
+    // a mesma regra nas linhas do BI (formato do gráfico), que carregam os códigos do vínculo
+    const rows = [
+      { razao_social: "ILLUMIZE LTDA", ordem: 50, cod_clientes: [] },
+      { razao_social: "ILLUMIZE LTDA", ordem: 71, cod_clientes: [7788] },
+    ];
+    expect(linhaDoCliente(rows, { codigos: [7788], razaoSocial: "ILLUMIZE LTDA" })?.linha).toBe(
+      rows[1],
+    );
+    expect(linhaDoCliente(rows, { razaoSocial: "ILLUMIZE LTDA" })).toBeNull();
+  });
+
+  it("linhas do BI levam os códigos do vínculo (agrupamento confirmado)", () => {
+    const rows = linhasBI(periodo());
+    expect(rows[0].cod_clientes).toEqual([5026, 4832, 6001, 6003]);
   });
 
   it("indicador geral = atingimento do período (Σrealizado/Σmeta), o mesmo do BI e do gráfico", () => {
@@ -165,6 +184,40 @@ describe("cliente na Performance Newline por período", () => {
     expect(b.media).toEqual({});
     expect(b.metas).toEqual({});
     expect(b.familia_pct["DECOR NEWLINE"]).toBeCloseTo(1.25, 10);
+    const g = metaDoPeriodo(d.resultado, d.resultado.linhas[0], "Jan a Out")!;
+    expect(g.metaMensal).toBeNull();
+    expect(g.realizadoMensal).toBeNull();
+    expect(g.atingimento).toBeCloseTo(0.7, 10);
+  });
+
+  it("gauge: meta e realizado do período (meta válida de cada mês), não a meta vigente", () => {
+    const d = periodo();
+    const [rova, pend, semMeta] = d.resultado.linhas;
+    const g = metaDoPeriodo(d.resultado, rova, "Janeiro a Outubro 2026")!;
+    // planilha-base: 15.000 no período ÷ 10 meses; realizado com meta: 10.500 ÷ 10
+    expect(g).toMatchObject({ meses: 10, metaMensal: 1500, realizadoMensal: 1050 });
+    expect(g.atingimento).toBeCloseTo(0.7, 10);
+    expect(g.realizadoMensal! / g.metaMensal!).toBeCloseTo(g.atingimento, 10);
+    expect(metaDoPeriodo(d.resultado, pend, "x")).toBeNull();
+    expect(metaDoPeriodo(d.resultado, semMeta, "x")).toBeNull();
+  });
+
+  it("ROVA real (Jan–Out/2026): R$ 19.712,33 de R$ 41.000/mês = 48,08%", () => {
+    const n = COMPS.length;
+    const l = {
+      ...periodo().resultado.linhas[0],
+      total: {
+        meta: 41000 * n,
+        realizado: 197123.3,
+        realizado_com_meta: 197123.3,
+        atingimento: 197123.3 / (41000 * n),
+        farol: null,
+      },
+    } as (typeof periodo extends () => infer R ? R : never)["resultado"]["linhas"][number];
+    const g = metaDoPeriodo({ competencias: COMPS }, l, "Janeiro a Outubro 2026")!;
+    expect(g.metaMensal).toBe(41000);
+    expect(g.realizadoMensal).toBe(19712.33);
+    expect((g.atingimento * 100).toFixed(2)).toBe("48.08");
   });
 });
 
@@ -194,7 +247,7 @@ describe("Visão Imersão 2: resolvedor comercial com fonte Newline", () => {
         criterio: a?.criterio ?? null,
         situacao: situacaoDoCliente(a?.linha ?? null, d.periodo.rotulo),
         versao: versaoVirtual("rep-norberto", d),
-        row: a ? rows.find((r) => r.ordem === a.linha.ordem)! : null,
+        row: a ? rows[d.resultado.linhas.indexOf(a.linha)] : null,
       } as unknown as ClienteNewline;
     };
   }
@@ -213,6 +266,9 @@ describe("Visão Imersão 2: resolvedor comercial com fonte Newline", () => {
     expect(r.pendencia).toBeNull();
     expect(r.periodoLabel).toBe("Janeiro a Outubro 2026");
     expect(r.familias.map((f) => f.familia).sort()).toEqual(["DECOR NEWLINE", "PERFIL"]);
+    // o gráfico recebe a identificação da linha (código do cadastro e códigos do agrupamento)
+    expect(r.codigoErp).toBe("6003");
+    expect(r.codigosNewline).toEqual([5026, 4832, 6001, 6003]);
   });
 
   it("pendência real: mostra a causa em vez de 'Aguardando vínculo'", async () => {

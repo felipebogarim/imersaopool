@@ -70,6 +70,7 @@ import { MetaAtualGaugeCard } from "./MetaAtualGaugeCard";
 import { CategoriaTimelineCard } from "./CategoriaTimelineCard";
 import { situacaoCategoria } from "@/lib/performance-categoria";
 import { acumuladoNoAno, mediaMensalCompras } from "@/lib/performance-media-cliente";
+import type { MetaDoPeriodo } from "@/lib/performance-newline-metas";
 import { AlertaSituacaoCard } from "./AlertaSituacaoCard";
 import { MetasShareWhatsapp } from "./MetasShareWhatsapp";
 
@@ -103,8 +104,6 @@ export type MetasClienteInfo = {
   totalPct: number | null;
   familiaPct: Record<string, number | null>;
   uploadId?: string | null;
-  /** Ordem da linha na versão (desempata clientes homônimos na Performance Newline). */
-  ordem?: number | null;
   /**
    * Representante Newline: base do motor por período (média mensal do faturamento oficial, metas e
    * atingimento do período). Prevalece sobre a base da versão gravada, inclusive depois de salvar.
@@ -112,6 +111,12 @@ export type MetasClienteInfo = {
   baseNewline?: GoalsState["base"] | null;
   /** Newline: por que não há atingimento (vínculo pendente, sem meta, falha de consulta). */
   situacaoNewline?: string | null;
+  /**
+   * Newline: meta, realizado e atingimento do período escolhido na Performance (a meta válida em
+   * cada mês do período). O gauge principal usa estes valores; a meta vigente do ciclo de gestão
+   * aparece à parte. null: sem atingimento no período (pendente, sem meta, ambíguo).
+   */
+  metaPeriodo?: MetaDoPeriodo | null;
 };
 
 /** Competência "infinita": hidrata com a última versão gravada de cada portfólio. */
@@ -250,6 +255,9 @@ export function MetasPainel({
       ? Math.round((baseMetaTotal * cenarioMM * 1_000_000) / COMPANY_META_BASE_MENSAL)
       : baseMetaTotal;
 
+  // Newline sem cenário ativo: gauge do período (meta válida do período × faturamento do período).
+  // Com cenário 9MM/8MM, a simulação segue sobre a meta atual do ciclo, como antes.
+  const gaugePeriodo = cliente.metaPeriodo && cenarioMM == null ? cliente.metaPeriodo : null;
   // Base do gauge = a mesma média mensal (nunca derivada da meta do gestor).
   const totalRealizado = mediaCliente.total ?? 0;
   const displayedAtingimento =
@@ -477,17 +485,39 @@ export function MetasPainel({
         <div ref={headerCardsRef} className="grid gap-3 grid-cols-1 lg:grid-cols-12 items-stretch">
           {/* 1. Dash de resultado geral: Gauge Meta Atual com visão 9MM proporcional */}
           <div className="lg:col-span-4 flex flex-col h-full">
-            <MetaAtualGaugeCard
-              metaAtual={displayedMeta}
-              realizado={totalRealizado}
-              metaComBase={displayedMeta}
-              atingimento={displayedAtingimento}
-              periodo={cliente.periodoLabel ?? "nov/26"}
-              hint="Meta individual do cliente; proporcional ao cenário de 9MM ou 8MM quando ativado"
-              cenarioMM={cenarioMM}
-              onCenarioMM={podeVerVisao9mm ? setCenarioMM : undefined}
-              showCenarios={podeVerVisao9mm}
-            />
+            {gaugePeriodo ? (
+              // Newline: a mesma meta e o mesmo realizado do período da Performance; a meta vigente
+              // do ciclo de gestão fica identificada à parte (não se mistura com a histórica).
+              <MetaAtualGaugeCard
+                titulo="Meta do período"
+                metaAtual={gaugePeriodo.metaMensal}
+                realizado={gaugePeriodo.realizadoMensal}
+                metaComBase={gaugePeriodo.metaMensal}
+                atingimento={gaugePeriodo.atingimento}
+                periodo={gaugePeriodo.rotulo}
+                hint="Meta válida em cada mês do período escolhido na Performance (planilha-base ou ciclo de metas) e faturamento oficial Newline do mesmo período"
+                cenarioMM={cenarioMM}
+                onCenarioMM={podeVerVisao9mm ? setCenarioMM : undefined}
+                showCenarios={podeVerVisao9mm}
+                rodape={
+                  baseMetaTotal > 0
+                    ? `Meta atual do ciclo de gestão: ${fmtBRL(baseMetaTotal)}/mês`
+                    : "Sem meta atual no ciclo de gestão"
+                }
+              />
+            ) : (
+              <MetaAtualGaugeCard
+                metaAtual={displayedMeta}
+                realizado={totalRealizado}
+                metaComBase={displayedMeta}
+                atingimento={displayedAtingimento}
+                periodo={cliente.periodoLabel ?? "nov/26"}
+                hint="Meta individual do cliente; proporcional ao cenário de 9MM ou 8MM quando ativado"
+                cenarioMM={cenarioMM}
+                onCenarioMM={podeVerVisao9mm ? setCenarioMM : undefined}
+                showCenarios={podeVerVisao9mm}
+              />
+            )}
           </div>
 
           {/* 2. Timeline de Categoria: Faixa preenchida, caminho até a próxima categoria, manutenção e upgrade */}

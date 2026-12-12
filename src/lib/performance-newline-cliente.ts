@@ -11,7 +11,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { lerPeriodo } from "./performance-newline-selecao";
 import type { LinhaPeriodo, Periodo } from "./performance-newline-periodo";
 import {
-  linhaDoCliente,
+  casarCliente,
   situacaoDoCliente,
   type AlvoCliente,
   type CriterioCasamento,
@@ -45,8 +45,19 @@ export function fonteDoRepresentante(repId: string): Promise<Fonte> {
   return p;
 }
 
-/** Para o BI: sem fonte verificável, segue com a versão da planilha (comportamento anterior). */
-const fonteOuNula = (repId: string) => fonteDoRepresentante(repId).catch(() => null);
+/**
+ * Fonte confirmada ou erro com a causa: quem lê a Performance (BI, Metas, Visão Imersão 2) nunca
+ * troca em silêncio a fonte Newline pela versão de planilha quando a verificação falha.
+ */
+export async function fonteVerificada(repId: string): Promise<Fonte> {
+  try {
+    return await fonteDoRepresentante(repId);
+  } catch (e) {
+    throw new Error(
+      `Não foi possível verificar a fonte de dados da Performance: ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+}
 
 export const chavePeriodo = (repId: string, p: Periodo) =>
   `${repId}|${p.tipo}|${p.inicio}|${p.fim}`;
@@ -70,10 +81,11 @@ export function carregarPeriodoNewline(
 
 /**
  * Para o BI: com fonte Newline, a "versão" é o período escolhido na Performance (calculado do
- * faturamento oficial); senão null e o BI segue com a versão ativa da planilha.
+ * faturamento oficial); fonte manual (Excel): null e o BI segue com a versão ativa da planilha.
+ * Falha ao verificar a fonte: erro (a tela mostra a causa), sem cair na versão da planilha.
  */
 export async function versaoNewlineDoBI(repId: string): Promise<PerformanceVersion | null> {
-  const f = await fonteOuNula(repId);
+  const f = await fonteVerificada(repId);
   if (!f || f.fonte !== "newline") return null;
   const d = await carregarPeriodoNewline(repId, lerPeriodo(repId));
   if (!d) return null;
@@ -107,7 +119,7 @@ export async function clienteNewlineNoPeriodo(
   alvo: AlvoCliente,
   periodo: Periodo = lerPeriodo(repId),
 ): Promise<ClienteNewline | null> {
-  const f = await fonteDoRepresentante(repId);
+  const f = await fonteVerificada(repId);
   if (!f || f.fonte !== "newline") return null;
   const dados = await carregarPeriodoNewline(repId, periodo);
   if (!dados) return null;
@@ -115,17 +127,20 @@ export async function clienteNewlineNoPeriodo(
   const versao = versaoVirtual(repId, calc);
   const rows = linhasBI(calc);
   linhasVirtuais.set(versao.id, rows);
-  const achado = linhaDoCliente(dados.resultado.linhas, alvo);
+  const achado = casarCliente(dados.resultado.linhas, alvo);
   const linha = achado?.linha ?? null;
   return {
     dados,
     linha,
-    criterio: achado?.criterio ?? null,
-    situacao: situacaoDoCliente(linha, dados.periodo.rotulo),
+    criterio: achado && achado.linha ? achado.criterio : null,
+    situacao: situacaoDoCliente(
+      linha,
+      dados.periodo.rotulo,
+      achado && !achado.linha ? achado.homonimas : 0,
+    ),
     versao,
-    row: linha
-      ? (rows.find((r) => r.ordem === linha.ordem && r.razao_social === linha.razao_social) ?? null)
-      : null,
+    // linhasBI converte as linhas uma a uma, na mesma ordem do resultado.
+    row: linha ? (rows[dados.resultado.linhas.indexOf(linha)] ?? null) : null,
   };
 }
 

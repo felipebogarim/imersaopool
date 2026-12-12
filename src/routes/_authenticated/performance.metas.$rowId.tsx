@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/AppShell";
 import { MetasPainel, type MetasClienteInfo } from "@/components/performance-metas/MetasPainel";
 import { useMetasViewer } from "@/components/performance-metas/use-metas-viewer";
 import { getMetasGoals } from "@/lib/performance-metas.functions";
-import { baseMetasDaLinha } from "@/lib/performance-newline-metas";
+import { baseMetasDaLinha, metaDoPeriodo } from "@/lib/performance-newline-metas";
 import {
   linhaNewlineDaCarteira,
   situacaoNewlineDaCarteira,
@@ -29,7 +29,7 @@ function MetasClientePage() {
     queryFn: async (): Promise<MetasClienteInfo | null> => {
       const { data: row } = await supabase
         .from("rep_performance_rows")
-        .select("id, upload_id, razao_social, ordem, categoria, total_pct, familia_pct")
+        .select("id, upload_id, razao_social, categoria, total_pct, familia_pct")
         .eq("id", rowId)
         .maybeSingle();
       if (!row) return null;
@@ -58,7 +58,6 @@ function MetasClientePage() {
         totalPct: row.total_pct,
         familiaPct: (row.familia_pct ?? {}) as Record<string, number | null>,
         uploadId: row.upload_id,
-        ordem: row.ordem,
       };
     },
   });
@@ -72,10 +71,17 @@ function MetasClientePage() {
     if (!cliente) return null;
     const nl = cliente.repId ? newline?.get(cliente.repId) : undefined;
     if (!nl) return cliente;
-    const r = linhaNewlineDaCarteira(nl, cliente.razaoSocial, cliente.ordem);
-    const situacaoNewline = situacaoNewlineDaCarteira(nl, cliente.razaoSocial, cliente.ordem);
+    const r = linhaNewlineDaCarteira(nl, cliente.razaoSocial);
+    const situacaoNewline = situacaoNewlineDaCarteira(nl, cliente.razaoSocial);
     if (!r)
-      return { ...cliente, baseNewline: null, situacaoNewline, totalPct: null, familiaPct: {} };
+      return {
+        ...cliente,
+        baseNewline: null,
+        metaPeriodo: null,
+        situacaoNewline,
+        totalPct: null,
+        familiaPct: {},
+      };
     const l = r.linha && !r.linha.pendente ? r.linha : null;
     const comps = r.dados.competencias;
     const ult = comps[comps.length - 1];
@@ -92,6 +98,7 @@ function MetasClientePage() {
       totalPct: l ? l.total.atingimento : null,
       familiaPct,
       baseNewline: l ? baseMetasDaLinha(r.dados.resultado, l) : null,
+      metaPeriodo: metaDoPeriodo(r.dados.resultado, l, r.dados.periodo.rotulo),
       situacaoNewline,
     };
   }, [cliente, newline]);

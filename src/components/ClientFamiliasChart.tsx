@@ -76,6 +76,8 @@ export function ClientFamiliasChart({
   reportId,
   clientName,
   semPerformance = false,
+  codigoErp = null,
+  codigosNewline = null,
 }: {
   repId: string;
   razaoSocial: string;
@@ -86,9 +88,19 @@ export function ClientFamiliasChart({
   clientName?: string;
   /** O cliente não foi localizado em nenhuma versão de Performance (dados do cadastro/legado). */
   semPerformance?: boolean;
+  /** Newline: código ERP do cadastro e códigos do vínculo da linha resolvida (homônimos). */
+  codigoErp?: string | null;
+  codigosNewline?: number[] | null;
 }) {
   // Fonte única: exatamente os mesmos dados derivados usados pelos cards.
-  const { data: bi = null, isLoading } = useClientBI(repId, razaoSocial, versionId);
+  const {
+    data: bi = null,
+    isLoading,
+    error: erroBI,
+  } = useClientBI(repId, razaoSocial, versionId, {
+    codigoErp,
+    codigos: codigosNewline,
+  });
   const [savingOg, setSavingOg] = useState(false);
   const [savedOg, setSavedOg] = useState(false);
   const autoSavedRef = useRef<string | null>(null);
@@ -112,15 +124,17 @@ export function ClientFamiliasChart({
   const semAtingimento =
     chartData.length > 0 && (bi?.familias ?? []).every((f) => f.atingimento_ratio == null);
   const vinculo = vinculoPendenteDaLinha(bi?.observacao);
-  const motivoVazio = semPerformance
-    ? "Cliente não localizado nas versões de Performance do representante."
-    : !bi
-      ? "Sem dados de Performance para este cliente na versão selecionada."
-      : semAtingimento
-        ? vinculo
-          ? `${MOTIVO_CELULA_TEXTO[vinculo]} na versão Newline ativa: ${MOTIVO_CELULA_DETALHE[vinculo].charAt(0).toLowerCase()}${MOTIVO_CELULA_DETALHE[vinculo].slice(1)}`
-          : "A versão de Performance não informa atingimento por família para este cliente."
-        : null;
+  const motivoVazio = erroBI
+    ? `Falha ao carregar a Performance: ${(erroBI as Error).message}`
+    : semPerformance
+      ? "Cliente não localizado nas versões de Performance do representante."
+      : !bi
+        ? "Sem dados de Performance para este cliente na versão selecionada."
+        : semAtingimento
+          ? vinculo
+            ? `${MOTIVO_CELULA_TEXTO[vinculo]} na versão Newline ativa: ${MOTIVO_CELULA_DETALHE[vinculo].charAt(0).toLowerCase()}${MOTIVO_CELULA_DETALHE[vinculo].slice(1)}`
+            : "A versão de Performance não informa atingimento por família para este cliente."
+          : null;
   const exibir = motivoVazio ? [] : chartData;
 
   // Sincroniza automaticamente o print em alta resolução para ser a imagem do card de WhatsApp

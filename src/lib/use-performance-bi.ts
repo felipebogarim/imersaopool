@@ -15,6 +15,8 @@ import {
 } from "./performance-bi-engine";
 import { sortPerformanceVersions } from "./performance-periods";
 import { linhasDaVersaoNewline, versaoNewlineDoBI } from "./performance-newline-cliente";
+import { ehVersaoNewline } from "./performance-newline-adaptador";
+import { linhaDoCliente, type AlvoCliente } from "./performance-newline-metas";
 
 export const PERFORMANCE_BI_KEY = "performance-bi";
 
@@ -83,22 +85,42 @@ export function usePerformanceVersion(repId: string, versionId?: string | null) 
 /** BI do cliente + observação da linha (versões Newline registram ali o vínculo pendente). */
 export type ClientBIComObservacao = ClientBIResult & { observacao: string | null };
 
-export function useClientBI(repId: string, razaoSocial: string, versionId?: string | null) {
+/**
+ * `alvo`: identificação do cliente (código ERP e códigos do vínculo Newline). Numa versão Newline
+ * por período, a linha é localizada pelos códigos e só depois pela razão social única, a mesma regra
+ * do indicador geral; homônimos sem código que os distinga não viram escolha arbitrária. Versões de
+ * planilha (Excel) seguem pela razão social, como antes.
+ */
+export function useClientBI(
+  repId: string,
+  razaoSocial: string,
+  versionId?: string | null,
+  alvo?: Pick<AlvoCliente, "codigoErp" | "codigos"> | null,
+) {
   return useQuery<ClientBIComObservacao | null>({
-    queryKey: [PERFORMANCE_BI_KEY, "client", repId, razaoSocial, versionId ?? "active"],
+    queryKey: [
+      PERFORMANCE_BI_KEY,
+      "client",
+      repId,
+      razaoSocial,
+      versionId ?? "active",
+      alvo?.codigoErp ?? null,
+      alvo?.codigos ?? null,
+    ],
     enabled: !!repId && !!razaoSocial,
     queryFn: async () => {
       const version = await fetchVersion(repId, versionId);
       if (!version) return null;
       const rows = await fetchRows(version.id);
       const target = String(razaoSocial).trim().toUpperCase();
-      const row =
-        rows.find(
-          (r) =>
-            String(r.razao_social ?? "")
-              .trim()
-              .toUpperCase() === target,
-        ) ?? null;
+      const row = ehVersaoNewline(version.id)
+        ? (linhaDoCliente(rows, { ...alvo, razaoSocial })?.linha ?? null)
+        : (rows.find(
+            (r) =>
+              String(r.razao_social ?? "")
+                .trim()
+                .toUpperCase() === target,
+          ) ?? null);
       if (!row) return null;
       return {
         ...calculateClientBI(version, row),

@@ -29,7 +29,6 @@ import {
 export type CarteiraRow = {
   id: string;
   razao_social: string;
-  ordem: number | null;
   categoria: string | null;
   repId: string | null;
   repName: string;
@@ -99,9 +98,7 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
     queryFn: async () => {
       const { data } = await supabase
         .from("rep_performance_rows")
-        .select(
-          "id, upload_id, razao_social, ordem, categoria, total_pct, familia_pct, metas_status",
-        )
+        .select("id, upload_id, razao_social, categoria, total_pct, familia_pct, metas_status")
         .in("upload_id", uploadIds)
         .order("razao_social");
       return data ?? [];
@@ -205,12 +202,11 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
           periodoLabel: upload?.periodo_label ?? null,
           situacao: null as string | null,
         };
-        const ind = nl ? indicadoresNewline(nl, r.razao_social, r.ordem, r.categoria) : base;
+        const ind = nl ? indicadoresNewline(nl, r.razao_social, r.categoria) : base;
 
         return {
           id: r.id,
           razao_social: r.razao_social,
-          ordem: r.ordem,
           repId,
           repName: (repId && repById.get(repId)) || "—",
           ...ind,
@@ -237,13 +233,8 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
 }
 
 /** Indicadores de um cliente Newline no período (vazios, nunca os da versão, sem linha válida). */
-function indicadoresNewline(
-  nl: NewlineDoRep,
-  razaoSocial: string,
-  ordem: number | null,
-  categoriaVersao: string | null,
-) {
-  const r = linhaNewlineDaCarteira(nl, razaoSocial, ordem);
+function indicadoresNewline(nl: NewlineDoRep, razaoSocial: string, categoriaVersao: string | null) {
+  const r = linhaNewlineDaCarteira(nl, razaoSocial);
   const l = r?.linha && !r.linha.pendente ? r.linha : null;
   const familiaPct: Record<string, number | null> = {};
   const metasStatus: Record<string, FarolStatus | null> = {};
@@ -259,6 +250,6 @@ function indicadoresNewline(
     categoria: r?.linha?.categoria ?? categoriaVersao,
     fonte: "newline" as const,
     periodoLabel: r?.dados.periodo.rotulo ?? null,
-    situacao: situacaoNewlineDaCarteira(nl, razaoSocial, ordem),
+    situacao: situacaoNewlineDaCarteira(nl, razaoSocial),
   };
 }

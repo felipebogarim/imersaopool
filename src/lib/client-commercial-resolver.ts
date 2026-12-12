@@ -31,6 +31,12 @@ export interface ResolvedClientCommercialData {
   versionId?: string | null;
   /** Sem atingimento geral: o motivo (vínculo pendente, sem meta, falha de consulta…). */
   pendencia?: string | null;
+  /**
+   * Newline: identificação da linha resolvida (código ERP do cadastro e códigos do vínculo). O
+   * gráfico por família localiza a mesma linha por eles, não só pela razão social (homônimos).
+   */
+  codigoErp?: string | null;
+  codigosNewline?: number[] | null;
 }
 
 export function normalizeCommercialName(text?: string | null): string {
@@ -163,6 +169,8 @@ export async function resolveClientCommercialData(
           })),
         source: "newline_periodo",
         versionId: nl.versao.id,
+        codigoErp: (clientInfo as { codigo_erp?: string | null }).codigo_erp ?? null,
+        codigosNewline: nl.linha ? [...nl.linha.cod_clientes] : null,
         pendencia: ating === null && nl.situacao.tipo !== "ok" ? nl.situacao.texto : null,
       };
     }

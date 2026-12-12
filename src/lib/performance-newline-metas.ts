@@ -17,8 +17,17 @@ export interface AlvoCliente {
   codigoErp?: string | number | null;
   razaoSocial?: string | null;
   nomeFantasia?: string | null;
-  /** Ordem da linha na versão (desempata homônimos: as linhas da planilha-base mantêm a ordem). */
-  ordem?: number | null;
+  /**
+   * Códigos de cliente Newline já resolvidos (a composição do agrupamento confirmado da linha):
+   * levam à mesma linha mesmo quando outra tem a mesma razão social.
+   */
+  codigos?: readonly number[] | null;
+}
+
+/** O mínimo que identifica uma linha: a razão social e os códigos Newline do vínculo. */
+export interface LinhaIdentificavel {
+  razao_social: string;
+  cod_clientes?: readonly number[] | null;
 }
 
 export type CriterioCasamento = "codigo" | "razao_social" | "nome";
@@ -40,18 +49,23 @@ const codigoNumerico = (c: AlvoCliente["codigoErp"]) => {
 };
 
 /**
- * Linha do cliente no resultado do período. Pelo código ERP primeiro (o vínculo comercial: num
+ * Linha do cliente no resultado do período. Pelos códigos Newline primeiro (o vínculo comercial: num
  * agrupamento confirmado, qualquer código do grupo leva à linha do consolidador); depois pela razão
  * social exata (a mesma chave das metas, upper(btrim)); por fim pelo nome normalizado. Só aceita
- * um resultado único: dois candidatos não viram escolha arbitrária.
+ * um resultado único: homônimos sem código que os distinga ficam ambíguos (`homonimas`), nunca uma
+ * escolha pela posição da linha.
  */
-export function linhaDoCliente(
-  linhas: readonly LinhaPeriodo[],
+export function casarCliente<T extends LinhaIdentificavel>(
+  linhas: readonly T[],
   alvo: AlvoCliente,
-): { linha: LinhaPeriodo; criterio: CriterioCasamento } | null {
-  const cod = codigoNumerico(alvo.codigoErp);
-  if (cod !== null) {
-    const porCodigo = linhas.filter((l) => (l.cod_clientes ?? []).includes(cod));
+): { linha: T; criterio: CriterioCasamento } | { linha: null; homonimas: number } | null {
+  const cods = new Set<number>(
+    [codigoNumerico(alvo.codigoErp), ...(alvo.codigos ?? [])].filter(
+      (c): c is number => c !== null && Number.isInteger(c) && c > 0,
+    ),
+  );
+  if (cods.size) {
+    const porCodigo = linhas.filter((l) => (l.cod_clientes ?? []).some((c) => cods.has(c)));
     if (porCodigo.length === 1) return { linha: porCodigo[0], criterio: "codigo" };
   }
   const chave = String(alvo.razaoSocial ?? "")
@@ -60,17 +74,23 @@ export function linhaDoCliente(
   if (chave) {
     const exatas = linhas.filter((l) => l.razao_social.trim().toUpperCase() === chave);
     if (exatas.length === 1) return { linha: exatas[0], criterio: "razao_social" };
-    const mesmaOrdem = exatas.filter((l) => alvo.ordem != null && l.ordem === alvo.ordem);
-    if (exatas.length > 1 && mesmaOrdem.length === 1)
-      return { linha: mesmaOrdem[0], criterio: "razao_social" };
-    if (exatas.length > 1) return null;
+    if (exatas.length > 1) return { linha: null, homonimas: exatas.length };
   }
   const nomes = [alvo.razaoSocial, alvo.nomeFantasia].map(normalizar).filter((n) => n.length >= 3);
   if (nomes.length) {
     const porNome = linhas.filter((l) => nomes.includes(normalizar(l.razao_social)));
     if (porNome.length === 1) return { linha: porNome[0], criterio: "nome" };
+    if (porNome.length > 1) return { linha: null, homonimas: porNome.length };
   }
   return null;
+}
+
+export function linhaDoCliente<T extends LinhaIdentificavel>(
+  linhas: readonly T[],
+  alvo: AlvoCliente,
+): { linha: T; criterio: CriterioCasamento } | null {
+  const r = casarCliente(linhas, alvo);
+  return r && r.linha ? (r as { linha: T; criterio: CriterioCasamento }) : null;
 }
 
 export type SituacaoCliente =
@@ -78,7 +98,8 @@ export type SituacaoCliente =
   | { tipo: "pendente"; texto: string }
   | { tipo: "sem_meta"; texto: string }
   | { tipo: "sem_faturamento"; texto: string }
-  | { tipo: "fora_da_carteira"; texto: string };
+  | { tipo: "fora_da_carteira"; texto: string }
+  | { tipo: "ambiguo"; texto: string };
 
 /**
  * Por que o cliente tem (ou não) atingimento no período. Separa vínculo pendente, ausência legítima
@@ -87,7 +108,13 @@ export type SituacaoCliente =
 export function situacaoDoCliente(
   linha: LinhaPeriodo | null,
   rotuloPeriodo: string,
+  homonimas = 0,
 ): SituacaoCliente {
+  if (!linha && homonimas > 1)
+    return {
+      tipo: "ambiguo",
+      texto: `Identificação ambígua: ${homonimas} linhas com esta razão social na Performance Newline (${rotuloPeriodo}) e nenhum código de cliente que as distinga`,
+    };
   if (!linha)
     return {
       tipo: "fora_da_carteira",
@@ -106,6 +133,37 @@ export function situacaoDoCliente(
   if (linha.total.realizado <= 0)
     return { tipo: "sem_faturamento", texto: `Sem faturamento em ${rotuloPeriodo}` };
   return { tipo: "ok" };
+}
+
+/**
+ * Gauge da página de Metas: a mesma meta e o mesmo realizado do período da Performance (Σ do
+ * período ÷ nº de meses, só o realizado das famílias com meta válida), com o atingimento do motor.
+ * Valores null quando sigilosos (o atingimento continua). null: pendente ou sem meta no período.
+ */
+export interface MetaDoPeriodo {
+  rotulo: string;
+  meses: number;
+  metaMensal: number | null;
+  realizadoMensal: number | null;
+  atingimento: number;
+}
+
+export function metaDoPeriodo(
+  res: Pick<ResultadoPeriodo, "competencias"> & { sigiloso?: boolean },
+  linha: LinhaPeriodo | null,
+  rotulo: string,
+): MetaDoPeriodo | null {
+  if (!linha || linha.pendente || linha.total.atingimento === null) return null;
+  const n = res.competencias.length;
+  if (n === 0 || linha.total.meta === null) return null;
+  const valor = (v: number) => (res.sigiloso ? null : Math.round((v / n) * 100) / 100);
+  return {
+    rotulo,
+    meses: n,
+    metaMensal: valor(linha.total.meta),
+    realizadoMensal: valor(linha.total.realizado_com_meta),
+    atingimento: linha.total.atingimento,
+  };
 }
 
 /** Base no formato de performance_goal_state.base (o que Metas já consome). */

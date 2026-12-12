@@ -4,13 +4,13 @@
 import { useQuery } from "@tanstack/react-query";
 import {
   carregarPeriodoNewline,
-  fonteDoRepresentante,
+  fonteVerificada,
   type DadosPeriodo,
 } from "@/lib/performance-newline-cliente";
 import { lerPeriodo, mesAtualISO } from "@/lib/performance-newline-selecao";
 import {
   baseMetasDosPeriodos,
-  linhaDoCliente,
+  casarCliente,
   periodosDosMeses,
   situacaoDoCliente,
   type BaseMetasNewline,
@@ -28,19 +28,27 @@ export type NewlineDoRep =
  */
 export function useNewlineDosReps(repIds: readonly string[], meses?: readonly string[] | null) {
   const ids = [...new Set(repIds)].sort();
+  // O período de cada representante entra na chave: trocar o período na Performance recalcula.
+  const periodosDaPerformance = meses
+    ? "meses-escolhidos"
+    : ids.map((id) => {
+        const p = lerPeriodo(id);
+        return `${p.tipo}:${p.inicio}:${p.fim}`;
+      });
   return useQuery({
-    queryKey: ["performance-metas", "newline", ids, meses ?? "periodo-performance"],
+    queryKey: ["performance-metas", "newline", ids, meses ?? periodosDaPerformance],
     enabled: ids.length > 0,
     queryFn: async () => {
       const out = new Map<string, NewlineDoRep>();
       await Promise.all(
         ids.map(async (repId) => {
-          const f = await fonteDoRepresentante(repId);
-          if (!f || f.fonte !== "newline") return;
           const periodos: Periodo[] = meses
             ? periodosDosMeses(meses, mesAtualISO())
             : [lerPeriodo(repId)];
           try {
+            // Falha ao verificar a fonte vira erro visível, nunca a versão da planilha em silêncio.
+            const f = await fonteVerificada(repId);
+            if (!f || f.fonte !== "newline") return;
             const dados = await Promise.all(periodos.map((p) => carregarPeriodoNewline(repId, p)));
             if (dados.some((d) => !d)) return; // o servidor indicou fonte manual
             const ds = dados as DadosPeriodo[];
@@ -59,30 +67,33 @@ export function useNewlineDosReps(repIds: readonly string[], meses?: readonly st
   });
 }
 
-/** Linha do cliente no período único do representante (carteira e página individual). */
+/**
+ * Linha do cliente no período único do representante (carteira e página individual). A linha da
+ * versão só tem a razão social: homônimos ficam ambíguos (`homonimas`), sem escolha pela posição.
+ */
 export function linhaNewlineDaCarteira(
   nl: NewlineDoRep | undefined,
   razaoSocial: string,
-  ordem?: number | null,
-): { linha: LinhaPeriodo | null; dados: DadosPeriodo } | null {
+): { linha: LinhaPeriodo | null; dados: DadosPeriodo; homonimas: number } | null {
   if (!nl || "erro" in nl || nl.dados.length !== 1) return null;
   const d = nl.dados[0];
+  const r = casarCliente(d.resultado.linhas, { razaoSocial });
   return {
-    linha: linhaDoCliente(d.resultado.linhas, { razaoSocial, ordem })?.linha ?? null,
+    linha: r?.linha ?? null,
     dados: d,
+    homonimas: r && !r.linha ? r.homonimas : 0,
   };
 }
 
 export function situacaoNewlineDaCarteira(
   nl: NewlineDoRep | undefined,
   razaoSocial: string,
-  ordem?: number | null,
 ): string | null {
   if (!nl) return null;
   if ("erro" in nl) return `Falha ao consultar a Performance Newline: ${nl.erro}`;
-  const r = linhaNewlineDaCarteira(nl, razaoSocial, ordem);
+  const r = linhaNewlineDaCarteira(nl, razaoSocial);
   if (!r) return null;
-  const s = situacaoDoCliente(r.linha, r.dados.periodo.rotulo);
+  const s = situacaoDoCliente(r.linha, r.dados.periodo.rotulo, r.homonimas);
   return s.tipo === "ok" ? null : s.texto;
 }
 
@@ -97,7 +108,6 @@ export function aplicarNewlineNoBiMetas(
     id: string;
     repId: string | null;
     razao_social: string;
-    ordem?: number | null;
   }[],
   porRep: Map<string, NewlineDoRep> | undefined,
   nMeses: number,
@@ -113,7 +123,7 @@ export function aplicarNewlineNoBiMetas(
         ? null
         : baseMetasDosPeriodos(
             nl.dados.map((d) => d.resultado),
-            { razaoSocial: c.razao_social, ordem: c.ordem },
+            { razaoSocial: c.razao_social },
             nMeses,
           );
     return {
