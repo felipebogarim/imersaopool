@@ -281,10 +281,34 @@ export async function carregarCarteira(scope: BrainScope, jwt: string): Promise<
     }
   }
 
+  const fontesNewline = await representantesNewline(repIds);
   const clientes = montarCarteira({
-    uploads: vigentes, linhas, valores, representantes,
-    representantesNewline: await representantesNewline(repIds),
+    uploads: vigentes, linhas, valores, representantes, representantesNewline: fontesNewline,
   });
+  if (fontesNewline.size) {
+    const admin = await adminClient();
+    const { indicesNewlineDoUpload } = await import("../newline-consumidor.server");
+    for (const u of vigentes) {
+      if (!u.representative_id || !fontesNewline.has(u.representative_id) || !u.periodo_inicio || !u.periodo_fim) continue;
+      const { data: rep, error } = await admin.from("representatives").select("company_id")
+        .eq("id", u.representative_id).maybeSingle();
+      if (error || !rep?.company_id || (scope.kind === "gestao" && rep.company_id !== scope.companyId)) continue;
+      try {
+        const { clientes: oficiais } = await indicesNewlineDoUpload(
+          rep.company_id, u.representative_id, u.id, u.periodo_inicio, u.periodo_fim,
+        );
+        for (const c of clientes) {
+          if (c.representanteId !== u.representative_id) continue;
+          const oficial = oficiais.get(c.id);
+          if (!oficial) continue;
+          c.atingimento = oficial.total;
+          c.atingimentoPortfolio = oficial.familias;
+        }
+      } catch {
+        // Mantém os clientes e as metas acessíveis sem inferir a Performance indisponível.
+      }
+    }
+  }
   return { clientes, metas, db };
 }
 

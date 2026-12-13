@@ -544,6 +544,8 @@ export async function loadRepMetasDetailExtras(
   categoria: string | null;
   familia_pct: Record<string, unknown> | null;
   fonteNewline: boolean;
+  atingimentoNewline: RepGoalsView["atingimento"] | null;
+  situacaoNewline: string | null;
   performance_period: {
     label: string | null;
     inicio: string | null;
@@ -554,7 +556,7 @@ export async function loadRepMetasDetailExtras(
   const { data: row, error } = await admin
     .from("rep_performance_rows")
     .select(
-      "razao_social, categoria, familia_pct, rep_performance_uploads!inner(representative_id, periodo_label, periodo_inicio, periodo_fim)",
+      "company_id, upload_id, razao_social, categoria, familia_pct, rep_performance_uploads!inner(representative_id, periodo_label, periodo_inicio, periodo_fim)",
     )
     .eq("id", rowId)
     .eq("rep_performance_uploads.representative_id", repId)
@@ -578,8 +580,28 @@ export async function loadRepMetasDetailExtras(
   }
 
   const fonteNewline = (await representantesNewline([repId])).has(repId);
+  let atingimentoNewline: RepGoalsView["atingimento"] | null = null;
+  let situacaoNewline: string | null = null;
+  if (fonteNewline) {
+    try {
+      if (!upload?.periodo_inicio || !upload?.periodo_fim) throw new Error("Período indisponível.");
+      const { indicesNewlineDoUpload } = await import("./newline-consumidor.server");
+      const { clientes } = await indicesNewlineDoUpload(
+        row.company_id, repId, row.upload_id, upload.periodo_inicio, upload.periodo_fim,
+      );
+      const cliente = clientes.get(rowId);
+      if (!cliente) throw new Error("Vínculo Newline indisponível para este cliente.");
+      atingimentoNewline = Object.fromEntries(Object.entries(cliente.familias)
+        .filter(([, ratio]) => ratio !== null).map(([familia, ratio]) => [familia, { ratio, fonte: "realizado" }]));
+    } catch (e) {
+      situacaoNewline = e instanceof Error && /^(Aguardando certificação|Divergente|Indisponível) ·/.test(e.message)
+        ? e.message : "Consulta oficial Newline indisponível para este cliente.";
+    }
+  }
   return {
     fonteNewline,
+    atingimentoNewline,
+    situacaoNewline,
     cliente: String(row.razao_social ?? "").trim(),
     categoria: row.categoria ?? null,
     familia_pct: fonteNewline ? null : (row.familia_pct as Record<string, unknown>) ?? null,

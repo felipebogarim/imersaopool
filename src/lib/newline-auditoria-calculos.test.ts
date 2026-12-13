@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { competenciasBloqueadas, type ExecucaoFinanceira } from "./newline-integridade-periodo";
+import { estadosDasCompetencias, type ExecucaoFinanceira } from "./newline-integridade-periodo";
 import { centavosNewline, saldoDaMeta, somaNewline } from "./newline-valores";
 import { agregadosParalelos } from "./performance-newline-dados";
 import { realizadoBase } from "./performance-metas";
@@ -16,6 +16,9 @@ const sucesso: ExecucaoFinanceira = {
     { mes: "2026-12", representantes_conciliados: [4939, 4623] },
   ] },
 };
+
+const competenciasBloqueadas = (...args: Parameters<typeof estadosDasCompetencias>) =>
+  estadosDasCompetencias(...args).filter((x) => x.estado !== "conciliado").map((x) => x.data);
 
 describe("integridade dos cálculos Newline", () => {
   it("soma centavos com devolução e rejeita respostas financeiras inválidas", async () => {
@@ -65,6 +68,14 @@ describe("integridade dos cálculos Newline", () => {
     expect(competenciasBloqueadas([nov], 100, [sucesso])).toEqual([nov]);
     expect(competenciasBloqueadas([nov], 4939, [{ ...sucesso, status: "executando" }, sucesso])).toEqual([nov]);
     expect(competenciasBloqueadas([nov], 4939, [{ ...sucesso, tipo: "homologacao" }])).toEqual([nov]);
+  });
+
+  it("distingue ausência de evidência, falha e divergência", () => {
+    expect(estadosDasCompetencias([nov], 4939, [])).toEqual([{ data: nov, estado: "aguardando_certificacao" }]);
+    expect(estadosDasCompetencias([nov], 4939, [{ ...sucesso, status: "erro" }])[0].estado).toBe("indisponivel");
+    expect(estadosDasCompetencias([nov], 4939, [{
+      ...sucesso, status: "parcial", resultado: { divergencias: [{ mes: "2026-11", div: [{ rep: 4939 }] }] },
+    }])[0].estado).toBe("divergente");
   });
 
   it.each([[2999.99, null], [3000, "Silver"], [5999.99, "Silver"], [6000, "Gold"], [19999.99, "Gold"], [20000, "Black"]] as const)(

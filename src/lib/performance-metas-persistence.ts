@@ -260,6 +260,7 @@ export type RepGoalsView = Omit<GoalsState, "base" | "ai_suggestions" | "agendad
   /** Categoria do cliente (Black, Gold, Silver). */
   categoria?: string | null;
   fonteNewline?: boolean;
+  situacaoNewline?: string | null;
   /** Período da Performance usada para calcular o atingimento. */
   performance_period?: {
     label: string | null;

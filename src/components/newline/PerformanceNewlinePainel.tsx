@@ -66,6 +66,7 @@ export function PerformanceNewlinePainel({
     if (q.dataUpdatedAt) qc.invalidateQueries({ queryKey: [PERFORMANCE_BI_KEY] });
   }, [qc, q.dataUpdatedAt]);
   const d = q.data ?? null;
+  const exibindoConsultaAnterior = !!d && (q.isError || q.isPlaceholderData);
   const r = d?.resultado;
   const saldo = r ? saldoDaMeta(r.totais.total.meta, r.totais.total.realizado_com_meta) : null;
   const sigiloso = !equipe || !!(r as { sigiloso?: boolean } | undefined)?.sigiloso;
@@ -81,7 +82,7 @@ export function PerformanceNewlinePainel({
   }, [r, busca]);
 
   function exportar(tipo: "excel" | "relatorio") {
-    if (!d) return;
+    if (!d || exibindoConsultaAnterior) return;
     const calc = d as unknown as PeriodoCalculado;
     const { rows, rowsRelatorio, totals, atingimento } = linhasExportacao(calc);
     const nome = `performance-${repNome || "rep"}-${d.periodo.rotulo}`;
@@ -132,10 +133,10 @@ export function PerformanceNewlinePainel({
           </div>
         )}
         <div className="flex gap-2">
-          <Button size="sm" variant="outline" onClick={() => exportar("relatorio")} disabled={!d}>
+          <Button size="sm" variant="outline" onClick={() => exportar("relatorio")} disabled={!d || exibindoConsultaAnterior}>
             <FileText className="h-4 w-4 mr-1" /> Relatório
           </Button>
-          <Button size="sm" variant="outline" onClick={() => exportar("excel")} disabled={!d}>
+          <Button size="sm" variant="outline" onClick={() => exportar("excel")} disabled={!d || exibindoConsultaAnterior}>
             <FileDown className="h-4 w-4 mr-1" /> Excel
           </Button>
         </div>
@@ -157,6 +158,12 @@ export function PerformanceNewlinePainel({
         <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm">
           Não foi possível calcular a Performance: {(q.error as Error).message}
         </div>
+      )}
+      {exibindoConsultaAnterior && d && (
+        <p role="status" className="rounded-lg border px-4 py-3 text-sm">
+          Última consulta conciliada exibida · Newline · {d.periodo.rotulo} ·
+          {" "}dados atualizados em {dataHora(d.ultimaAtualizacao)}.
+        </p>
       )}
       {divergente && (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm flex gap-2">

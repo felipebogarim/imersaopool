@@ -515,7 +515,7 @@ async function repCall(
   const baseView = repView(res.state, extras.categoria, extras.familia_pct, extras.fonteNewline);
   return {
     available: true,
-    view: { ...baseView, review, ...extras },
+    view: { ...baseView, review, ...extras, atingimento: extras.atingimentoNewline ?? baseView.atingimento },
   };
 }
 
