@@ -243,3 +243,74 @@ export function apuracaoDaLinhaNewline(
     ressalva: "Faturamento oficial conciliado; certificação histórica ainda não implantada",
   };
 }
+
+// ------------------------------- Prévia e registro -------------------------------
+
+export interface PreviaCategoria {
+  decisao: DecisaoCategoria;
+  /** Pode ser registrada como revisão oficial (nunca quando bloqueada). */
+  registravel: boolean;
+  /** Abaixo do piso Silver com faturamento certificado: só por decisão administrativa formal. */
+  exigeDecisaoAdministrativa: boolean;
+  /** Assinatura dos fatos da prévia: o registro recalcula e só grava se for idêntica. */
+  assinatura: string;
+}
+
+export function assinaturaDecisao(d: DecisaoCategoria): string {
+  return JSON.stringify([
+    d.tipo,
+    d.ano,
+    d.resultado,
+    d.motivo,
+    d.categoriaAnterior,
+    d.categoriaNova,
+    d.vigenteDesde,
+    d.periodo.inicio,
+    d.periodo.fim,
+    Math.round(d.faturamento * 100),
+  ]);
+}
+
+export function previaDaDecisao(d: DecisaoCategoria): PreviaCategoria {
+  return {
+    decisao: d,
+    registravel: d.resultado !== "bloqueada",
+    exigeDecisaoAdministrativa: d.resultado === "bloqueada" && d.motivo === "abaixo_do_piso_silver",
+    assinatura: assinaturaDecisao(d),
+  };
+}
+
+/** Competências fechadas (anteriores ao mês corrente): só elas contam como apuradas. */
+export function competenciasFechadas(competencias: readonly string[], mesAtual: string): string[] {
+  return competencias.filter((c) => c < mesAtual);
+}
+
+export interface RegistroDecisao {
+  id: string;
+  categoria_anterior: CategoriaNome | null;
+  categoria_nova: CategoriaNome;
+  tipo_revisao: TipoRevisao | "manual";
+  resultado: ResultadoRevisao | "ajuste" | "reversao";
+  vigente_desde: string;
+  revoga_decisao: string | null;
+  decidido_em: string;
+}
+
+/**
+ * Reversão: só a última decisão do cliente, e só se ninguém a reverteu ainda. Restaura a categoria
+ * anterior a ela (nova linha no histórico; nada é apagado).
+ */
+export function reversaoPermitida(
+  historico: readonly RegistroDecisao[],
+  decisaoId: string,
+): { ok: true; restaura: CategoriaNome } | { ok: false; motivo: string } {
+  const ordenado = [...historico].sort((a, b) => (a.decidido_em < b.decidido_em ? 1 : -1));
+  const ultima = ordenado[0];
+  if (!ultima || ultima.id !== decisaoId)
+    return { ok: false, motivo: "Só a decisão mais recente pode ser revertida" };
+  if (ultima.resultado === "reversao")
+    return { ok: false, motivo: "Esta decisão já é uma reversão; registre nova revisão" };
+  if (!ultima.categoria_anterior)
+    return { ok: false, motivo: "Decisão sem categoria anterior registrada" };
+  return { ok: true, restaura: ultima.categoria_anterior };
+}

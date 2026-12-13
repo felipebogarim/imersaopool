@@ -55,6 +55,7 @@ import { extractTradeName } from "@/lib/executive-report/trade-name";
 import { resolveClientCommercialData } from "@/lib/client-commercial-resolver";
 import { useVersaoDosPeriodos } from "@/lib/performance-newline-selecao";
 import { PeriodoAnaliseNewline } from "@/components/newline/PeriodoAnaliseNewline";
+import { useCategoriaOficial } from "@/components/performance-metas/use-categoria-oficial";
 
 import {
   createExecutiveReport,
@@ -360,6 +361,9 @@ function RelatorioExecutivoPage() {
     },
   });
 
+  // Categoria oficial do histórico formal (quando implantado), independente do período.
+  const categoriaOficial = useCategoriaOficial(commercial?.clientId);
+
   // Leitura executiva = síntese estratégica na íntegra do relatório de imersão.
   const fullReading = useMemo(
     () => buildExecutiveReadingFromImmersion(parent?.structured_data),
@@ -412,10 +416,10 @@ function RelatorioExecutivoPage() {
         attainment,
         category: manual.has("category")
           ? base.client.category || null
-          : commercial?.categoria || base.client.category || null,
+          : categoriaOficial || commercial?.categoria || base.client.category || null,
       },
     };
-  }, [data, closed, commercial, fullReading, activeCompanyName, parent]);
+  }, [data, closed, commercial, categoriaOficial, fullReading, activeCompanyName, parent]);
 
   const { data: emailLogs = [] } = useQuery({
     queryKey: ["exec-email-logs", data?.id, historyOpen],

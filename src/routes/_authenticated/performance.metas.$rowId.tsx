@@ -5,6 +5,8 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/AppShell";
 import { PeriodoAnaliseNewline } from "@/components/newline/PeriodoAnaliseNewline";
+import { CategoriaDecisaoPainel } from "@/components/performance-metas/CategoriaDecisaoPainel";
+import { categoriaOficialFn, clienteOficialDaLinhaFn } from "@/lib/categoria-oficial.functions";
 import { MetasPainel, type MetasClienteInfo } from "@/components/performance-metas/MetasPainel";
 import { useMetasViewer } from "@/components/performance-metas/use-metas-viewer";
 import { getMetasGoals } from "@/lib/performance-metas.functions";
@@ -74,6 +76,19 @@ function MetasClientePage() {
     cliente?.repId ?? null,
     cliente?.razaoSocial ?? null,
   );
+  // Categoria oficial e vigência pelo cadastro do consolidador da linha (códigos Newline do vínculo,
+  // nunca o nome). Sem linha Newline (Excel): a categoria da versão, sem vigência registrada.
+  const nlRep = cliente?.repId ? newline?.get(cliente.repId) : undefined;
+  const codigosLinha =
+    (cliente && linhaNewlineDaCarteira(nlRep, cliente.razaoSocial)?.linha?.cod_clientes) || [];
+  const { data: oficial } = useQuery({
+    queryKey: ["categoria-oficial", "metas", codigosLinha.join(",")],
+    enabled: codigosLinha.length > 0,
+    queryFn: async () => {
+      const c = await clienteOficialDaLinhaFn({ data: { codigos: codigosLinha } });
+      return c ? categoriaOficialFn({ data: { clientId: c.clientIdOficial } }) : null;
+    },
+  });
   const clienteEfetivo = useMemo((): MetasClienteInfo | null => {
     if (!cliente) return null;
     const nl = cliente.repId ? newline?.get(cliente.repId) : undefined;
@@ -112,6 +127,17 @@ function MetasClientePage() {
       situacaoNewline,
     };
   }, [cliente, newline, apuracaoCategoria]);
+  const clienteComCategoria = useMemo((): MetasClienteInfo | null => {
+    const c = clienteEfetivo ?? cliente ?? null;
+    if (!c || !oficial) return c;
+    // Com histórico implantado, a categoria oficial vem dele; vigência só com decisão formal.
+    return {
+      ...c,
+      categoria:
+        oficial.historico === "disponivel" ? (oficial.categoria ?? c.categoria) : c.categoria,
+      categoriaVigenteDesde: oficial.vigenteDesde,
+    };
+  }, [clienteEfetivo, cliente, oficial]);
 
   const isGestor = viewer.role === "gestor";
   // Metas gravadas (gestão). Funções ausentes no banco → { available: false } (tela avisa).
@@ -164,12 +190,15 @@ function MetasClientePage() {
           <MetasPainel
             rowId={rowId}
             persisted={persisted ?? { available: false }}
-            cliente={clienteEfetivo ?? cliente}
+            cliente={clienteComCategoria ?? cliente}
             role={role}
             canPreview={isGestor}
             previewRep={previewRep}
             onPreviewChange={setPreviewRep}
           />
+        )}
+        {isGestor && !previewRep && oficial?.clientIdOficial && (
+          <CategoriaDecisaoPainel clientId={oficial.clientIdOficial} />
         )}
       </div>
     </div>

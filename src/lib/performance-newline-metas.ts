@@ -252,3 +252,39 @@ export function baseMetasDosPeriodos(
   );
   return { media, realizado: {}, familia_pct: {}, metas: {} };
 }
+
+/**
+ * Portal do representante (Newline): atingimento por família da linha do cliente no período
+ * escolhido, só como razão (o resultado que o representante recebe já vem sem valores em R$).
+ * Linha pendente ou ausente: nenhum atingimento (o portal mostra a situação, não a planilha).
+ */
+export function atingimentoNewlineParaPortal(
+  linha: Pick<LinhaPeriodo, "pendente" | "familias"> | null,
+): Record<string, { ratio: number; fonte: "realizado" }> {
+  const out: Record<string, { ratio: number; fonte: "realizado" }> = {};
+  if (!linha || linha.pendente) return out;
+  for (const [f, c] of Object.entries(linha.familias))
+    if (c.atingimento !== null) out[f] = { ratio: c.atingimento, fonte: "realizado" };
+  return out;
+}
+
+/**
+ * BI do portal (Newline): troca o atingimento de cada fato (cliente × família) pelo do motor no
+ * período escolhido, localizando a linha pela razão social (homônimos ficam sem atingimento, nunca
+ * pela posição). Metas oficiais não mudam; nenhum valor em R$ do faturamento entra.
+ */
+export function aplicarNewlineNosFatosDoPortal<
+  F extends { cliente: string; familia: string; atingimento: number | null; fonte: unknown },
+>(facts: readonly F[], linhas: readonly LinhaPeriodo[]): F[] {
+  const cache = new Map<string, Record<string, { ratio: number; fonte: "realizado" }>>();
+  return facts.map((f) => {
+    let at = cache.get(f.cliente);
+    if (!at) {
+      const r = casarCliente(linhas, { razaoSocial: f.cliente });
+      at = atingimentoNewlineParaPortal(r && r.linha ? r.linha : null);
+      cache.set(f.cliente, at);
+    }
+    const a = at[f.familia];
+    return { ...f, atingimento: a ? a.ratio : null, fonte: a ? "realizado" : null };
+  });
+}

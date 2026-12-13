@@ -3,6 +3,10 @@
 
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useRepPortalData } from "@/components/rep-portal/RepPortalChrome";
+import { PeriodoAnaliseNewline } from "@/components/newline/PeriodoAnaliseNewline";
+import { aplicarNewlineNosFatosDoPortal } from "@/lib/performance-newline-metas";
+import { useNewlineDosReps } from "./use-metas-newline";
 import { useServerFn } from "@tanstack/react-start";
 import { Loader2, X } from "lucide-react";
 import {
@@ -56,7 +60,18 @@ export function RepMetasBiPanel() {
   const [matrixDim, setMatrixDim] = useState<BreakdownDim>("cliente");
   const [metric, setMetric] = useState<MatrixMetric>("meta");
 
-  const allFacts = useMemo(() => buildRepMetasBiFacts(data?.facts ?? []), [data?.facts]);
+  // Representante Newline: atingimento do motor oficial no período escolhido (só percentuais).
+  const repId = useRepPortalData().data?.rep.id ?? null;
+  const { data: nlMap } = useNewlineDosReps(repId ? [repId] : []);
+  const nl = repId ? nlMap?.get(repId) : undefined;
+  const factsFonte = useMemo(() => {
+    const base = data?.facts ?? [];
+    if (!nl) return base;
+    if ("erro" in nl || nl.dados.length !== 1)
+      return base.map((f) => ({ ...f, atingimento: null, fonte: null }));
+    return aplicarNewlineNosFatosDoPortal(base, nl.dados[0].resultado.linhas);
+  }, [data?.facts, nl]);
+  const allFacts = useMemo(() => buildRepMetasBiFacts(factsFonte), [factsFonte]);
   const facts = useMemo(() => applyMetasBiFilters(allFacts, filters), [allFacts, filters]);
   const total = useMemo(() => totalMetasBi(facts), [facts]);
   const porFamilia = useMemo(() => aggregateMetasBi(facts, "familia"), [facts]);
@@ -106,6 +121,12 @@ export function RepMetasBiPanel() {
         <p className="text-sm text-muted-foreground">
           Visão consolidada das metas oficiais e do atingimento dos seus clientes.
         </p>
+        <PeriodoAnaliseNewline repId={repId} className="mt-3" />
+        {nl && "erro" in nl && (
+          <p className="mt-2 text-xs text-rose-600">
+            Falha ao consultar a Performance Newline: {nl.erro}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-background p-3 shadow-sm">

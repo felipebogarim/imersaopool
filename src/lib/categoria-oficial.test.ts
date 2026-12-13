@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   avaliarRevisaoCategoria,
   apuracaoDaLinhaNewline,
+  competenciasFechadas,
+  previaDaDecisao,
+  reversaoPermitida,
   distanciaAoPiso,
   janelaApuradaAte,
   janelaRevisao,
@@ -182,5 +185,65 @@ describe("apuração real para a faixa de categoria", () => {
     expect(apuracaoDaLinhaNewline({ ...d, resultado: { sigiloso: true } }, l).valor).toBeNull();
     expect(apuracaoDaLinhaNewline(d, { ...l, pendente: true }).fonte).toBe("indisponivel");
     expect(apuracaoDaLinhaNewline(d, null).valor).toBeNull();
+  });
+});
+
+describe("prévia, registro e reversão", () => {
+  it("prévia bloqueada não é registrável; abaixo de Silver pede decisão administrativa", () => {
+    const bloq = previaDaDecisao(
+      avaliarRevisaoCategoria({
+        tipo: "anual",
+        ano: 2026,
+        categoriaVigente: "Gold",
+        faturamento: fat(100, 12),
+      }),
+    );
+    expect(bloq).toMatchObject({ registravel: false, exigeDecisaoAdministrativa: true });
+    const ok = previaDaDecisao(
+      avaliarRevisaoCategoria({
+        tipo: "anual",
+        ano: 2026,
+        categoriaVigente: "Gold",
+        faturamento: fat(300000, 12),
+      }),
+    );
+    expect(ok.registravel).toBe(true);
+    // assinatura muda se o faturamento recalculado mudar (registro recusa prévia desatualizada)
+    const outro = previaDaDecisao({ ...ok.decisao, faturamento: 300000.01 });
+    expect(outro.assinatura).not.toBe(ok.assinatura);
+  });
+
+  it("competências fechadas: o mês corrente nunca conta como apurado", () => {
+    expect(competenciasFechadas(meses(12), "2026-12-01")).toHaveLength(11);
+  });
+
+  it("reversão: só a última, nunca reversão de reversão, restaura a anterior", () => {
+    const h = [
+      {
+        id: "d1",
+        categoria_anterior: "Gold" as const,
+        categoria_nova: "Black" as const,
+        tipo_revisao: "anual" as const,
+        resultado: "promovida" as const,
+        vigente_desde: "2027-01-01",
+        revoga_decisao: null,
+        decidido_em: "2027-01-02T10:00:00Z",
+      },
+    ];
+    expect(reversaoPermitida(h, "d1")).toEqual({ ok: true, restaura: "Gold" });
+    const h2 = [
+      ...h,
+      {
+        ...h[0],
+        id: "d2",
+        resultado: "reversao" as const,
+        categoria_anterior: "Black" as const,
+        categoria_nova: "Gold" as const,
+        revoga_decisao: "d1",
+        decidido_em: "2027-01-03T10:00:00Z",
+      },
+    ];
+    expect(reversaoPermitida(h2, "d1").ok).toBe(false);
+    expect(reversaoPermitida(h2, "d2").ok).toBe(false);
   });
 });

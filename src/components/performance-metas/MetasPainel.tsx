@@ -123,6 +123,8 @@ export type MetasClienteInfo = {
    * fechadas), independente do período de análise. undefined/null: indisponível (fluxo Excel).
    */
   apuracaoCategoria?: ApuracaoCategoria | null;
+  /** Início da vigência da categoria oficial (histórico formal); null: não registrada. */
+  categoriaVigenteDesde?: string | null;
 };
 
 /** Competência "infinita": hidrata com a última versão gravada de cada portfólio. */
@@ -530,6 +532,7 @@ export function MetasPainel({
           <div className="lg:col-span-8 flex flex-col h-full">
             <CategoriaTimelineCard
               apuracao={cliente.apuracaoCategoria ?? null}
+              vigenteDesde={cliente.categoriaVigenteDesde ?? null}
               situacao={situacaoCat}
               mediaCliente={mediaCliente}
               periodoLabel={cliente.periodoLabel}
