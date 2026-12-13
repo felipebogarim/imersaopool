@@ -170,8 +170,10 @@ describe("atualização protegida (worker)", () => {
       if (fn === "newline_svc_totais")
         return [{ cod_representante: 9999, competencia: a._inicio, itens: 1, valor: 5 }];
       chamadas.push({ fn, rep: a._cod_representante, n: (a._itens as unknown[]).length });
-      if (a._cod_representante === 4939) throw new Error("Itens ativos ausentes na origem");
-      return { inseridos: 1, alterados: 0 };
+      if ([4939, 9999].includes(Number(a._cod_representante))) {
+        throw new Error("Itens ativos ausentes na origem");
+      }
+      return { cod_representante: a._cod_representante, inseridos: 1, alterados: 0 };
     });
     const r = await executarAtualizacaoProtegida(
       { rpc, extrairMes: async () => ({ itens: [item(4939), item(4623), item(4623)], lidas: 3 }) },
@@ -181,17 +183,18 @@ describe("atualização protegida (worker)", () => {
     // 3 carteiras por mês: duas da origem e a 9999 (só no banco: confere exclusão na origem)
     expect(chamadas.filter((c) => c.fn === "newline_svc_apply_month_rep")).toHaveLength(6);
     expect(chamadas.find((c) => c.rep === 9999)?.n).toBe(0);
-    expect(r.resumo.itens_gravados).toBe(4);
+    expect(r.resumo.itens_gravados).toBe(2);
     expect(r.resumo.itens_ausentes).toBe(0);
+    expect(r.resumo.resultado.meses.map((m) => m.representantes_conciliados)).toEqual([[4623], [4623]]);
     expect(r.resumo.resultado.divergencias).toEqual([
-      { mes: "2026-11", div: [{ rep: 4939, motivo: "Itens ativos ausentes na origem" }] },
-      { mes: "2026-12", div: [{ rep: 4939, motivo: "Itens ativos ausentes na origem" }] },
+      { mes: "2026-11", div: [4939, 9999].map((rep) => ({ rep, motivo: "Itens ativos ausentes na origem" })) },
+      { mes: "2026-12", div: [4939, 9999].map((rep) => ({ rep, motivo: "Itens ativos ausentes na origem" })) },
     ]);
   });
 
   it("tudo conferido: sucesso; origem ilegível: dados mantidos e erro/parcial", async () => {
-    const ok = vi.fn(async (fn: string) =>
-      fn === "newline_svc_totais" ? [] : { inseridos: 0, alterados: 2 },
+    const ok = vi.fn(async (fn: string, a: Record<string, unknown>) =>
+      fn === "newline_svc_totais" ? [] : { cod_representante: a._cod_representante, inseridos: 0, alterados: 2 },
     );
     const r = await executarAtualizacaoProtegida(
       { rpc: ok, extrairMes: async () => ({ itens: [item(1)], lidas: 1 }) },

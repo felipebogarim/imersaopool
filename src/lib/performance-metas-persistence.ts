@@ -259,6 +259,7 @@ export type RepGoalsView = Omit<GoalsState, "base" | "ai_suggestions" | "agendad
   cliente?: string;
   /** Categoria do cliente (Black, Gold, Silver). */
   categoria?: string | null;
+  fonteNewline?: boolean;
   /** Período da Performance usada para calcular o atingimento. */
   performance_period?: {
     label: string | null;
@@ -318,6 +319,7 @@ export function repView(
   state: GoalsState,
   categoria?: string | null,
   fallbackFamiliaPct?: Record<string, unknown> | null,
+  fonteNewline = false,
 ): RepGoalsView {
   const base = baseFromBackend(state.base, categoria);
   const atingimento: RepGoalsView["atingimento"] = {};
@@ -336,7 +338,7 @@ export function repView(
     };
   });
 
-  for (const it of effectiveItems) {
+  for (const it of fonteNewline ? [] : effectiveItems) {
     const b = base[it.familia];
     if (b && it.meta_mensal != null && it.meta_mensal > 0) {
       atingimento[it.familia] = { ratio: b.valor / it.meta_mensal, fonte: b.fonte };

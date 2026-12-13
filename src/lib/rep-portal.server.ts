@@ -9,6 +9,7 @@ import {
   type ActionStatus,
 } from "@/lib/action-tracking";
 import { listActionsForRep, notifySubmission, sendSystemEmail } from "@/lib/action-tracking.server";
+import { representantesNewline } from "@/lib/newline-fonte.server";
 import { needsRepFirstAccess } from "@/lib/rep-first-access";
 import { METAS_FAMILIES } from "@/lib/performance-metas";
 import { buildRepMetasAccessUrl } from "@/lib/rep-metas-access";
@@ -542,6 +543,7 @@ export async function loadRepMetasDetailExtras(
   cliente: string;
   categoria: string | null;
   familia_pct: Record<string, unknown> | null;
+  fonteNewline: boolean;
   performance_period: {
     label: string | null;
     inicio: string | null;
@@ -575,10 +577,12 @@ export async function loadRepMetasDetailExtras(
     suggestionHistory = groupRepSuggestionHistory(history ?? []);
   }
 
+  const fonteNewline = (await representantesNewline([repId])).has(repId);
   return {
+    fonteNewline,
     cliente: String(row.razao_social ?? "").trim(),
     categoria: row.categoria ?? null,
-    familia_pct: (row.familia_pct as Record<string, unknown>) ?? null,
+    familia_pct: fonteNewline ? null : (row.familia_pct as Record<string, unknown>) ?? null,
     performance_period: {
       label: upload?.periodo_label ?? null,
       inicio: upload?.periodo_inicio ?? null,
@@ -679,6 +683,7 @@ export async function loadRepMetasBi(rep: PortalRep): Promise<{
   totalClientes: number;
 }> {
   const rows = await listRepMetasRows(rep.id);
+  const fonteNewline = (await representantesNewline([rep.id])).has(rep.id);
   const targets = rows.filter((r) => r.hasGoals);
   const facts: RepMetasBiBackendFact[] = [];
 
@@ -692,7 +697,7 @@ export async function loadRepMetasBi(rep: PortalRep): Promise<{
           _representative_id: rep.id,
         });
         if (error) throw new Error("Não foi possível consolidar as metas da carteira.");
-        return { row, view: repView(data as GoalsState, row.categoria) };
+        return { row, view: repView(data as GoalsState, row.categoria, null, fonteNewline) };
       }),
     );
     for (const { row, view } of states) {

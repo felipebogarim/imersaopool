@@ -167,8 +167,10 @@ export function RepMetasCliente({ rowId }: { rowId: string }) {
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <PeriodCard
                   label="Período de performance avaliado"
-                  value={performancePeriodLabel(view.performance_period)}
-                  detail="Período usado no cálculo dos resultados e atingimentos"
+                  value={view.fonteNewline ? "Indisponível no portal" : performancePeriodLabel(view.performance_period)}
+                  detail={view.fonteNewline
+                    ? "A consulta de resultados conciliados da Newline ainda não está disponível aqui."
+                    : "Período usado no cálculo dos resultados e atingimentos"}
                 />
                 <PeriodCard
                   label="Vigência das metas"

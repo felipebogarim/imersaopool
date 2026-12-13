@@ -195,6 +195,7 @@ export function baseMetasDaLinha(
     if (!c) continue;
     if (c.atingimento !== null) out.familia_pct[f] = c.atingimento;
     if (res.sigiloso || n === 0) continue;
+    out.realizado[f] = c.realizado;
     out.media[f] = c.realizado / n;
     if (c.meta !== null) out.metas[f] = c.meta / n;
   }

@@ -11,6 +11,10 @@ const nov = "2026-11-01";
 const sucesso: ExecucaoFinanceira = {
   status: "sucesso", tipo: "manual", competencia_inicio: nov, competencia_fim: "2026-12-31",
   cod_representante: null,
+  resultado: { modo: "protegido", meses: [
+    { mes: "2026-11", representantes_conciliados: [4939, 4623] },
+    { mes: "2026-12", representantes_conciliados: [4939, 4623] },
+  ] },
 };
 
 describe("integridade dos cálculos Newline", () => {
@@ -41,7 +45,11 @@ describe("integridade dos cálculos Newline", () => {
   it("aplica o bloqueio por competência e representante até uma nova conciliação", () => {
     const parcial: ExecucaoFinanceira = {
       ...sucesso, status: "parcial", resultado: {
-        meses: [{ mes: "2026-11" }, { mes: "2026-12" }],
+        modo: "protegido",
+        meses: [
+          { mes: "2026-11", representantes_conciliados: [4939, 4623] },
+          { mes: "2026-12", representantes_conciliados: [4623] },
+        ],
         divergencias: [{ mes: "2026-12", div: [{ rep: 4939 }] }],
       },
     };
@@ -49,6 +57,14 @@ describe("integridade dos cálculos Newline", () => {
     expect(competenciasBloqueadas([nov, dez], 4623, [parcial, sucesso])).toEqual([]);
     expect(competenciasBloqueadas([nov, dez], 4939, [sucesso, parcial])).toEqual([]);
     expect(competenciasBloqueadas([nov, dez], 4939, [{ ...sucesso, status: "erro" }, sucesso])).toEqual([nov, dez]);
+  });
+
+  it("exige evidência persistida da carteira e não certifica snapshots ou sucesso genérico", () => {
+    expect(competenciasBloqueadas([nov], 4939, [])).toEqual([nov]);
+    expect(competenciasBloqueadas([nov], 4939, [{ ...sucesso, resultado: {} }])).toEqual([nov]);
+    expect(competenciasBloqueadas([nov], 100, [sucesso])).toEqual([nov]);
+    expect(competenciasBloqueadas([nov], 4939, [{ ...sucesso, status: "executando" }, sucesso])).toEqual([nov]);
+    expect(competenciasBloqueadas([nov], 4939, [{ ...sucesso, tipo: "homologacao" }])).toEqual([nov]);
   });
 
   it.each([[2999.99, null], [3000, "Silver"], [5999.99, "Silver"], [6000, "Gold"], [19999.99, "Gold"], [20000, "Black"]] as const)(

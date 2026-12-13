@@ -194,6 +194,23 @@ async function runAiAnalysis(client: RpcClient, data: { rowId: string; force?: b
     throw new Error(error.message);
   }
   const ctx = raw as AiContext;
+  // A RPC anterior valida o acesso à linha. O contexto Newline legado não certifica
+  // competência, carteira nem os comparáveis do mesmo período.
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const linha = await supabaseAdmin.from("rep_performance_rows")
+    .select("rep_performance_uploads!inner(representative_id)")
+    .eq("id", data.rowId)
+    .single();
+  if (linha.error || !linha.data?.rep_performance_uploads?.representative_id)
+    throw new Error("Não foi possível confirmar a fonte da análise.");
+  const repId = linha.data.rep_performance_uploads.representative_id;
+  const { representantesNewline } = await import("@/lib/newline-fonte.server");
+  const fonteNewline = (await representantesNewline([repId])).has(repId);
+  if (fonteNewline) {
+    ctx.cliente = { ...ctx.cliente, realizado_rs: null, media_historica_rs: null };
+    ctx.historico = undefined;
+    ctx.comparaveis = undefined;
+  }
 
   // Consulta se já há sugestão anterior registrada
   const currentGoals = await callRpc(client, "get_performance_goals", { _row_id: data.rowId });
@@ -495,7 +512,7 @@ async function repCall(
     reviewForCycle(cycleId),
     loadRepMetasDetailExtras(rep.id, String(args._row_id), cycleId),
   ]);
-  const baseView = repView(res.state, extras.categoria, extras.familia_pct);
+  const baseView = repView(res.state, extras.categoria, extras.familia_pct, extras.fonteNewline);
   return {
     available: true,
     view: { ...baseView, review, ...extras },

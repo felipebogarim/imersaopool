@@ -27,6 +27,7 @@ import {
   type ValoresBrutos,
 } from "./carteira";
 import { mediaMensalCompras } from "@/lib/performance-media-cliente";
+import { representantesNewline } from "@/lib/newline-fonte.server";
 import { sanitizeRatio } from "@/lib/performance-metrics";
 import type { ConhecimentoTrecho, MetaVigente, ToolContext, VersaoHistorica } from "./tools";
 
@@ -280,7 +281,10 @@ export async function carregarCarteira(scope: BrainScope, jwt: string): Promise<
     }
   }
 
-  const clientes = montarCarteira({ uploads: vigentes, linhas, valores, representantes });
+  const clientes = montarCarteira({
+    uploads: vigentes, linhas, valores, representantes,
+    representantesNewline: await representantesNewline(repIds),
+  });
   return { clientes, metas, db };
 }
 
@@ -290,7 +294,7 @@ export async function historicoDoCliente(
   db: AnyClient,
   c: ClienteCarteira,
 ): Promise<VersaoHistorica[]> {
-  if (scope.kind === "representante" && !scope.repIds.includes(c.representanteId)) return [];
+  if (c.fonteNewline || (scope.kind === "representante" && !scope.repIds.includes(c.representanteId))) return [];
   const { data: ups } = await db
     .from("rep_performance_uploads")
     .select("id, periodo_label, periodo_fim, created_at")

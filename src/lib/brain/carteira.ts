@@ -54,6 +54,7 @@ export type ClienteCarteira = {
   atingimentoPortfolio: Record<string, number | null>;
   media: MediaCliente;
   situacao: SituacaoCategoria;
+  fonteNewline?: boolean;
 };
 
 export const normalizarNome = (s: string | null | undefined) =>
@@ -75,6 +76,7 @@ export function montarCarteira(args: {
   linhas: readonly LinhaBruta[];
   valores: readonly ValoresBrutos[];
   representantes: ReadonlyMap<string, string>;
+  representantesNewline?: ReadonlySet<string>;
 }): ClienteCarteira[] {
   const upById = new Map(args.uploads.map((u) => [u.id, u]));
   const valById = new Map(args.valores.map((v) => [v.row_id, v]));
@@ -85,17 +87,18 @@ export function montarCarteira(args: {
     if (!isClientRow(l)) continue;
     const nome = (l.razao_social ?? "").trim();
     if (!nome) continue;
-    const v = valById.get(l.id);
+    const fonteNewline = args.representantesNewline?.has(up.representative_id) ?? false;
+    const v = fonteNewline ? undefined : valById.get(l.id);
     const base: BaseImportada = {
       media: v?.media,
       realizado: v?.realizado,
       metas: v?.metas,
-      familia_pct: l.familia_pct,
+      familia_pct: fonteNewline ? undefined : l.familia_pct,
     };
     const media = mediaMensalCompras(base);
     const acumulado = acumuladoNoAno(media.total, up.periodo_fim);
     const atingimentoPortfolio: Record<string, number | null> = {};
-    for (const [k, val] of Object.entries(l.familia_pct ?? {}))
+    for (const [k, val] of Object.entries(base.familia_pct ?? {}))
       atingimentoPortfolio[k] = ratio(val);
     out.push({
       id: l.id,
@@ -106,7 +109,8 @@ export function montarCarteira(args: {
       representante: args.representantes.get(up.representative_id) ?? "—",
       periodoLabel: up.periodo_label,
       periodoFim: up.periodo_fim,
-      atingimento: ratio(l.total_pct),
+      atingimento: fonteNewline ? null : ratio(l.total_pct),
+      fonteNewline,
       atingimentoPortfolio,
       media,
       situacao: situacaoCategoria(l.categoria, media, acumulado),

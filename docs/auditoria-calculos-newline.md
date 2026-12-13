@@ -60,3 +60,35 @@ A regressão geral passou com 869 testes e 10 ignorados, incluindo os 147 testes
 ## I. Publicação
 
 Branch isolado `auditoria-calculos-newline`, com base em `b47c1fa4`. O pacote de correções não adiciona migration e usa o RPC e as tabelas existentes. O SQL de atualização protegida já separado em `supabase/sql-pendente/20261212_newline_atualizacao_protegida.sql` é uma dependência anterior do ambiente, com aplicação fora desta auditoria. A publicação manual deve aguardar a conferência desse contrato no ambiente de destino e a validação do fluxo em homologação. A sincronização automática permanece fora da implantação deste pacote.
+
+## Continuação da auditoria
+
+As conclusões desta seção substituem a avaliação de cobertura dos módulos e de integridade histórica registrada acima. Foram reutilizadas as evidências financeiras em leitura já coletadas, sem repetir a extração.
+
+| Módulo | Fonte e fórmula revisadas | Situação |
+| --- | --- | --- |
+| Performance e Metas | Agregação oficial por cliente, família e competência, em centavos. Atingimento é a razão entre realizado elegível e meta correspondente. Falta e excedente usam a mesma base. | O detalhe de Metas agora entrega o acumulado exato junto com a média e omite ambos quando há sigilo. |
+| BI Clientes legado | Para Excel, snapshot e ponto médio da faixa nas células legadas sem percentual. Para Newline, percentuais e faróis do motor no período escolhido para cada representante. | Carteiras Newline com fonte ou conciliação indisponível são sinalizadas e ficam fora do ranking. A tabela exibe percentuais e faixas. A consulta preserva o nível de acesso do motor. |
+| Portal do Representante | O legado divide a média ou o realizado do snapshot pela meta mensal e pode recorrer à razão importada. A agregação usa pesos de meta. | Atingimentos de snapshot Newline foram retirados do detalhe e do BI do portal. Metas e sugestões continuam disponíveis. Falta ligar o portal ao período oficial com resolução segura de identidade. |
+| Brain Comercial | Em Excel, a média usa média importada, realizado ou percentual vezes meta. O acumulado anual é uma projeção explicitamente identificada. | Para Newline, a carteira não fornece esses números nem o histórico casado por nome. O escopo da carteira e as metas seguem disponíveis. Falta integrar uma leitura oficial por período e validar documentos históricos recuperados pelo Brain. |
+| Relatórios | O relatório de Performance gerado no período usa o realizado elegível ÷ meta correspondente, distribuição de faixas e médias estatísticas separadas. A planilha financeira inclui as vendas de famílias sem meta. | Relatório HTML e planilha validados em Chromium com fixture. Relatórios executivos arquivados continuam sendo documentos históricos, com os valores de origem, sem reprocessamento. |
+| Alertas e recomendações | Risco e categoria por extrapolação da média importada são projeções gerenciais do Excel. Para Newline o painel já suprimia a inferência anual de categoria. | O Brain deixou de alimentar essas avaliações com valores de snapshot Newline. Alertas externos ou previamente materializados ficam pendentes de validação no ambiente de destino. |
+| Sugestões de IA de metas | O motor de IA recebe dados de carteira, metas, comparáveis, documentos e perfil. Sugestões geradas continuam distintas da meta oficial. | A geração para clientes Newline remove dados de vendas, médias, histórico fiscal e comparáveis do contexto legado. Sugestões já armazenadas permanecem como sugestões. |
+
+### Conciliação, classificação e evidências financeiras
+
+O worker protegido registra em `resultado.meses[].representantes_conciliados` as carteiras confirmadas pela RPC em cada mês. O motor exige essa evidência. Sucesso genérico, execuções de homologação e competências sem marcador deixam a leitura indisponível. Uma divergência de escopo identificado não bloqueia as carteiras explicitamente certificadas no mesmo mês. Durante gravação em andamento, o recorte afetado pode ficar temporariamente indisponível. O motor também confere o estado das execuções após buscar os dados para detectar atualização no intervalo de leitura. Ainda não há manifesto persistido de fechamento semestral nem fonte validada de elegibilidade histórica da carteira.
+
+Os 287 itens históricos e seus valores foram preservados. Nenhum marcador foi criado retroativamente. O contrato usa o campo JSON existente, sem novas migrations. Antes de uma eventual publicação será necessário homologar o worker com a RPC protegida existente e garantir evidência das competências efetivamente conciliadas que precisam continuar disponíveis. O pacote, se publicado sozinho, pode interromper a visualização de períodos históricos sem marcadores. A publicação deve aguardar essa condição.
+
+Os pisos mensais de R$ 20 mil, R$ 6 mil e R$ 3 mil seguem cobertos por testes de fronteira. A avaliação financeira semestral continua pendente dos meses fechados e da elegibilidade histórica. A categoria cadastrada permanece a referência oficial.
+
+A evidência reutilizada confirma ROVA em R$ 197.123,22 nas famílias classificadas, com 48,08% sobre R$ 410.000 de meta histórica. Os agregados classificados de Basso (R$ 4.783.829,01) e Norberto (R$ 4.950.364,28) ainda não permitem validar o atingimento sem o denominador oficial por cliente, família e mês. As 322 metas importadas de Basso e a precedência existente permanecem preservadas. A consulta das metas personalizadas do gestor continua dependendo de acesso autorizado.
+
+### Homologação e regressão
+
+Em Chromium isolado, os módulos reais de cálculo, adaptação e exportação receberam a mesma fixture. A venda elegível de R$ 83,46 e a devolução de R$ 2,01 em família sem meta totalizaram R$ 81,45. Performance e BI calcularam 83,46% sobre R$ 100, com farol Próximo e falta de R$ 16,54. O relatório HTML exibiu o percentual formatado. A planilha financeira manteve ambos os valores com sinal. A planilha sigilosa omitiu a aba financeira. Esse teste executou o código de produção em navegador com dados sintéticos. O login e a navegação pelas rotas completas em homologação com dados reais continuam pendentes.
+
+A correção isolada `713bd372` resolve o erro de inferência de tipo já existente no painel de Backup sem mudar seu comportamento.
+
+Build e typecheck nativo passaram. A regressão geral teve 870 aprovações e 10 testes ignorados. A bateria direcionada final teve 103 aprovações, e o teste de consistência do worker foi repetido com 12 aprovações após reforçar o cenário de carteira presente somente no banco.

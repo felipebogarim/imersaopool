@@ -76,6 +76,15 @@ const representantes = new Map([
 ]);
 const carteiraTotal = montarCarteira({ uploads, linhas, valores, representantes });
 
+it("mantém a carteira Newline e retira os valores históricos do snapshot", () => {
+  const carteira = montarCarteira({ uploads, linhas, valores, representantes, representantesNewline: new Set([REP_A]) });
+  const newline = carteira.find((c) => c.id === "row-a1");
+  const excel = carteira.find((c) => c.id === "row-b1");
+  expect(newline).toMatchObject({ fonteNewline: true, atingimento: null, media: { total: null } });
+  expect(excel).toMatchObject({ fonteNewline: false, atingimento: 0.5, media: { total: 25000 } });
+});
+
+
 const scopeA: BrainScope = {
   kind: "representante",
   userId: "u-a",

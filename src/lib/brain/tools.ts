@@ -350,7 +350,7 @@ export async function executarFerramenta(
             ...(ctx.scope.kind === "gestao" && m.origem ? { origem: m.origem } : {}),
           })) ?? "metas não disponíveis",
         metodologia:
-          "Média mensal: por portfólio, média importada → realizado → estimativa (% × meta original do upload); ausência não vira zero. Categoria: pisos mensais Silver 3.000, Gold 6.000, Black 20.000; manutenção/conquista pelo fechamento anual jan–dez (piso × 12). O acumulado do ano é estimado (média × meses), pois a importação não traz o total real do ano.",
+          "Carteira Excel: média mensal por portfólio, média importada → realizado → estimativa (% × meta original do upload); ausência não vira zero. Categoria: pisos mensais Silver 3.000, Gold 6.000, Black 20.000; manutenção/conquista pelo fechamento anual jan–dez (piso × 12). O acumulado do ano é estimado (média × meses), pois a importação não traz o total real do ano.",
       };
     }
 

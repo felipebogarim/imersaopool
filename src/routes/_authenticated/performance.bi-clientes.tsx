@@ -12,6 +12,8 @@ import { cn } from "@/lib/utils";
 import { FAROL_CELL_CLASS, FAROL_MIDPOINT, type FarolStatus } from "@/lib/performance-farol";
 import { sanitizeRatio } from "@/lib/performance-metrics";
 import { getLatestActiveVersionByRep } from "@/lib/performance-periods";
+import { carregarPeriodoNewline, fonteVerificada } from "@/lib/performance-newline-cliente";
+import { lerPeriodo } from "@/lib/performance-newline-selecao";
 import { isClientRow } from "@/lib/client-row-filter";
 
 
@@ -49,7 +51,40 @@ function BIClientesPage() {
     },
   });
 
-  const uploadIds = useMemo(() => uploads.map((u) => u.id), [uploads]);
+  const repIds = reps.map((rep) => rep.id);
+  const fontes = useQuery({
+    queryKey: ["bi-clientes-fontes", repIds],
+    enabled: repIds.length > 0,
+    queryFn: async () => {
+      const fontes = await Promise.allSettled(repIds.map((id) => fonteVerificada(id)));
+      return fontes.map((f, i) => ({
+        id: repIds[i],
+        fonte: f.status === "fulfilled" ? f.value.fonte : null,
+      }));
+    },
+  });
+  const fontesPorRep = fontes.data;
+  const uploadIds = useMemo(() => {
+    const manuais = new Set(fontesPorRep?.filter((f) => f.fonte === "manual").map((f) => f.id));
+    return uploads.filter((u) => manuais.has(u.representative_id)).map((u) => u.id);
+  }, [uploads, fontesPorRep]);
+  const periodosNewline = (fontesPorRep ?? []).filter((f) => f.fonte === "newline")
+    .map(({ id }) => ({ id, periodo: lerPeriodo(id) }));
+  const newline = useQuery({
+    queryKey: ["bi-clientes-newline", periodosNewline],
+    enabled: periodosNewline.length > 0,
+    queryFn: async () => {
+      const resultados = await Promise.allSettled(
+        periodosNewline.map(({ id, periodo }) => carregarPeriodoNewline(id, periodo)),
+      );
+      return resultados.map((r, i) => ({
+        id: periodosNewline[i].id,
+        dados: r.status === "fulfilled" ? r.value : null,
+      }));
+    },
+  });
+  const carteirasIndisponiveis = (fontesPorRep ?? []).filter((f) => f.fonte === null).length
+    + (newline.data ?? []).filter((r) => !r.dados).length;
 
   const { data: allRows = [], isLoading: loadingRows } = useQuery({
     queryKey: ["all-performance-rows", uploadIds],
@@ -57,7 +92,7 @@ function BIClientesPage() {
     queryFn: async () => {
       const { data } = await supabase
         .from("rep_performance_rows")
-        .select("*")
+        .select("id, upload_id, razao_social, categoria, total_pct, total_pct_status, metas_status, familia_pct")
         .in("upload_id", uploadIds)
         .order("razao_social");
       return data ?? [];
@@ -65,7 +100,6 @@ function BIClientesPage() {
   });
 
   const consolidated = useMemo(() => {
-    const SUMMARY_PREFIXES = ["PARTICIPA", "ATINGIMENTO", "TOTAL", "ESTIMATIVA", "FAIXA"];
     const CANONICAL_FAMILIES = [
       "DECOR NEWLINE",
       "DECOR STUDIO",
@@ -76,7 +110,7 @@ function BIClientesPage() {
       "FITAS E FONTES",
     ];
 
-    return allRows
+    const manuais = allRows
       .filter((r) => isClientRow(r))
       .map((r) => {
         const upload = uploads.find((u) => u.id === r.upload_id);
@@ -108,10 +142,27 @@ function BIClientesPage() {
           repName: rep?.nome ?? "—",
           repId: upload?.representative_id,
           familias: upload?.familias as string[] ?? [],
-          computedAtainment: attainedPct,
+          computedAtainment: Math.max(0, attainedPct),
+          newline: false,
         };
       });
-  }, [allRows, uploads, reps]);
+    const oficiais = (newline.data ?? []).flatMap(({ id, dados }) =>
+      (dados?.resultado.linhas ?? []).filter((linha) => !linha.pendente).map((linha, i) => ({
+        id: `newline:${id}:${i}`,
+        razao_social: linha.razao_social,
+        categoria: linha.categoria,
+        total_pct_status: linha.total.farol,
+        repName: reps.find((rep) => rep.id === id)?.nome ?? "—",
+        repId: id,
+        familias: dados!.resultado.familias,
+        computedAtainment: linha.total.atingimento === null ? null : linha.total.atingimento * 100,
+        familia_pct: Object.fromEntries(Object.entries(linha.familias).map(([f, c]) => [f, c.atingimento])),
+        metas_status: Object.fromEntries(Object.entries(linha.familias).map(([f, c]) => [f, c.farol])),
+        newline: true,
+      })),
+    );
+    return [...manuais, ...oficiais];
+  }, [allRows, uploads, reps, newline.data]);
 
   const filtered = useMemo(() => {
     return consolidated.filter((r) => {
@@ -147,7 +198,7 @@ function BIClientesPage() {
     "FITAS E FONTES",
   ];
 
-  const isLoading = loadingUploads || loadingRows;
+  const isLoading = loadingUploads || loadingRows || fontes.isLoading || newline.isLoading;
 
   return (
     <div className="min-h-screen bg-background">
@@ -157,6 +208,11 @@ function BIClientesPage() {
       />
       
       <div className="p-3 sm:p-6 lg:p-8 max-w-[1600px] mx-auto space-y-4 sm:space-y-6">
+        {carteirasIndisponiveis > 0 && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {carteirasIndisponiveis} carteira(s) com fonte ou conciliação indisponível no período.
+          </p>
+        )}
         <div className="bg-card p-4 rounded-xl border border-border shadow-sm space-y-4">
           <div className="flex flex-col md:flex-row gap-4 md:items-end">
             <div className="flex-1 min-w-0 space-y-1.5">
@@ -314,7 +370,7 @@ function BIClientesPage() {
                         "px-2 sm:px-4 py-2.5 text-center font-bold border-r border-border/50 tabular-nums whitespace-nowrap",
                         row.total_pct_status && FAROL_CELL_CLASS[row.total_pct_status as FarolStatus]
                       )}>
-                        {row.computedAtainment > 0 ? `${row.computedAtainment.toFixed(1)}%` : "0%"}
+                        {row.computedAtainment === null ? "—" : `${row.computedAtainment.toFixed(1)}%`}
                       </td>
                       {columns.map((col) => {
                         const metasStatus = row.metas_status as Record<string, FarolStatus>;
@@ -335,7 +391,7 @@ function BIClientesPage() {
                           >
                             {familyPct !== null && familyPct !== undefined 
                               ? `${(Number(familyPct) * 100).toFixed(1)}%`
-                              : status === "sem_compra" 
+                              : row.newline ? "—" : status === "sem_compra"
                                 ? "0%" 
                                 : status 
                                   ? `${FAROL_MIDPOINT[status]}%` 

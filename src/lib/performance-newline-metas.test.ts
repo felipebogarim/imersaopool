@@ -175,6 +175,7 @@ describe("cliente na Performance Newline por período", () => {
     // sem meta: faturamento aparece, atingimento não
     const s = baseMetasDaLinha(d.resultado, semMeta)!;
     expect(s.media.PERFIL).toBe(10);
+    expect(s.realizado.PERFIL).toBe(100);
     expect(s.familia_pct).toEqual({});
   });
 
@@ -182,6 +183,7 @@ describe("cliente na Performance Newline por período", () => {
     const d = periodo(true);
     const b = baseMetasDaLinha(d.resultado, d.resultado.linhas[0])!;
     expect(b.media).toEqual({});
+    expect(b.realizado).toEqual({});
     expect(b.metas).toEqual({});
     expect(b.familia_pct["DECOR NEWLINE"]).toBeCloseTo(1.25, 10);
     const g = metaDoPeriodo(d.resultado, d.resultado.linhas[0], "Jan a Out")!;

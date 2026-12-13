@@ -154,23 +154,29 @@ export const performanceNewlinePeriodoFn = createServerFn({ method: "POST" })
     const mesAtual = `${hoje.getUTCFullYear()}-${String(hoje.getUTCMonth() + 1).padStart(2, "0")}-01`;
     const periodo = { tipo: data.tipo, inicio: P.mesISO(data.inicio), fim: P.mesISO(data.fim) };
     const competencias = P.competenciasEfetivas(periodo, mesAtual);
-    if (competencias.length) {
+    async function verificarConciliacao() {
+      if (!competencias.length) return "";
       const execucoes = await db.from("newline_sync_runs")
-        .select("status,tipo,competencia_inicio,competencia_fim,cod_representante,resultado")
+        .select("id,status,tipo,competencia_inicio,competencia_fim,cod_representante,resultado")
         .eq("company_id", empresa)
-        .in("status", ["sucesso", "parcial", "erro"])
+        .in("status", ["executando", "sucesso", "parcial", "erro"])
+        .or(`cod_representante.is.null,cod_representante.eq.${cod}`)
         .lte("competencia_inicio", competencias[competencias.length - 1])
         .gte("competencia_fim", competencias[0])
-        .order("finalizado_em", { ascending: false, nullsFirst: false })
+        .order("finalizado_em", { ascending: false, nullsFirst: true })
         .order("id", { ascending: false })
         .limit(100);
       if (execucoes.error) throw new Error("Integridade do faturamento Newline indisponível.");
       const { competenciasBloqueadas } = await import("./newline-integridade-periodo");
       const bloqueadas = competenciasBloqueadas(competencias, cod, execucoes.data ?? []);
       if (bloqueadas.length) {
-        throw new Error(`Faturamento Newline indisponível para ${bloqueadas.map((m) => m.slice(0, 7)).join(", ")}: atualização divergente ou incompleta.`);
+        throw new Error(`Faturamento Newline indisponível para ${bloqueadas.map((m) => m.slice(0, 7)).join(", ")}: conciliação ausente, divergente ou incompleta.`);
       }
+      return JSON.stringify((execucoes.data ?? []).map((run: { id: string; status: string }) =>
+        [run.id, run.status],
+      ));
     }
+    const conciliacao = await verificarConciliacao();
 
     const [agregados, clientesNL, clientesPF, decisoes, ciclos, ultimaAtualizacao] =
       await Promise.all([
@@ -252,6 +258,9 @@ export const performanceNewlinePeriodoFn = createServerFn({ method: "POST" })
       competencias,
       metaDe,
     });
+    if (conciliacao !== await verificarConciliacao()) {
+      throw new Error("O faturamento foi atualizado durante a leitura. Consulte o período novamente.");
+    }
     const sigilo = nivel !== "equipe";
     return {
       fonte: "newline" as const,
