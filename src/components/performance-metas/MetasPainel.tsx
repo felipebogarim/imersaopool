@@ -69,6 +69,7 @@ import { RevisarVinculoDialog } from "./RevisarVinculoDialog";
 import { MetaAtualGaugeCard } from "./MetaAtualGaugeCard";
 import { CategoriaTimelineCard } from "./CategoriaTimelineCard";
 import { situacaoCategoria } from "@/lib/performance-categoria";
+import type { ApuracaoCategoria } from "./CategoriaTimelineCard";
 import { acumuladoNoAno, mediaMensalCompras } from "@/lib/performance-media-cliente";
 import type { MetaDoPeriodo } from "@/lib/performance-newline-metas";
 import { AlertaSituacaoCard } from "./AlertaSituacaoCard";
@@ -117,6 +118,11 @@ export type MetasClienteInfo = {
    * aparece à parte. null: sem atingimento no período (pendente, sem meta, ambíguo).
    */
   metaPeriodo?: MetaDoPeriodo | null;
+  /**
+   * Faturamento REAL do cliente na janela da próxima revisão oficial de categoria (competências
+   * fechadas), independente do período de análise. undefined/null: indisponível (fluxo Excel).
+   */
+  apuracaoCategoria?: ApuracaoCategoria | null;
 };
 
 /** Competência "infinita": hidrata com a última versão gravada de cada portfólio. */
@@ -523,6 +529,7 @@ export function MetasPainel({
           {/* 2. Timeline de Categoria: Faixa preenchida, caminho até a próxima categoria, manutenção e upgrade */}
           <div className="lg:col-span-8 flex flex-col h-full">
             <CategoriaTimelineCard
+              apuracao={cliente.apuracaoCategoria ?? null}
               situacao={situacaoCat}
               mediaCliente={mediaCliente}
               periodoLabel={cliente.periodoLabel}

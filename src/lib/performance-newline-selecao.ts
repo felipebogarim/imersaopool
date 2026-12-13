@@ -6,6 +6,8 @@ import { useSyncExternalStore } from "react";
 import { periodoQueContem, type Periodo } from "./performance-newline-periodo";
 
 const ouvintes = new Set<() => void>();
+/** Muda a cada período escolhido (qualquer representante): chave de consultas que leem vários. */
+let versao = 0;
 const memoria = new Map<string, Periodo>();
 const chave = (repId: string) => `perf-newline-periodo:${repId}`;
 
@@ -90,7 +92,28 @@ export function definirPeriodo(repId: string, p: Periodo) {
   } catch {
     // sessão indisponível: fica só em memória
   }
+  versao++;
   for (const o of ouvintes) o();
+}
+
+const assinar = (cb: () => void) => {
+  ouvintes.add(cb);
+  return () => {
+    ouvintes.delete(cb);
+  };
+};
+
+/**
+ * Versão dos períodos escolhidos: entra na chave das consultas que resolvem o representante só
+ * depois (Relatório Executivo, Visão Imersão 2) ou leem vários (carteira de Metas), para que trocar
+ * o período em qualquer tela recalcule os indicadores daquele contexto.
+ */
+export function useVersaoDosPeriodos(): number {
+  return useSyncExternalStore(
+    assinar,
+    () => versao,
+    () => versao,
+  );
 }
 
 export function usePeriodoNewline(repId: string): Periodo {

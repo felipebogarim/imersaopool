@@ -3,6 +3,8 @@ import { describeSaveError, normalizeVisitDate } from "@/lib/visao-imersao-2-sav
 
 import { useMemo, useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useVersaoDosPeriodos } from "@/lib/performance-newline-selecao";
+import { PeriodoAnaliseNewline } from "@/components/newline/PeriodoAnaliseNewline";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/AppShell";
@@ -496,9 +498,12 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
     avulso?.markdown?.match(/(?:local|cidade)\s*:\s*([^\n\r]+)/i)?.[1]?.trim() ||
     "";
 
+  // Trocar o período de análise recalcula o atingimento e o gráfico por família.
+  const versaoPeriodos = useVersaoDosPeriodos();
   const { data: commercialData, refetch: refetchCommercial } = useQuery({
     queryKey: [
       "vi2-commercial",
+      versaoPeriodos,
       avulso?.id,
       clientName,
       representativeName,
@@ -1529,6 +1534,15 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
         </div>
         
         {/* 5. RESULTADO POR FAMÍLIA — o mesmo gráfico e a mesma fonte do BI do cliente. */}
+        {!partner &&
+          commercialData &&
+          "source" in commercialData &&
+          commercialData.source === "newline_periodo" && (
+            <PeriodoAnaliseNewline
+              repId={commercialData.representativeId}
+              className="print:hidden"
+            />
+          )}
         {partner ? null : commercialData?.status === "linked" ? (
           <ClientFamiliasChart
             repId={(commercialData as any).representativeId}

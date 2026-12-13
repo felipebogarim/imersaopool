@@ -1,7 +1,9 @@
-// Evolução e faixa de categoria (padrão visual original): barra por faixas alinhadas aos pisos
-// mensais (Silver 3.000 · Gold 6.000 · Black 20.000), marcador na MÉDIA MENSAL de compras e três
-// blocos — manter a categoria cadastrada, evoluir para a próxima e situação — pelo FECHAMENTO
-// ANUAL (jan–dez). Recebe a apuração pronta (`situacaoCategoria`), a mesma do alerta.
+// Evolução e faixa de categoria. Duas partes separadas:
+// 1. Categoria OFICIAL (classificação registrada): vigência, próxima revisão oficial (1º/jul
+//    semestral, 1º/jan anual), faturamento REAL apurado na janela da revisão, piso da categoria e
+//    distância real até ele. Não muda com o período de análise nem com o atingimento de meta.
+// 2. Projeção/simulação: régua pela MÉDIA MENSAL e blocos de fechamento anual, sempre identificados
+//    como estimativa; nunca uma reclassificação.
 
 import {
   AlertTriangle,
@@ -26,6 +28,93 @@ import {
   type SituacaoCategoria,
 } from "@/lib/performance-categoria";
 import { FONTE_MEDIA_LABEL, type MediaCliente } from "@/lib/performance-media-cliente";
+import {
+  distanciaAoPiso,
+  proximaRevisao,
+  type ApuracaoReal,
+  type TipoRevisao,
+} from "@/lib/categoria-oficial";
+
+export type ApuracaoCategoria = {
+  janela: { tipo: TipoRevisao; vigenteDesde: string; inicio: string; fim: string; meses: number };
+  apuracao: ApuracaoReal;
+};
+
+const MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+const dataBR = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+const mesBR = (iso: string) => `${MES[Number(iso.slice(5, 7)) - 1]}/${iso.slice(0, 4)}`;
+
+function Campo({ rotulo, valor, sub }: { rotulo: string; valor: string; sub?: string | null }) {
+  return (
+    <div className="min-w-0 rounded-lg border border-border/60 bg-card/60 p-2">
+      <p className="text-[9px] font-semibold uppercase tracking-wide text-muted-foreground">
+        {rotulo}
+      </p>
+      <p className="truncate text-xs font-bold tabular-nums text-foreground">{valor}</p>
+      {sub && <p className="truncate text-[9px] text-muted-foreground">{sub}</p>}
+    </div>
+  );
+}
+
+/** Bloco da categoria oficial: só fatos registrados e faturamento real (nada projetado). */
+function CategoriaOficial({
+  cad,
+  vigenteDesde,
+  apuracao,
+}: {
+  cad: CategoriaNome | null;
+  vigenteDesde: string | null;
+  apuracao: ApuracaoCategoria | null;
+}) {
+  const prox = apuracao?.janela ?? null;
+  const rev = proximaRevisao(new Date().toISOString().slice(0, 10));
+  const tipo = prox?.tipo ?? rev.tipo;
+  const vig = prox?.vigenteDesde ?? rev.vigenteDesde;
+  const mesesRevisao = tipo === "semestral" ? 6 : 12;
+  const real = apuracao?.apuracao.valor ?? null;
+  const dist = distanciaAoPiso(cad, real, mesesRevisao, PISOS_CATEGORIA);
+  const janela = prox ? `${mesBR(prox.inicio)} a ${mesBR(prox.fim)}` : null;
+  return (
+    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+      <Campo
+        rotulo="Categoria oficial"
+        valor={cad ?? "não informada"}
+        sub="classificação registrada"
+      />
+      <Campo
+        rotulo="Vigente desde"
+        valor={vigenteDesde ? dataBR(vigenteDesde) : "não registrada"}
+        sub={vigenteDesde ? null : "sem decisão formal no histórico"}
+      />
+      <Campo
+        rotulo="Próxima revisão oficial"
+        valor={dataBR(vig)}
+        sub={tipo === "semestral" ? "semestral · só promoção" : "anual · promoção ou rebaixamento"}
+      />
+      <Campo
+        rotulo={`Faturamento real${janela ? ` (${janela})` : ""}`}
+        valor={real != null ? fmtBRL(real) : "indisponível"}
+        sub={apuracao?.apuracao.ressalva ?? "sem faturamento real mês a mês nesta fonte"}
+      />
+      <Campo
+        rotulo={`Piso ${cad ?? ""} (${tipo === "semestral" ? "jan–jun" : "jan–dez"})`}
+        valor={cad ? fmtBRL(PISOS_CATEGORIA[cad] * mesesRevisao) : "—"}
+        sub={cad ? `${fmtBRL(PISOS_CATEGORIA[cad])}/mês × ${mesesRevisao}` : null}
+      />
+      <Campo
+        rotulo="Distância real até o piso"
+        valor={
+          dist == null
+            ? "—"
+            : dist.distancia <= 0
+              ? "Piso atingido"
+              : `Faltam ${fmtBRL(dist.distancia)}`
+        }
+        sub={dist == null ? null : "faturado × piso da revisão (sem projeção)"}
+      />
+    </div>
+  );
+}
 
 const TIER_STYLE: Record<CategoriaNome, { badgeClass: string; color: string; glowColor: string }> =
   {
@@ -105,7 +194,7 @@ function descricaoSituacao(s: SituacaoCategoria): string {
         ? `Média acima do piso mensal; faltam ${fmtBRL(s.manter.totalNecessario)} ${ate} para consolidar ${s.cadastrada}.`
         : `Média acima do piso mensal ${s.cadastrada}.`;
     case "risco_queda":
-      return `Média abaixo do piso mensal ${s.cadastrada}; pela média, enquadra-se em ${s.enquadrada ?? "faixa abaixo de Silver"}.`;
+      return `Média abaixo do piso mensal ${s.cadastrada}. Simulação pela média: ${s.enquadrada ?? "abaixo de Silver"} (risco projetado; a categoria oficial só muda na revisão formal).`;
     default:
       return "Sem dados de compra na importação.";
   }
@@ -169,11 +258,17 @@ export function CategoriaTimelineCard({
   situacao: sit,
   mediaCliente,
   periodoLabel,
+  apuracao,
+  vigenteDesde,
   className,
 }: {
   situacao: SituacaoCategoria;
   mediaCliente: MediaCliente;
   periodoLabel?: string | null;
+  /** Faturamento real na janela da próxima revisão oficial (null: indisponível). */
+  apuracao?: ApuracaoCategoria | null;
+  /** Início da vigência da categoria oficial (null: não registrado no histórico). */
+  vigenteDesde?: string | null;
   className?: string;
 }) {
   const pisos = PISOS_CATEGORIA;
@@ -208,23 +303,10 @@ export function CategoriaTimelineCard({
                 "inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold",
                 cad ? TIER_STYLE[cad].badgeClass : "border-border text-muted-foreground",
               )}
-              title="Categoria cadastrada do cliente (não é alterada automaticamente)"
+              title="Categoria oficial registrada: muda só por decisão formal com vigência"
             >
-              Categoria Atual: {cad ?? "não informada"}
+              Categoria oficial: {cad ?? "não informada"}
             </span>
-            {sit.media != null && (
-              <span
-                className={cn(
-                  "inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-bold",
-                  sit.enquadrada
-                    ? TIER_STYLE[sit.enquadrada].badgeClass
-                    : "border-border text-muted-foreground",
-                )}
-                title="Categoria em que a média mensal de compras se enquadra"
-              >
-                Pela média: {sit.enquadrada ?? "abaixo de Silver"}
-              </span>
-            )}
             {periodoLabel && (
               <span className="rounded-md bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
                 {periodoLabel}
@@ -233,7 +315,31 @@ export function CategoriaTimelineCard({
           </div>
         </div>
 
-        <div className="mt-4 px-2">
+        <CategoriaOficial
+          cad={cad}
+          vigenteDesde={vigenteDesde ?? null}
+          apuracao={apuracao ?? null}
+        />
+
+        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-dashed border-border pt-3">
+          <span className="rounded bg-amber-500/15 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+            Projeção
+          </span>
+          <span className="text-[10px] text-muted-foreground">
+            Simulação pela média mensal de compras: planejamento e alerta, não altera a categoria
+            oficial.
+          </span>
+          {sit.media != null && (
+            <span
+              className="inline-flex items-center rounded-md border border-dashed border-border px-2 py-0.5 text-[10px] font-semibold text-muted-foreground"
+              title="Faixa em que a média mensal se enquadraria; não é reclassificação"
+            >
+              Simulação pela média: {sit.enquadrada ?? "abaixo de Silver"}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-3 px-2">
           {/* Nomes das categorias centralizados na própria faixa */}
           <div className="relative mb-1 h-9">
             {faixas.map((f) => {
@@ -353,7 +459,7 @@ export function CategoriaTimelineCard({
         >
           {sit.manter ? (
             <BlocoAnual
-              titulo={`Manter ${sit.cadastrada}`}
+              titulo={`Projeção: manter ${sit.cadastrada}`}
               meta={sit.manter}
               estimado={sit.acumuladoEstimado}
               rotuloRestantes={sit.rotuloRestantes}
@@ -367,7 +473,7 @@ export function CategoriaTimelineCard({
 
           {sit.evoluir ? (
             <BlocoAnual
-              titulo={`Conquistar ${sit.evoluir.categoria}`}
+              titulo={`Projeção: conquistar ${sit.evoluir.categoria}`}
               meta={sit.evoluir}
               estimado={sit.acumuladoEstimado}
               rotuloRestantes={sit.rotuloRestantes}
@@ -387,7 +493,7 @@ export function CategoriaTimelineCard({
           <div className="flex min-w-0 flex-col justify-between rounded-lg border border-border/70 bg-card/60 p-2.5">
             <div className="flex flex-wrap items-center justify-between gap-1">
               <span className="whitespace-nowrap text-[10px] font-semibold uppercase text-muted-foreground">
-                Situação
+                Situação projetada
               </span>
               <span
                 className={cn(

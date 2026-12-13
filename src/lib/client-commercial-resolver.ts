@@ -103,9 +103,9 @@ export function matchPerformanceRow(
 }
 
 /**
- * Resolve os dados comerciais e de atingimento de um cliente sempre
- * a partir do relatório mais recente do sistema (motor Performance → BI).
- * A categoria e atingimento do relatório mais recente sempre prevalecem.
+ * Resolve os dados comerciais e de atingimento de um cliente a partir do relatório mais recente
+ * do sistema (motor Performance → BI). O atingimento é o do período; a categoria é a OFICIAL do
+ * cadastro (classificação registrada, não muda com o período nem com o atingimento).
  */
 export async function resolveClientCommercialData(
   clientId: string,
@@ -188,7 +188,8 @@ export async function resolveClientCommercialData(
         razaoSocial: nl.linha?.razao_social ?? clientInfo.razao_social,
         nomeFantasia: clientInfo.nome_fantasia,
         representativeId: targetRepId,
-        categoria: nl.linha?.categoria ?? clientInfo.categoria,
+        // Categoria oficial do cadastro; a da linha da Performance só preenche cadastro vazio.
+        categoria: clientInfo.categoria ?? nl.linha?.categoria ?? null,
         geralPct: ating === null ? null : ating * 100,
         periodoLabel: nl.dados.periodo.rotulo,
         familias: (bi?.familias ?? [])
@@ -315,26 +316,9 @@ export async function resolveClientCommercialData(
   // 4. Se encontrou linha em Performance BI (fonte de verdade primária)
   if (targetVersion && targetRow) {
     const bi = calculateClientBI(targetVersion, targetRow);
-    const resolvedCategoria = targetRow.categoria || clientInfo.categoria || null;
-
-    // Sincroniza em background a categoria do cliente se estiver desatualizada no cadastro
-    const catVal = targetRow.categoria;
-    if (
-      catVal &&
-      ["Black", "Gold", "Silver"].includes(catVal) &&
-      catVal !== clientInfo.categoria
-    ) {
-      void (async () => {
-        try {
-          await (sb as any)
-            .from("clients")
-            .update({ categoria: catVal })
-            .eq("id", clientInfo.id);
-        } catch (err) {
-          console.warn("[resolveClientCommercialData] Falha ao sincronizar categoria do cliente:", err);
-        }
-      })();
-    }
+    // Categoria OFICIAL = a registrada no cadastro; a da planilha só preenche cadastro vazio.
+    // Nunca grava a categoria durante a navegação (a mudança é uma decisão formal com vigência).
+    const resolvedCategoria = clientInfo.categoria || targetRow.categoria || null;
 
     let geralPct: number | null = null;
     if (targetRow.total_pct != null) {
@@ -380,7 +364,7 @@ export async function resolveClientCommercialData(
   const biPayload = biUpload?.data as any;
 
   if (biPayload) {
-    const resolvedCategoria = biPayload?.categoria || clientInfo.categoria || null;
+    const resolvedCategoria = clientInfo.categoria || biPayload?.categoria || null;
     const familias = Array.isArray(biPayload?.familias)
       ? biPayload.familias.map((item: any) => ({
           familia: String(item.familia ?? ""),
