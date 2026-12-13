@@ -33,4 +33,27 @@ describe("seleção proposta de metas oficiais", () => {
       ...contexto, metaHistorica: null, ciclos: [{ ...ciclo, itens: [gestor, { ...gestor, metaMensal: 200 }] }],
     })).toBeNull();
   });
+
+  it("preserva R$ 3.000 no ciclo correto e deixa R$ 2.000 fora do ciclo para revisão", () => {
+    const dezembro = { ...ciclo, itens: [
+      { ...gestor, familia: "DECOR STUDIO", vigenteDesde: "2027-01-01", metaMensal: 2000 },
+    ] };
+    const janeiro = { ...ciclo, inicio: "2027-01-01", fim: "2027-06-01", itens: [
+      { ...gestor, familia: "DECOR STUDIO", vigenteDesde: "2027-01-01", metaMensal: 3000 },
+    ] };
+    const consulta = { ...contexto, familia: "DECOR STUDIO", competencia: "2027-01-01", metaHistorica: null };
+    expect(selecionarMetaAplicavel({ ...consulta, ciclos: [dezembro, janeiro] }))
+      .toEqual({ valor: 3000, origem: "ciclo" });
+    expect(selecionarMetaAplicavel({ ...consulta, ciclos: [dezembro] })).toBeNull();
+    expect(selecionarMetaAplicavel({ ...consulta, idCarteira: null, ciclos: [dezembro, janeiro] }))
+      .toBeNull();
+  });
+
+  it("não antecipa um valor visualizado em novembro com início registrado para janeiro", () => {
+    const item = { ...gestor, familia: "FITAS E FONTES", vigenteDesde: "2027-01-01", metaMensal: 7000 };
+    const consulta = { ...contexto, familia: "FITAS E FONTES", ciclos: [{ ...ciclo, itens: [item] }], metaHistorica: null };
+    expect(selecionarMetaAplicavel(consulta)).toBeNull();
+    expect(selecionarMetaAplicavel({ ...consulta, competencia: "2027-01-01" })).toBeNull();
+  });
+
 });
