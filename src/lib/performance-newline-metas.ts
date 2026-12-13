@@ -2,6 +2,7 @@
 // Visão Imersão 2). Lógica pura sobre o resultado do motor por período (performance-newline-periodo):
 // nenhum cálculo novo, só a localização da linha do cliente e a conversão para o formato que essas
 // telas já consomem.
+import { somaNewline } from "./newline-valores";
 import {
   competenciasDoPeriodo,
   mesISO,
@@ -194,8 +195,8 @@ export function baseMetasDaLinha(
     if (!c) continue;
     if (c.atingimento !== null) out.familia_pct[f] = c.atingimento;
     if (res.sigiloso || n === 0) continue;
-    out.media[f] = Math.round((c.realizado / n) * 100) / 100;
-    if (c.meta !== null) out.metas[f] = Math.round((c.meta / n) * 100) / 100;
+    out.media[f] = c.realizado / n;
+    if (c.meta !== null) out.metas[f] = c.meta / n;
   }
   return out;
 }
@@ -222,8 +223,7 @@ type ResultadoComSigilo = Pick<ResultadoPeriodo, "competencias" | "familias" | "
 
 /**
  * Base de Metas de um cliente em vários períodos do motor (meses escolhidos no BI Metas). `media` é
- * Σrealizado ÷ nº de meses escolhidos, então média × meses = faturamento oficial exato do intervalo
- * (meses futuros entram como zero). Atingimento por família só com um período único (senão o BI
+ * Σrealizado ÷ nº de competências efetivas. O total exato também é devolvido separadamente. Atingimento por família só com um período único (senão o BI
  * Metas calcula sobre as metas do ciclo). null: cliente fora da carteira, pendente ou sigilo.
  */
 export function baseMetasDosPeriodos(
@@ -235,20 +235,16 @@ export function baseMetasDosPeriodos(
   if (resultados.some((r) => r.sigiloso)) return null;
   const linhas = resultados.map((r) => linhaDoCliente(r.linhas, alvo)?.linha ?? null);
   if (linhas.some((l) => !l || l.pendente)) return null;
-  if (resultados.length === 1) {
-    const b = baseMetasDaLinha(resultados[0], linhas[0]!);
-    if (!b) return null;
-    const n = resultados[0].competencias.length;
-    const fator = n / nMesesEscolhidos;
-    for (const f of Object.keys(b.media)) b.media[f] = Math.round(b.media[f] * fator * 100) / 100;
-    return b;
-  }
-  const soma: Record<string, number> = {};
-  resultados.forEach((r, i) => {
-    for (const f of r.familias) soma[f] = (soma[f] ?? 0) + (linhas[i]!.familias[f]?.realizado ?? 0);
-  });
+  const familias = [...new Set(resultados.flatMap((r) => r.familias))];
+  const realizado = Object.fromEntries(familias.map((f) => [
+    f, somaNewline(linhas.map((linha) => linha!.familias[f]?.realizado ?? 0)),
+  ]));
+  const meses = resultados.flatMap((r) => r.competencias);
+  const competencias = new Set(meses);
+  if (competencias.size === 0 || competencias.size !== meses.length) return null;
   const media = Object.fromEntries(
-    Object.entries(soma).map(([f, v]) => [f, Math.round((v / nMesesEscolhidos) * 100) / 100]),
+    Object.entries(realizado).map(([f, v]) => [f, v / competencias.size]),
   );
-  return { media, realizado: {}, familia_pct: {}, metas: {} };
+  const base = resultados.length === 1 ? baseMetasDaLinha(resultados[0], linhas[0]!) : null;
+  return { media, realizado, familia_pct: base?.familia_pct ?? {}, metas: base?.metas ?? {} };
 }

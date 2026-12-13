@@ -16,6 +16,8 @@ type NumMap = Record<string, number | string | null> | null | undefined;
 
 /** Linha devolvida pela RPC get_performance_goals_bi. */
 export type MetasBiBackendRow = {
+  /** Newline: total oficial do intervalo, null se a consulta não pôde atribuir faturamento. */
+  realizadoNewlinePeriodo?: Record<string, number> | null;
   row_id: string;
   representative_id: string | null;
   rep_regiao: string | null;
@@ -254,8 +256,12 @@ export function buildMetasBiFacts(
         metaAtual,
         metaPadrao: padraoMensal == null ? null : padraoMensal * n,
         origem,
-        realizado: bv == null ? null : bv.valor * n,
-        fonte: bv?.fonte ?? null,
+        realizado: b?.realizadoNewlinePeriodo !== undefined
+          ? (b.realizadoNewlinePeriodo?.[familia] ?? null)
+          : bv == null ? null : bv.valor * n,
+        fonte: b?.realizadoNewlinePeriodo !== undefined
+          ? (b.realizadoNewlinePeriodo?.[familia] == null ? null : "realizado")
+          : (bv?.fonte ?? null),
       });
     }
   }

@@ -81,7 +81,7 @@ export function linhasExportacao(d: PeriodoCalculado) {
   const r = d.resultado;
   const sig = !!r.sigiloso;
   const ativas = r.linhas.filter((l) => !l.pendente);
-  const montar = (comValores: boolean) =>
+  const montar = (comValores: boolean, comparavel: boolean) =>
     ativas.map((l) => {
       const metas: Record<string, number> = {};
       const realizado: Record<string, number> = {};
@@ -89,9 +89,9 @@ export function linhasExportacao(d: PeriodoCalculado) {
       const metas_status: Record<string, FarolStatus> = {};
       for (const f of r.familias) {
         const c = l.familias[f];
-        if (comValores && c.meta !== null && c.meta > 0) {
-          metas[f] = c.meta;
-          realizado[f] = c.realizado_com_meta;
+        if (comValores && c.meta !== null && c.meta > 0) metas[f] = c.meta;
+        if (comValores && (!comparavel || (c.meta !== null && c.meta > 0))) {
+          realizado[f] = comparavel ? c.realizado_com_meta : c.realizado;
         }
         if (c.atingimento !== null) familia_pct[f] = c.atingimento;
         if (c.farol) metas_status[f] = c.farol as FarolStatus;
@@ -119,8 +119,8 @@ export function linhasExportacao(d: PeriodoCalculado) {
     atingimento[f] = r.totais.familias[f].atingimento;
   }
   return {
-    rows: montar(!sig),
-    rowsRelatorio: montar(true),
+    rows: montar(!sig, false),
+    rowsRelatorio: montar(true, true),
     totals: { perFamilia, grand },
     atingimento,
   };

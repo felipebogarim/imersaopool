@@ -112,15 +112,15 @@ export const performanceNewlinePeriodoFn = createServerFn({ method: "POST" })
       .eq("representative_id", data.representativeId)
       .maybeSingle();
     if (fonte.error) throw new Error(fonte.error.message);
-    if (!fonte.data || fonte.data.fonte !== "newline" || !fonte.data.upload_newline_id)
-      return { fonte: "manual" as const };
+    if (!fonte.data || fonte.data.fonte !== "newline") return { fonte: "manual" as const };
+    if (!fonte.data.upload_newline_id) throw new Error("Fonte Newline sem versão operacional disponível.");
 
     // Modalidade decidida na versão Newline ativa (as linhas trazem realizado ou média) e a
     // planilha-base de metas registrada na fonte. O acesso ao representante já foi conferido.
     const ativa = (await rpcAdmin(db, "newline_svc_base_upload", {
       _upload_id: fonte.data.upload_newline_id,
     })) as BaseSvc | null;
-    if (!ativa || ativa.company_id !== empresa)
+    if (!ativa || ativa.company_id !== empresa || ativa.representative_id !== data.representativeId)
       throw new Error("Versão Newline ativa não encontrada");
     const modalidade = modalidadeDaBase(ativa);
     const baseId = fonte.data.upload_manual_id as string | null;
@@ -146,6 +146,7 @@ export const performanceNewlinePeriodoFn = createServerFn({ method: "POST" })
       .select("regra_entrega_futura")
       .eq("company_id", empresa)
       .maybeSingle();
+    if (cfg.error) throw new Error(cfg.error.message);
     const regra =
       (cfg.data?.regra_entrega_futura as "faturamento" | "remessa" | undefined) ?? "faturamento";
 
@@ -153,6 +154,23 @@ export const performanceNewlinePeriodoFn = createServerFn({ method: "POST" })
     const mesAtual = `${hoje.getUTCFullYear()}-${String(hoje.getUTCMonth() + 1).padStart(2, "0")}-01`;
     const periodo = { tipo: data.tipo, inicio: P.mesISO(data.inicio), fim: P.mesISO(data.fim) };
     const competencias = P.competenciasEfetivas(periodo, mesAtual);
+    if (competencias.length) {
+      const execucoes = await db.from("newline_sync_runs")
+        .select("status,tipo,competencia_inicio,competencia_fim,cod_representante,resultado")
+        .eq("company_id", empresa)
+        .in("status", ["sucesso", "parcial", "erro"])
+        .lte("competencia_inicio", competencias[competencias.length - 1])
+        .gte("competencia_fim", competencias[0])
+        .order("finalizado_em", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false })
+        .limit(100);
+      if (execucoes.error) throw new Error("Integridade do faturamento Newline indisponível.");
+      const { competenciasBloqueadas } = await import("./newline-integridade-periodo");
+      const bloqueadas = competenciasBloqueadas(competencias, cod, execucoes.data ?? []);
+      if (bloqueadas.length) {
+        throw new Error(`Faturamento Newline indisponível para ${bloqueadas.map((m) => m.slice(0, 7)).join(", ")}: atualização divergente ou incompleta.`);
+      }
+    }
 
     const [agregados, clientesNL, clientesPF, decisoes, ciclos, ultimaAtualizacao] =
       await Promise.all([
@@ -275,7 +293,7 @@ export const fontePerformanceFn = createServerFn({ method: "POST" })
       .eq("representative_id", data.representativeId)
       .maybeSingle();
     if (fonte.error) throw new Error(fonte.error.message);
-    const newline = fonte.data?.fonte === "newline" && !!fonte.data?.upload_newline_id;
+    const newline = fonte.data?.fonte === "newline";
     let atualizacao: "disponivel" | "bloqueada" | "sem_permissao" = "sem_permissao";
     let motivo: string | null = null;
     if (newline && nivel === "equipe") {

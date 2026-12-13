@@ -306,21 +306,20 @@ describe("BI Metas com fonte Newline", () => {
     ]);
   });
 
-  it("realizado do BI Metas = faturamento oficial exato dos meses (média × meses)", () => {
+  it("preserva o total do BI Metas e exclui meses futuros do denominador da média", () => {
     const d = periodo();
     const b = baseMetasDosPeriodos([d.resultado], { razaoSocial: "ROVA ILUMINACAO LTDA" }, 10)!;
     expect(b.media["DECOR NEWLINE"]).toBe(1000);
-    // 12 meses escolhidos, 10 com faturamento: 10000 / 12 por mês, × 12 = 10000
+    // 12 meses escolhidos, 10 competências efetivas: média mensal de 1.000.
     const b12 = baseMetasDosPeriodos([d.resultado], { razaoSocial: "ROVA ILUMINACAO LTDA" }, 12)!;
-    expect(b12.media["DECOR NEWLINE"] * 12).toBeCloseTo(10000, 1);
-    // dois períodos: soma
-    const b2 = baseMetasDosPeriodos(
+    expect(b12.realizado["DECOR NEWLINE"]).toBe(10000);
+    expect(b12.media["DECOR NEWLINE"]).toBe(1000);
+    // A mesma competência não pode ser contada duas vezes.
+    expect(baseMetasDosPeriodos(
       [d.resultado, d.resultado],
       { razaoSocial: "ROVA ILUMINACAO LTDA" },
       20,
-    )!;
-    expect(b2.media.PERFIL).toBe(50);
-    expect(b2.familia_pct).toEqual({});
+    )).toBeNull();
     // pendente, fora da carteira e sigilo: sem base
     expect(
       baseMetasDosPeriodos([d.resultado], { razaoSocial: "CLIENTE PENDENTE LTDA" }, 10),

@@ -160,12 +160,13 @@ export function lookupFamilyNum(record: unknown, family: string): number | null 
 export function baseFromBackend(
   base: GoalsState["base"],
   categoria?: string | null,
+  permitirEstimativa = true,
 ): BaseFinanceira {
   void categoria;
   const out: BaseFinanceira = {};
   if (!base) return out;
   for (const f of CANONICAL_FAMILIES) {
-    const r = mediaDoPortfolio(base, f);
+    const r = mediaDoPortfolio(base, f, permitirEstimativa);
     if (r) out[f] = { valor: r.valor, fonte: r.fonte };
   }
   return out;

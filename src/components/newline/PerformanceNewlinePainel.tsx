@@ -1,3 +1,4 @@
+import { saldoDaMeta } from "@/lib/newline-valores";
 // Performance de representante com fonte Newline: período livre (mês, trimestre, semestre, ano ou
 // intervalo) calculado do faturamento oficial já sincronizado, sem planilha nem escolha de versão.
 // O mesmo período alimenta o BI e as exportações (performance-newline-cliente / -adaptador).
@@ -66,6 +67,7 @@ export function PerformanceNewlinePainel({
   }, [qc, q.dataUpdatedAt]);
   const d = q.data ?? null;
   const r = d?.resultado;
+  const saldo = r ? saldoDaMeta(r.totais.total.meta, r.totais.total.realizado_com_meta) : null;
   const sigiloso = !equipe || !!(r as { sigiloso?: boolean } | undefined)?.sigiloso;
   const estado = useEstadoAtualizacaoNewline(equipe).estado;
   const divergente =
@@ -86,6 +88,8 @@ export function PerformanceNewlinePainel({
     if (tipo === "excel")
       exportPerformanceXlsx({
         filename: nome,
+        newlineOficial: true,
+        exibirRealizadoNewline: !sigiloso,
         representante: repNome,
         periodo: d.periodo.rotulo,
         familias: d.resultado.familias,
@@ -173,7 +177,7 @@ export function PerformanceNewlinePainel({
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             {!sigiloso && (
               <Indicador
-                rotulo="Realizado"
+                rotulo="Realizado atribuído às famílias"
                 valor={brl(r.totais.total.realizado)}
                 sub={d.periodo.rotulo}
               />
@@ -182,7 +186,11 @@ export function PerformanceNewlinePainel({
               <Indicador
                 rotulo="Meta do período"
                 valor={brl(r.totais.total.meta)}
-                sub={`${d.competencias.length} mês(es) · clientes com meta completa`}
+                sub={!saldo
+                  ? "Sem meta elegível"
+                  : saldo.excedente > 0
+                    ? `Excedente: ${brl(saldo.excedente)}`
+                    : `Falta para a meta: ${brl(saldo.falta)}`}
               />
             )}
             <Indicador

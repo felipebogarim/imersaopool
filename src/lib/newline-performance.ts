@@ -4,6 +4,8 @@
 // cada código de cliente entra em no máximo uma linha; pendências ficam identificadas.
 import { NEWLINE_FAMILIAS, familiaDoUpload, normTexto, type NewlineFamilia } from "./newline-fat";
 
+import { centavosNewline, somarCentavos } from "./newline-valores";
+
 export type Modalidade = "realizado" | "media";
 
 export interface BaseRow {
@@ -181,9 +183,10 @@ export function montarPerformanceNewline(args: {
   const familiasFora = new Set<string>();
   for (const a of args.agregados) {
     if (!meses.has(a.competencia)) continue;
-    totalNL += a.valor;
+    const valor = centavosNewline(a.valor);
+    totalNL = somarCentavos(totalNL, valor);
     if (a.cod_cliente === null) {
-      semCliente += a.valor;
+      semCliente = somarCentavos(semCliente, valor);
       continue;
     }
     const e = porCodigo.get(a.cod_cliente) ?? { fam: new Map(), semFam: 0 };
@@ -191,12 +194,12 @@ export function montarPerformanceNewline(args: {
     const fu = a.familia ? familiaDoUpload(base.familias, a.familia) : null;
     if (!a.familia || !fu) {
       if (a.familia && !fu) familiasFora.add(a.familia);
-      e.semFam += a.valor;
-      semFamilia += a.valor;
+      e.semFam = somarCentavos(e.semFam, valor);
+      semFamilia = somarCentavos(semFamilia, valor);
       continue;
     }
     const m = e.fam.get(fu) ?? new Map();
-    m.set(a.competencia, (m.get(a.competencia) ?? 0) + a.valor);
+    m.set(a.competencia, somarCentavos(m.get(a.competencia) ?? 0, valor));
     e.fam.set(fu, m);
   }
 
@@ -287,20 +290,21 @@ export function montarPerformanceNewline(args: {
     for (const c of cods) {
       const e = porCodigo.get(c);
       if (!e) continue;
-      semFam += e.semFam;
+      semFam = somarCentavos(semFam, e.semFam);
       for (const [f, m] of e.fam) {
         for (const [comp, v] of m) {
           mensal[f] = mensal[f] ?? {};
-          mensal[f][comp] = arred((mensal[f][comp] ?? 0) + v);
-          realizado[f] = (realizado[f] ?? 0) + v;
+          mensal[f][comp] = somarCentavos(mensal[f][comp] ?? 0, v);
+          realizado[f] = somarCentavos(realizado[f] ?? 0, v);
         }
       }
     }
     for (const f of Object.keys(realizado)) {
-      media[f] = arred(realizado[f] / competencias.length);
-      realizado[f] = arred(realizado[f]);
+      media[f] = realizado[f] / (100 * competencias.length);
+      realizado[f] /= 100;
+      for (const comp of Object.keys(mensal[f])) mensal[f][comp] /= 100;
     }
-    return { realizado, media, mensal, semFam: arred(semFam) };
+    return { realizado, media, mensal, semFam: semFam / 100 };
   }
 
   const linhas: LinhaNewline[] = [];
@@ -397,7 +401,7 @@ export function montarPerformanceNewline(args: {
   for (const l of linhas)
     for (const c of l.vinculo.cod_clientes) {
       const e = porCodigo.get(c);
-      if (e) for (const m of e.fam.values()) for (const v of m.values()) atribuido += v;
+      if (e) for (const m of e.fam.values()) for (const v of m.values()) atribuido = somarCentavos(atribuido, v);
     }
   const pendentes = [...reservadosPendentes]
     .filter((c) => !usados.has(c) && porCodigo.has(c))
@@ -405,7 +409,7 @@ export function montarPerformanceNewline(args: {
   let totPend = 0;
   for (const c of pendentes) {
     const e = porCodigo.get(c)!;
-    for (const m of e.fam.values()) for (const v of m.values()) totPend += v;
+    for (const m of e.fam.values()) for (const v of m.values()) totPend = somarCentavos(totPend, v);
   }
   const porStatus: Record<string, number> = {};
   for (const l of linhas) porStatus[l.vinculo.status] = (porStatus[l.vinculo.status] ?? 0) + 1;
@@ -416,11 +420,11 @@ export function montarPerformanceNewline(args: {
     familias: base.familias,
     linhas,
     diagnostico: {
-      total_newline: arred(totalNL),
-      total_atribuido: arred(atribuido),
-      total_sem_familia: arred(semFamilia),
-      total_sem_cliente: arred(semCliente),
-      total_codigos_pendentes: arred(totPend),
+      total_newline: totalNL / 100,
+      total_atribuido: atribuido / 100,
+      total_sem_familia: semFamilia / 100,
+      total_sem_cliente: semCliente / 100,
+      total_codigos_pendentes: totPend / 100,
       codigos_pendentes: pendentes,
       familias_fora_do_upload: [...familiasFora],
       linhas_por_status: porStatus,

@@ -24,7 +24,6 @@ import {
   changedFamilies,
   mergeSaved,
   projectedTotalAttainment,
-  realizadoBase,
   buildInitialDrafts,
   copyRepSuggestion,
   displayPercents,
@@ -207,12 +206,19 @@ export function MetasPainel({
   // null (Newline sem base: pendente ou fora da carteira) = sem dado, nunca a base da versão.
   const baseEfetiva =
     cliente.baseNewline === undefined ? goals?.base : (cliente.baseNewline ?? undefined);
-  const base = useMemo(() => baseFromBackend(baseEfetiva), [baseEfetiva]);
+  const fonteNewline = cliente.baseNewline !== undefined;
+  const base = useMemo(
+    () => baseFromBackend(baseEfetiva, undefined, !fonteNewline),
+    [baseEfetiva, fonteNewline],
+  );
   const { data: minimosRes } = useMetasMinimos(dbEnabled && role === "gestor");
   const minimos = minimosRes?.available ? minimosRes.itens : null;
   // Média mensal de compras: FONTE ÚNICA (performance-media-cliente) para timeline, alerta e
   // gauge. Vem da base já carregada com a página; nenhuma consulta posterior a substitui.
-  const mediaCliente = useMemo(() => mediaMensalCompras(baseEfetiva), [baseEfetiva]);
+  const mediaCliente = useMemo(
+    () => mediaMensalCompras(baseEfetiva, !fonteNewline),
+    [baseEfetiva, fonteNewline],
+  );
   // Classificação comercial (Silver/Gold/Black) — independe de "Metas Mínimas" e da meta do
   // gestor. Usa a categoria cadastrada do cliente, a mesma do cabeçalho.
   // Fechamento anual (jan–dez): acumulado do ano até o último mês consolidado da base.
@@ -227,14 +233,14 @@ export function MetasPainel({
   const summary = useMemo(() => summarizeDrafts(drafts), [drafts]);
   const percents = useMemo(() => displayPercents(summary.composicao), [summary.composicao]);
   const comparativo = useMemo(
-    () => buildComparativo(drafts, atingimento, vis, base),
-    [drafts, atingimento, vis, base],
+    () => buildComparativo(drafts, atingimento, vis, base, !fonteNewline),
+    [drafts, atingimento, vis, base, fonteNewline],
   );
   const semReferencia = drafts.every((d) => d.referencia == null);
   const totalOficial = sanitizeRatio(cliente.totalPct);
   const totalProjetado = useMemo(
-    () => projectedTotalAttainment(drafts, atingimento, base),
-    [drafts, atingimento, base],
+    () => projectedTotalAttainment(drafts, atingimento, base, !fonteNewline),
+    [drafts, atingimento, base, fonteNewline],
   );
   const totalStatus = statusFromRatio(totalProjetado.ratio);
   const unsaved = useMemo(
@@ -259,7 +265,7 @@ export function MetasPainel({
   // Com cenário 9MM/8MM, a simulação segue sobre a meta atual do ciclo, como antes.
   const gaugePeriodo = cliente.metaPeriodo && cenarioMM == null ? cliente.metaPeriodo : null;
   // Base do gauge = a mesma média mensal (nunca derivada da meta do gestor).
-  const totalRealizado = mediaCliente.total ?? 0;
+  const totalRealizado = fonteNewline ? mediaCliente.total : (mediaCliente.total ?? 0);
   const displayedAtingimento =
     mediaCliente.total != null && displayedMeta > 0 ? mediaCliente.total / displayedMeta : null;
 
@@ -522,17 +528,27 @@ export function MetasPainel({
 
           {/* 2. Timeline de Categoria: Faixa preenchida, caminho até a próxima categoria, manutenção e upgrade */}
           <div className="lg:col-span-8 flex flex-col h-full">
+            {fonteNewline ? (
+              <div className="rounded-lg border p-4">
+                <p className="font-medium">Categoria oficial: {cliente.categoria ?? "Sem categoria"}</p>
+                <p className="text-sm text-muted-foreground">
+                  A categoria financeira exige competências fechadas e conciliadas e confirmação
+                  dos meses de elegibilidade do cliente na carteira.
+                </p>
+              </div>
+            ) : (
             <CategoriaTimelineCard
               situacao={situacaoCat}
               mediaCliente={mediaCliente}
               periodoLabel={cliente.periodoLabel}
             />
+            )}
           </div>
         </div>
 
         {/* 3. Destaque separado: Alerta de Situação (degrade, upgrade, consolidação) */}
         <div ref={alertaRef}>
-          <AlertaSituacaoCard situacao={situacaoCat} periodoLabel={cliente.periodoLabel} />
+          {!fonteNewline && <AlertaSituacaoCard situacao={situacaoCat} periodoLabel={cliente.periodoLabel} />}
         </div>
       </div>
 
