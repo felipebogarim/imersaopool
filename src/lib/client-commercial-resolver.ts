@@ -13,6 +13,13 @@ type BuscaNewline = (repId: string, alvo: AlvoCliente) => Promise<ClienteNewline
 const buscaNewlinePadrao: BuscaNewline = async (repId, alvo) =>
   (await import("./performance-newline-cliente")).clienteNewlineNoPeriodo(repId, alvo);
 
+/** Representante pelo código ERP do cadastro no vínculo de representante aprovado (ou null). */
+type RepresentanteDoCodigo = (clientId: string) => Promise<string | null>;
+const representantePadrao: RepresentanteDoCodigo = async (clientId) => {
+  const { representanteDoClienteFn } = await import("./performance-newline.functions");
+  return (await representanteDoClienteFn({ data: { clientId } }))?.representativeId ?? null;
+};
+
 export interface ResolvedClientCommercialData {
   status: "linked" | "not_found";
   clientId: string;
@@ -107,6 +114,8 @@ export async function resolveClientCommercialData(
     customSupabase?: typeof supabase;
     /** Performance Newline por período (padrão: o mesmo motor do painel e do BI). */
     newline?: BuscaNewline;
+    /** Cadastro sem representative_id: representante pelo cod_representante (vínculo aprovado). */
+    representanteDoCodigo?: RepresentanteDoCodigo;
   },
 ): Promise<ResolvedClientCommercialData | { status: "not_found" }> {
   const sb = options?.customSupabase || supabase;
@@ -122,7 +131,29 @@ export async function resolveClientCommercialData(
     return { status: "not_found" };
   }
 
-  const targetRepId = options?.forcedRepresentativeId || clientInfo.representative_id;
+  // Cadastros importados do ERP não têm representative_id: o representante vem do código ERP do
+  // cadastro no vínculo de representante aprovado na integração. Sem ele o cliente caía na busca
+  // por nome nas versões de planilha, fora do consolidador Newline. Falha na consulta é mostrada.
+  let targetRepId = options?.forcedRepresentativeId || clientInfo.representative_id;
+  if (!targetRepId) {
+    try {
+      targetRepId = await (options?.representanteDoCodigo ?? representantePadrao)(clientInfo.id);
+    } catch (e) {
+      return {
+        status: "linked",
+        clientId: clientInfo.id,
+        razaoSocial: clientInfo.razao_social,
+        nomeFantasia: clientInfo.nome_fantasia,
+        representativeId: null,
+        categoria: clientInfo.categoria,
+        geralPct: null,
+        periodoLabel: "",
+        familias: [],
+        source: "client_record",
+        pendencia: `Falha ao identificar o representante do cliente: ${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
+  }
 
   // Representante com fonte Newline: o cliente é resolvido no período escolhido na Performance,
   // pelo vínculo comercial (código ERP no agrupamento confirmado) e com as mesmas regras do gráfico

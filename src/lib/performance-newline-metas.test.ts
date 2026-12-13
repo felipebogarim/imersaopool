@@ -282,6 +282,62 @@ describe("Visão Imersão 2: resolvedor comercial com fonte Newline", () => {
     expect(r.status === "linked" && r.pendencia).toMatch(/Vínculo Newline pendente/);
   });
 
+  // Produção: os cadastros da ROVA (4832, 5026, 6001, 6003) vieram do ERP sem representative_id; o
+  // representante só é conhecido pelo cod_representante 4623 no vínculo aprovado (newline_rep_map).
+  const semRep = {
+    from: (t: string) => {
+      if (t !== "clients") throw new Error(`não deveria ler ${t} (busca por nome nas planilhas)`);
+      const data = { ...cliente, representative_id: null };
+      return { select: () => ({ eq: () => ({ single: async () => ({ data }) }) }) };
+    },
+  } as never;
+
+  it("cadastro sem representative_id: representante pelo código ERP, mesma linha do consolidador", async () => {
+    const d = periodo();
+    const pedidos: string[] = [];
+    const r = await resolveClientCommercialData("cli-6003", {
+      customSupabase: semRep,
+      representanteDoCodigo: async (id) => (pedidos.push(id), "rep-norberto"),
+      newline: async (rep, alvo) => {
+        expect(rep).toBe("rep-norberto");
+        return busca(d)(rep, alvo);
+      },
+    });
+    expect(pedidos).toEqual(["cli-6003"]);
+    expect(r.status === "linked" && r.source).toBe("newline_periodo");
+    expect(r.status === "linked" && r.representativeId).toBe("rep-norberto");
+    expect(r.status === "linked" && r.geralPct).toBeCloseTo(70, 8);
+    expect(r.status === "linked" && r.codigosNewline).toEqual([5026, 4832, 6001, 6003]);
+  });
+
+  it("cadastro com representative_id não consulta o vínculo pelo código", async () => {
+    const d = periodo();
+    const r = await resolveClientCommercialData("cli-6003", {
+      customSupabase: sb,
+      representanteDoCodigo: async () => {
+        throw new Error("não deveria consultar");
+      },
+      newline: busca(d),
+    });
+    expect(r.status === "linked" && r.source).toBe("newline_periodo");
+  });
+
+  it("falha ao identificar o representante aparece, sem cair na busca por nome", async () => {
+    const r = await resolveClientCommercialData("cli-6003", {
+      customSupabase: semRep,
+      representanteDoCodigo: async () => {
+        throw new Error("Acesso negado");
+      },
+      newline: async () => {
+        throw new Error("não deveria consultar");
+      },
+    });
+    expect(r.status === "linked" && r.geralPct).toBeNull();
+    expect(r.status === "linked" && r.pendencia).toBe(
+      "Falha ao identificar o representante do cliente: Acesso negado",
+    );
+  });
+
   it("falha de integração é diferente de ausência de dados", async () => {
     const r = await resolveClientCommercialData("cli-6003", {
       customSupabase: sb,

@@ -316,3 +316,46 @@ export const solicitarAtualizacaoNewlineFn = createServerFn({ method: "POST" })
     const d = r.data as { criada: boolean; run_id: string; status: string };
     return { criada: d.criada, runId: d.run_id, status: d.status };
   });
+
+/**
+ * Representante comercial de um cadastro pelo identificador estável do ERP: o cod_representante do
+ * cliente no vínculo ativo de representante aprovado na integração (newline_rep_map). Cadastros
+ * importados do ERP chegam sem representative_id; sem isto o cliente nunca chega à Performance
+ * Newline do seu representante. Só leitura; nunca por nome.
+ */
+export const representanteDoClienteFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ clientId: z.string().uuid() }))
+  .handler(async ({ data, context }) => {
+    const ctx = context as unknown as Ctx;
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const db = supabaseAdmin as Db;
+    const p = await papeis(ctx);
+    const cli = await db
+      .from("clients")
+      .select("company_id, representative_id, cod_representante")
+      .eq("id", data.clientId)
+      .maybeSingle();
+    if (cli.error) throw new Error(cli.error.message);
+    if (!cli.data || (!p.externo && cli.data.company_id !== p.empresa)) return null;
+    if (cli.data.representative_id) {
+      const representativeId = String(cli.data.representative_id);
+      await acessoAoRepresentante(ctx, db, representativeId);
+      return { representativeId };
+    }
+    const cod = Number(String(cli.data.cod_representante ?? "").trim());
+    if (!Number.isInteger(cod) || cod <= 0) return null;
+    const map = await db
+      .from("newline_rep_map")
+      .select("representative_id")
+      .eq("company_id", cli.data.company_id)
+      .eq("cod_representante", cod)
+      .eq("ativo", true)
+      .maybeSingle();
+    if (map.error) throw new Error(map.error.message);
+    if (!map.data?.representative_id) return null;
+    const representativeId = String(map.data.representative_id);
+    // Mesmo controle de acesso da Performance do representante (erro para quem não pode ver).
+    await acessoAoRepresentante(ctx, db, representativeId);
+    return { representativeId };
+  });
