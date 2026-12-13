@@ -140,6 +140,8 @@ export interface ItemMetaCiclo {
   familia: string;
   vigente_desde: string;
   meta_mensal: number | null;
+  /** performance_goal_items.origem: padrao | ia | representante | gestor. */
+  origem?: string | null;
 }
 export interface CicloMeta {
   cliente_key: string;
@@ -169,13 +171,28 @@ export interface ResolvedorMetas {
   } | null;
 }
 
-export function criarResolvedorMetas(
+/**
+ * Precedência entre a planilha-base e as metas oficiais dos ciclos nas competências da planilha.
+ * - "planilha" (padrão, comportamento atual): nos meses da planilha-base vale só a planilha.
+ * - "gestor_vigente": nos meses da planilha, a meta oficial vigente do ciclo prevalece quando a
+ *   sua origem está em `origensQuePrevalecem` (padrão: só "gestor"); senão, a planilha.
+ * Fora dos meses da planilha, vale o ciclo em qualquer caso. A escolha da regra é decisão de
+ * negócio: o padrão não muda o resultado atual.
+ */
+export type PrecedenciaMetas = "planilha" | "gestor_vigente";
+export interface OpcoesMetas {
+  precedencia?: PrecedenciaMetas;
+  origensQuePrevalecem?: readonly string[];
+}
+
+type MotivoSemCiclo = "chave_repetida" | "sem_ciclo" | "ciclos_sobrepostos" | "sem_item";
+
+/** Índice dos ciclos pela chave do cliente, com as mesmas regras de identificação do motor. */
+function indiceDeCiclos(
   base: BaseMetas,
   ciclos: CicloMeta[],
   linhas: Pick<LinhaNewline, "razao_social">[],
-): ResolvedorMetas {
-  const baseComps = new Set(competenciasDoPeriodo(base.periodo_inicio, base.periodo_fim));
-  const nBase = baseComps.size;
+) {
   // Nome repetido na carteira: o ciclo não identifica a linha, então não é usado.
   const repetidos = new Set<string>();
   const vistos = new Set<string>();
@@ -196,9 +213,49 @@ export function criarResolvedorMetas(
     (NEWLINE_FAMILIAS as readonly string[]).includes(f)
       ? familiaDoUpload(base.familias, f as NewlineFamilia)
       : null;
+  /** Item oficial vigente (o de maior vigente_desde ≤ competência no único ciclo aplicável). */
+  return (
+    razao: string,
+    familia: string,
+    comp: string,
+  ): { item: ItemMetaCiclo } | { item: null; motivo: MotivoSemCiclo } => {
+    const k = chaveCliente(razao);
+    if (repetidos.has(k)) return { item: null, motivo: "chave_repetida" };
+    const vigentes = (porCliente.get(k) ?? []).filter(
+      (c) => mesISO(c.inicio) <= comp && comp <= mesISO(c.fim),
+    );
+    if (vigentes.length === 0) return { item: null, motivo: "sem_ciclo" };
+    if (vigentes.length > 1) return { item: null, motivo: "ciclos_sobrepostos" };
+    let melhor: ItemMetaCiclo | null = null;
+    for (const i of vigentes[0].itens) {
+      if (famCiclo(i.familia) !== familia || mesISO(i.vigente_desde) > comp) continue;
+      if (!melhor || i.vigente_desde > melhor.vigente_desde) melhor = i;
+    }
+    return melhor ? { item: melhor } : { item: null, motivo: "sem_item" };
+  };
+}
+
+const metaPositiva = (i: ItemMetaCiclo | null) =>
+  i !== null && i.meta_mensal !== null && Number(i.meta_mensal) > 0;
+
+export function criarResolvedorMetas(
+  base: BaseMetas,
+  ciclos: CicloMeta[],
+  linhas: Pick<LinhaNewline, "razao_social">[],
+  opcoes: OpcoesMetas = {},
+): ResolvedorMetas {
+  const baseComps = new Set(competenciasDoPeriodo(base.periodo_inicio, base.periodo_fim));
+  const nBase = baseComps.size;
+  const itemVigente = indiceDeCiclos(base, ciclos, linhas);
+  const prevalecem = new Set(opcoes.origensQuePrevalecem ?? ["gestor"]);
 
   return (linha, familia, comp) => {
     if (baseComps.has(comp)) {
+      if (opcoes.precedencia === "gestor_vigente") {
+        const { item } = itemVigente(linha.razao_social, familia, comp);
+        if (item && metaPositiva(item) && prevalecem.has(String(item.origem ?? "")))
+          return { valor: Number(item.meta_mensal), origem: "ciclo" };
+      }
       const m = linha.metas?.[familia];
       if (typeof m === "number" && Number.isFinite(m) && m > 0)
         return {
@@ -207,20 +264,94 @@ export function criarResolvedorMetas(
         };
       return null;
     }
-    const k = chaveCliente(linha.razao_social);
-    if (repetidos.has(k)) return null;
-    const vigentes = (porCliente.get(k) ?? []).filter(
-      (c) => mesISO(c.inicio) <= comp && comp <= mesISO(c.fim),
-    );
-    if (vigentes.length !== 1) return null;
-    let melhor: ItemMetaCiclo | null = null;
-    for (const i of vigentes[0].itens) {
-      if (famCiclo(i.familia) !== familia || mesISO(i.vigente_desde) > comp) continue;
-      if (!melhor || i.vigente_desde > melhor.vigente_desde) melhor = i;
-    }
-    if (!melhor || melhor.meta_mensal === null || !(melhor.meta_mensal > 0)) return null;
-    return { valor: Number(melhor.meta_mensal), origem: "ciclo" };
+    const { item } = itemVigente(linha.razao_social, familia, comp);
+    if (!item || !metaPositiva(item)) return null;
+    return { valor: Number(item.meta_mensal), origem: "ciclo" };
   };
+}
+
+/** Uma meta oficial (do ciclo) que a Performance não usa numa competência, e por quê. */
+export interface MetaNaoAplicada {
+  cliente_key: string;
+  familia: string;
+  competencia: string;
+  meta_ciclo: number;
+  origem: string | null;
+  /** Meta da planilha-base na mesma competência (R$/mês), quando houver. */
+  meta_planilha: number | null;
+  motivo: "planilha_prevalece" | "chave_repetida" | "ciclos_sobrepostos" | "sem_linha";
+}
+
+/**
+ * Diagnóstico (sem alterar nada): metas oficiais de ciclos com origem em `origens` que ficam fora
+ * do cálculo da Performance nas competências informadas, pela regra de precedência escolhida.
+ * Ciclos cuja chave não corresponde a nenhuma linha aparecem como "sem_linha".
+ */
+export function metasDoCicloNaoAplicadas(
+  base: BaseMetas,
+  ciclos: CicloMeta[],
+  linhas: Pick<LinhaNewline, "razao_social" | "metas">[],
+  competencias: readonly string[],
+  opcoes: OpcoesMetas & { origens?: readonly string[] } = {},
+): MetaNaoAplicada[] {
+  const origens = new Set(opcoes.origens ?? ["gestor"]);
+  const metaDe = criarResolvedorMetas(base, ciclos, linhas, opcoes);
+  const porChave = new Map<string, Pick<LinhaNewline, "razao_social" | "metas">[]>();
+  for (const l of linhas) {
+    const k = chaveCliente(l.razao_social);
+    porChave.set(k, [...(porChave.get(k) ?? []), l]);
+  }
+  const famCiclo = (f: string) =>
+    (NEWLINE_FAMILIAS as readonly string[]).includes(f)
+      ? familiaDoUpload(base.familias, f as NewlineFamilia)
+      : null;
+  const out: MetaNaoAplicada[] = [];
+  for (const c of ciclos) {
+    const k = chaveCliente(c.cliente_key);
+    const ls = porChave.get(k) ?? [];
+    const comCiclo = ciclos.filter((d) => chaveCliente(d.cliente_key) === k);
+    for (const comp of competencias) {
+      if (!(mesISO(c.inicio) <= comp && comp <= mesISO(c.fim))) continue;
+      const fams = new Set(c.itens.map((i) => i.familia));
+      for (const famC of fams) {
+        const familia = famCiclo(famC);
+        if (!familia) continue;
+        let item: ItemMetaCiclo | null = null;
+        for (const i of c.itens)
+          if (i.familia === famC && mesISO(i.vigente_desde) <= comp)
+            if (!item || i.vigente_desde > item.vigente_desde) item = i;
+        if (!item || !metaPositiva(item) || !origens.has(String(item.origem ?? ""))) continue;
+        const reg = {
+          cliente_key: k,
+          familia,
+          competencia: comp,
+          meta_ciclo: Number(item.meta_mensal),
+          origem: item.origem ?? null,
+        };
+        if (ls.length === 0) {
+          out.push({ ...reg, meta_planilha: null, motivo: "sem_linha" });
+          continue;
+        }
+        if (ls.length > 1) {
+          out.push({ ...reg, meta_planilha: null, motivo: "chave_repetida" });
+          continue;
+        }
+        const vigentes = comCiclo.filter((d) => mesISO(d.inicio) <= comp && comp <= mesISO(d.fim));
+        if (vigentes.length > 1) {
+          out.push({ ...reg, meta_planilha: null, motivo: "ciclos_sobrepostos" });
+          continue;
+        }
+        const r = metaDe(ls[0], familia, comp);
+        if (r?.origem === "ciclo") continue; // aplicada
+        out.push({
+          ...reg,
+          meta_planilha: r?.origem === "planilha" ? r.valor : null,
+          motivo: "planilha_prevalece",
+        });
+      }
+    }
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ cálculo

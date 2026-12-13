@@ -168,7 +168,7 @@ export const performanceNewlinePeriodoFn = createServerFn({ method: "POST" })
         db
           .from("performance_goal_cycles")
           .select(
-            "cliente_key, inicio, fim, performance_goal_items(familia, vigente_desde, meta_mensal)",
+            "cliente_key, inicio, fim, performance_goal_items(familia, vigente_desde, meta_mensal, origem)",
           )
           .eq("company_id", empresa)
           .eq("representative_id", data.representativeId)
@@ -179,7 +179,12 @@ export const performanceNewlinePeriodoFn = createServerFn({ method: "POST" })
               inicio: string;
               fim: string;
               performance_goal_items:
-                | { familia: string; vigente_desde: string; meta_mensal: number | null }[]
+                | {
+                    familia: string;
+                    vigente_desde: string;
+                    meta_mensal: number | null;
+                    origem: string | null;
+                  }[]
                 | null;
             }[];
           }),
@@ -217,7 +222,12 @@ export const performanceNewlinePeriodoFn = createServerFn({ method: "POST" })
           inicio: string;
           fim: string;
           performance_goal_items:
-            | { familia: string; vigente_desde: string; meta_mensal: number | null }[]
+            | {
+                familia: string;
+                vigente_desde: string;
+                meta_mensal: number | null;
+                origem: string | null;
+              }[]
             | null;
         }[]
       ).map((c) => ({
