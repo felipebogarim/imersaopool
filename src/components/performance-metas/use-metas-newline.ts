@@ -7,7 +7,7 @@ import {
   fonteVerificada,
   type DadosPeriodo,
 } from "@/lib/performance-newline-cliente";
-import { lerPeriodo, mesAtualISO } from "@/lib/performance-newline-selecao";
+import { lerPeriodo, mesAtualISO, useVersaoDosPeriodos } from "@/lib/performance-newline-selecao";
 import {
   baseMetasDosPeriodos,
   casarCliente,
@@ -17,6 +17,11 @@ import {
 } from "@/lib/performance-newline-metas";
 import type { LinhaPeriodo, Periodo } from "@/lib/performance-newline-periodo";
 import type { MetasBiBackendRow } from "@/lib/performance-metas-bi";
+import {
+  apuracaoDaLinhaNewline,
+  janelaApuradaAte,
+  type ApuracaoReal,
+} from "@/lib/categoria-oficial";
 
 export type NewlineDoRep =
   | { repId: string; dados: DadosPeriodo[]; rotulo: string }
@@ -28,6 +33,8 @@ export type NewlineDoRep =
  */
 export function useNewlineDosReps(repIds: readonly string[], meses?: readonly string[] | null) {
   const ids = [...new Set(repIds)].sort();
+  // Re-renderiza ao trocar o período em qualquer tela (o filtro desta página ou a Performance).
+  useVersaoDosPeriodos();
   // O período de cada representante entra na chave: trocar o período na Performance recalcula.
   const periodosDaPerformance = meses
     ? "meses-escolhidos"
@@ -134,5 +141,40 @@ export function aplicarNewlineNoBiMetas(
       media: base?.media ?? {},
       familia_pct: base?.familia_pct ?? {},
     };
+  });
+}
+
+/**
+ * Faturamento real do cliente na janela da próxima revisão oficial de categoria (competências
+ * fechadas), independente do período de análise escolhido. Só representantes Newline; Excel: null
+ * (a planilha não traz faturamento real mês a mês para certificar a classificação).
+ */
+export function useApuracaoCategoria(repId: string | null, razaoSocial: string | null) {
+  const janela = janelaApuradaAte(new Date().toISOString().slice(0, 10));
+  return useQuery({
+    queryKey: ["performance-metas", "apuracao-categoria", repId, razaoSocial, janela?.fim ?? null],
+    enabled: !!repId && !!razaoSocial,
+    queryFn: async (): Promise<{
+      janela: NonNullable<typeof janela>;
+      apuracao: ApuracaoReal;
+    } | null> => {
+      if (!repId || !razaoSocial || !janela) return null;
+      const f = await fonteVerificada(repId);
+      if (!f || f.fonte !== "newline") return null;
+      const d = await carregarPeriodoNewline(repId, {
+        tipo: "personalizado",
+        inicio: janela.inicio,
+        fim: janela.fim,
+      });
+      if (!d) return null;
+      const r = casarCliente(d.resultado.linhas, { razaoSocial });
+      return {
+        janela,
+        apuracao: apuracaoDaLinhaNewline(
+          d as unknown as Parameters<typeof apuracaoDaLinhaNewline>[0],
+          r && r.linha ? r.linha : null,
+        ),
+      };
+    },
   });
 }

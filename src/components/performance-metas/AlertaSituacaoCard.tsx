@@ -158,9 +158,9 @@ export function textoAlerta(s: SituacaoCategoria): Texto {
     case "risco_queda":
       return {
         ...base,
-        badge: `Risco de queda · ${cad}`,
+        badge: `Risco projetado · ${cad}`,
         titulo: `Média mensal${mEst} de ${m}, abaixo do piso de ${fmtBRL(s.pisoCadastrada)}/mês`,
-        mensagem: `Pela média, o cliente se enquadra em ${s.enquadrada ?? "faixa abaixo de Silver"}.${acum} Risco: sem acelerar as compras até dezembro, o cliente não sustenta ${cad} no fechamento anual.`,
+        mensagem: `Projeção (simulação pela média): faixa ${s.enquadrada ?? "abaixo de Silver"}; a categoria oficial continua ${cad} até a revisão formal.${acum} Risco: sem acelerar as compras até dezembro, o cliente não sustenta ${cad} no fechamento anual.`,
       };
   }
 }

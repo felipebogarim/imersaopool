@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { resolveClientCommercialData } from "./client-commercial-resolver";
 
 describe("client-commercial-resolver", () => {
-  it("considera o relatório mais recente (Janeiro a Agosto / Black) sobre o cadastro anterior (Gold)", async () => {
+  it("período e atingimento do relatório mais recente; categoria oficial do cadastro, sem gravar", async () => {
     // Mock do cliente que tinha "Gold" no cadastro
     const mockClient = {
       id: "client-top-light",
@@ -125,8 +125,10 @@ describe("client-commercial-resolver", () => {
 
     expect(result.status).toBe("linked");
     if (result.status === "linked") {
-      // Regra estrutural chave: Categoria e Período do relatório mais recente prevalecem
-      expect(result.categoria).toBe("Black");
+      // Período/atingimento do relatório mais recente; a categoria oficial (cadastro) não muda
+      // com a planilha e nunca é gravada durante a navegação.
+      expect(result.categoria).toBe("Gold");
+      expect(mockUpdate).not.toHaveBeenCalled();
       expect(result.periodoLabel).toBe("Janeiro a Agosto 2026");
       expect(result.source).toBe("performance_bi");
       expect(result.versionId).toBe("v-ago");
@@ -231,7 +233,7 @@ describe("client-commercial-resolver", () => {
 
     expect(result.status).toBe("linked");
     if (result.status === "linked") {
-      expect(result.categoria).toBe("Gold");
+      expect(result.categoria).toBe("Silver");
       expect(result.geralPct).toBe(95);
       expect(result.source).toBe("performance_bi");
     }

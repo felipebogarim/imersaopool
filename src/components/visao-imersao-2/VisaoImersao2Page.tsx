@@ -3,6 +3,9 @@ import { describeSaveError, normalizeVisitDate } from "@/lib/visao-imersao-2-sav
 
 import { useMemo, useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useVersaoDosPeriodos } from "@/lib/performance-newline-selecao";
+import { PeriodoAnaliseNewline } from "@/components/newline/PeriodoAnaliseNewline";
+import { useCategoriaOficial } from "@/components/performance-metas/use-categoria-oficial";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/AppShell";
@@ -496,9 +499,12 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
     avulso?.markdown?.match(/(?:local|cidade)\s*:\s*([^\n\r]+)/i)?.[1]?.trim() ||
     "";
 
+  // Trocar o período de análise recalcula o atingimento e o gráfico por família.
+  const versaoPeriodos = useVersaoDosPeriodos();
   const { data: commercialData, refetch: refetchCommercial } = useQuery({
     queryKey: [
       "vi2-commercial",
+      versaoPeriodos,
       avulso?.id,
       clientName,
       representativeName,
@@ -818,6 +824,11 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
       };
     },
   });
+
+  // Categoria oficial do histórico formal (quando implantado), independente do período.
+  const categoriaOficial = useCategoriaOficial(
+    commercialData && "clientId" in commercialData ? commercialData.clientId : null,
+  );
 
   async function fetchClientCommercialData(clientId: string) {
     return await resolveClientCommercialData(clientId);
@@ -1427,7 +1438,11 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
             visao={visao}
             teia={<BrandPositioningRadarV2 atual={visao} comparaveis={comparaveis} />}
             mode="imersao"
-            categoria={commercialData?.status === "linked" ? (commercialData as any).categoria : null}
+            categoria={
+              commercialData?.status === "linked"
+                ? categoriaOficial || (commercialData as any).categoria
+                : null
+            }
           />
 
           {partner && (
@@ -1529,6 +1544,15 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
         </div>
         
         {/* 5. RESULTADO POR FAMÍLIA — o mesmo gráfico e a mesma fonte do BI do cliente. */}
+        {!partner &&
+          commercialData &&
+          "source" in commercialData &&
+          commercialData.source === "newline_periodo" && (
+            <PeriodoAnaliseNewline
+              repId={commercialData.representativeId}
+              className="print:hidden"
+            />
+          )}
         {partner ? null : commercialData?.status === "linked" ? (
           <ClientFamiliasChart
             repId={(commercialData as any).representativeId}
@@ -1587,7 +1611,7 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
                 {commercialData?.status === "linked" && (
                   <>
                     <p><strong>Razão:</strong> {(commercialData as any).razaoSocial}</p>
-                    <p><strong>Categoria:</strong> {(commercialData as any).categoria || "—"}</p>
+                    <p><strong>Categoria:</strong> {categoriaOficial || (commercialData as any).categoria || "—"}</p>
                   </>
                 )}
                 <p><strong>Sinais válidos:</strong> {visao.executive_view.priority_signals.length}</p>

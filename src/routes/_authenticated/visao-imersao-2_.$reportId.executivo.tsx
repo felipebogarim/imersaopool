@@ -53,6 +53,9 @@ import { exportExecutiveReportPdf } from "@/lib/executive-report/pdf";
 import { buildExecutiveReadingFromImmersion } from "@/lib/executive-report/synthesis";
 import { extractTradeName } from "@/lib/executive-report/trade-name";
 import { resolveClientCommercialData } from "@/lib/client-commercial-resolver";
+import { useVersaoDosPeriodos } from "@/lib/performance-newline-selecao";
+import { PeriodoAnaliseNewline } from "@/components/newline/PeriodoAnaliseNewline";
+import { useCategoriaOficial } from "@/components/performance-metas/use-categoria-oficial";
 
 import {
   createExecutiveReport,
@@ -231,8 +234,10 @@ function RelatorioExecutivoPage() {
 
   const parentIsPartner = Boolean((parent?.structured_data as any)?.partner);
 
+  // Trocar o período de análise (aqui ou na Performance) recalcula atingimento e gráfico.
+  const versaoPeriodos = useVersaoDosPeriodos();
   const { data: commercial } = useQuery({
-    queryKey: ["exec-commercial", parentResolvedClientId, parentClientName],
+    queryKey: ["exec-commercial", parentResolvedClientId, parentClientName, versaoPeriodos],
     enabled: !parentIsPartner && Boolean(parentResolvedClientId || parentClientName),
     queryFn: async () => {
       let clientRow: any = null;
@@ -356,6 +361,9 @@ function RelatorioExecutivoPage() {
     },
   });
 
+  // Categoria oficial do histórico formal (quando implantado), independente do período.
+  const categoriaOficial = useCategoriaOficial(commercial?.clientId);
+
   // Leitura executiva = síntese estratégica na íntegra do relatório de imersão.
   const fullReading = useMemo(
     () => buildExecutiveReadingFromImmersion(parent?.structured_data),
@@ -408,10 +416,10 @@ function RelatorioExecutivoPage() {
         attainment,
         category: manual.has("category")
           ? base.client.category || null
-          : commercial?.categoria || base.client.category || null,
+          : categoriaOficial || commercial?.categoria || base.client.category || null,
       },
     };
-  }, [data, closed, commercial, fullReading, activeCompanyName, parent]);
+  }, [data, closed, commercial, categoriaOficial, fullReading, activeCompanyName, parent]);
 
   const { data: emailLogs = [] } = useQuery({
     queryKey: ["exec-email-logs", data?.id, historyOpen],
@@ -863,6 +871,9 @@ function RelatorioExecutivoPage() {
             }}
             onDeleteTopic={(i) => setTopicDeleting(i)}
           />
+          {!closed && commercial?.source === "newline_periodo" && (
+            <PeriodoAnaliseNewline repId={commercial.representativeId} className="print:hidden" />
+          )}
           {commercial?.representativeId && commercial?.razaoSocial && (
             <ClientFamiliasChart
               repId={commercial.representativeId}
