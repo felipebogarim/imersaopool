@@ -38,6 +38,7 @@ import {
   NaoPrioridadeChapter,
 } from "@/components/executive-report/ExecutiveChapters";
 import { ClientFamiliasChart } from "@/components/ClientFamiliasChart";
+import { CategoriaClienteExecutivo } from "@/components/executive-report/CategoriaClienteExecutivo";
 import { ActionEditDialog } from "@/components/executive-report/ActionEditDialog";
 import { EnviarEmailDialog } from "@/components/executive-report/EnviarEmailDialog";
 import { EnviarWhatsappDialog } from "@/components/executive-report/EnviarWhatsappDialog";
@@ -877,6 +878,14 @@ function RelatorioExecutivoPage() {
               codigosNewline={commercial.codigosNewline}
               reportId={reportId}
               clientName={commercial.nomeFantasia || commercial.razaoSocial || clientName}
+            />
+          )}
+
+          {commercial?.representativeId && commercial?.razaoSocial && (
+            <CategoriaClienteExecutivo
+              repId={commercial.representativeId}
+              razaoSocial={commercial.razaoSocial}
+              versionId={commercial.versionId}
             />
           )}
 
