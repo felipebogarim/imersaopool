@@ -501,7 +501,12 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
 
   // Trocar o período de análise recalcula o atingimento e o gráfico por família.
   const versaoPeriodos = useVersaoDosPeriodos();
-  const { data: commercialData, refetch: refetchCommercial } = useQuery({
+  const {
+    data: commercialData,
+    isLoading: carregandoComercial,
+    isError: erroComercial,
+    refetch: refetchCommercial,
+  } = useQuery({
     queryKey: [
       "vi2-commercial",
       versaoPeriodos,
@@ -1435,6 +1440,7 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
             nome={visao.metadata.client_name || ""}
             regiao={visao.metadata.region || ""}
             perf={perf}
+            carregandoComercial={carregandoComercial}
             visao={visao}
             teia={<BrandPositioningRadarV2 atual={visao} comparaveis={comparaveis} />}
             mode="imersao"
@@ -1572,8 +1578,11 @@ export function VisaoImersao2Page({ reportId }: { reportId?: string }) {
             </div>
             <div className="p-12 text-center">
               <p className="text-sm text-muted-foreground">
-                —<br />
-                Aguardando vínculo com a base comercial para carregar resultados por família.
+                {carregandoComercial
+                  ? "Carregando dados comerciais…"
+                  : erroComercial
+                    ? "Não foi possível consultar a base comercial."
+                    : "Aguardando vínculo com a base comercial para carregar resultados por família."}
               </p>
             </div>
           </section>
