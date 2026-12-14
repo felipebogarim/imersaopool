@@ -40,14 +40,8 @@ import {
   aggregateMetasBi,
   applyMetasBiFilters,
   buildMetasBiFacts,
-  currentMonthKey,
   dimensionOptions,
-  monthKey,
-  monthShortLabel,
-  periodLabel,
   scaleMetasBiFactsToMonthlyTarget,
-  semesterMonths,
-  yearMonths,
   matrixMetasBi,
   totalMetasBi,
   type MetasBiAggregate,
@@ -57,6 +51,9 @@ import {
   type MetasBiSort,
 } from "@/lib/performance-metas-bi";
 import { getMetasBi } from "@/lib/performance-metas.functions";
+import { competenciasDoPeriodo, rotuloPeriodo } from "@/lib/performance-newline-periodo";
+import { usePeriodoDaCarteira } from "@/lib/performance-newline-selecao";
+import { PeriodoCarteiraNewline } from "@/components/newline/PeriodoCarteiraNewline";
 import { useMetasCarteira } from "./use-metas-carteira";
 import { aplicarNewlineNoBiMetas, useNewlineDosReps } from "./use-metas-newline";
 import { BreakdownTable, MetasMatrix, MultiFilter, type MatrixMetric } from "./MetasBiTables";
@@ -105,29 +102,12 @@ export function MetasBiPanel() {
   const [matrixDim, setMatrixDim] = useState<MatrixDim>("representante");
   const [metric, setMetric] = useState<MatrixMetric>("meta");
 
-  // Período: meses escolhidos, semestre ou ano inteiro (soma das metas mensais).
-  const thisYear = new Date().getFullYear();
-  const [mode, setMode] = useState<"mes" | "semestre" | "ano">("mes");
-  const [year, setYear] = useState(thisYear);
-  const [months, setMonths] = useState<string[]>(() => [currentMonthKey()]);
-  const [semester, setSemester] = useState<1 | 2>(() => (new Date().getMonth() < 6 ? 1 : 2));
+  // Período compartilhado da carteira (mesmo seletor e lógica da Performance): soma das metas
+  // mensais e faturamento oficial das mesmas competências.
+  const periodo = usePeriodoDaCarteira();
   const periodMonths = useMemo(
-    () =>
-      mode === "ano"
-        ? yearMonths(year)
-        : mode === "semestre"
-          ? semesterMonths(year, semester)
-          : months,
-    [mode, year, months, semester],
-  );
-  const changeYear = (y: number) => {
-    setYear(y);
-    // Mantém os mesmos meses no novo ano.
-    setMonths((ms) => ms.map((m) => monthKey(y, Number(m.slice(5, 7)))));
-  };
-  const monthOptions = useMemo(
-    () => yearMonths(year).map((key) => ({ key, label: monthShortLabel(key) })),
-    [year],
+    () => competenciasDoPeriodo(periodo.inicio, periodo.fim),
+    [periodo.inicio, periodo.fim],
   );
 
   // Cenário de meta total da empresa (8, 8,5 ou 9MM/mês); null = metas reais.
@@ -230,51 +210,7 @@ export function MetasBiPanel() {
         ))}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <CenarioMMToggle value={cenarioMM} onChange={setCenarioMM} />
-          <div className="flex rounded-md border border-border p-0.5">
-            {(
-              [
-                ["mes", "Mês"],
-                ["semestre", "Semestre"],
-                ["ano", "Ano"],
-              ] as const
-            ).map(([m, l]) => (
-              <button
-                key={m}
-                onClick={() => setMode(m)}
-                className={cn(
-                  "rounded px-2.5 py-1 text-xs",
-                  mode === m
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {l}
-              </button>
-            ))}
-          </div>
-          <InlineSelect
-            value={String(year)}
-            onChange={(v) => changeYear(Number(v))}
-            options={[thisYear - 1, thisYear, thisYear + 1].map((y) => [String(y), String(y)])}
-          />
-          {mode === "semestre" && (
-            <InlineSelect
-              value={String(semester)}
-              onChange={(v) => setSemester(v === "2" ? 2 : 1)}
-              options={[
-                ["1", "1º semestre"],
-                ["2", "2º semestre"],
-              ]}
-            />
-          )}
-          {mode === "mes" && (
-            <MultiFilter
-              label={months.length === 1 ? monthShortLabel(months[0]) : "Meses"}
-              options={monthOptions}
-              value={months}
-              onChange={(v) => setMonths([...v].sort())}
-            />
-          )}
+          <PeriodoCarteiraNewline repIds={newlineRepIds} nota={null} />
         </div>
         {activeChips.length > 0 && (
           <div className="flex w-full flex-wrap items-center gap-2 border-t border-border/50 pt-2">
@@ -306,7 +242,7 @@ export function MetasBiPanel() {
             realizado={total.realizado}
             metaComBase={total.metaComBase}
             atingimento={total.atingimento}
-            periodo={periodLabel(periodMonths, year)}
+            periodo={rotuloPeriodo(periodo)}
             hint="Metas salvas mês a mês; padrão da categoria nos meses sem meta salva"
             cenarioMM={cenarioMM}
             showCenarios={false}

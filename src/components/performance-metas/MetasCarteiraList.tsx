@@ -2,6 +2,7 @@
 // (mesmas fontes de dados, mesmos filtros), com acesso ao painel individual.
 // Somente leitura — usa percentuais e faróis já publicados, nunca valores em R$.
 
+import { PeriodoCarteiraNewline } from "@/components/newline/PeriodoCarteiraNewline";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "@tanstack/react-router";
@@ -210,10 +211,25 @@ export function MetasCarteiraList({
     [filtered],
   );
   const repsElegiveis = useMemo(() => new Set(elegiveis.map((c) => c.repId)).size, [elegiveis]);
+  // Representantes Newline na tela: só eles leem o período (planilhas seguem com as versões).
+  const repsNewline = useMemo(
+    () => [
+      ...new Set(
+        rows.filter((r) => r.fonte === "newline" && r.repId).map((r) => r.repId as string),
+      ),
+    ],
+    [rows],
+  );
   const repFiltrado =
     repFilter !== "all" ? (visibleReps.find((r) => r.id === repFilter) ?? null) : null;
   return (
     <div className="space-y-4 sm:space-y-6">
+      {repsNewline.length > 0 && (
+        <PeriodoCarteiraNewline
+          repIds={repsNewline}
+          className="rounded-xl border border-border bg-card px-4 py-3"
+        />
+      )}
       {gestao && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3">
           <p className="text-sm">

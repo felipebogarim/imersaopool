@@ -126,3 +126,19 @@ export function usePeriodoNewline(repId: string): Periodo {
     () => lerPeriodo(repId),
   );
 }
+
+/**
+ * Período da CARTEIRA (telas com vários representantes: Metas por cliente, BI Metas, Metas por
+ * Rep). Escolher aqui aplica o mesmo período a cada representante da tela, então abrir um cliente
+ * ou a Performance de um deles mantém o recorte. Mesmo armazenamento (sessão + URL) da Performance.
+ */
+export const PERIODO_CARTEIRA = "__carteira__";
+
+export function definirPeriodoDaCarteira(p: Periodo, repIds: readonly string[] = []) {
+  definirPeriodo(PERIODO_CARTEIRA, p);
+  for (const id of new Set(repIds)) if (id) definirPeriodo(id, p);
+}
+
+export function usePeriodoDaCarteira(): Periodo {
+  return usePeriodoNewline(PERIODO_CARTEIRA);
+}
