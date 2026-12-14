@@ -355,8 +355,10 @@ export function realizadoBase(
   draft: Pick<FamilyMetaDraft, "referencia">,
   atingimentoOficial: number | null,
   base?: BaseValor | null,
+  permitirEstimativa = true,
 ): BaseValor | null {
   if (base) return base;
+  if (!permitirEstimativa) return null;
   const est = estimatedRealizado(draft, atingimentoOficial);
   return est == null ? null : { valor: est, fonte: "estimado" };
 }
@@ -365,8 +367,9 @@ export function projectedAttainment(
   draft: Pick<FamilyMetaDraft, "referencia" | "metaOficial">,
   atingimentoOficial: number | null,
   base?: BaseValor | null,
+  permitirEstimativa = true,
 ): number | null {
-  const r = realizadoBase(draft, atingimentoOficial, base);
+  const r = realizadoBase(draft, atingimentoOficial, base, permitirEstimativa);
   if (r == null || draft.metaOficial == null || draft.metaOficial <= 0) return null;
   return r.valor / draft.metaOficial;
 }
@@ -376,12 +379,13 @@ export function projectedTotalAttainment(
   drafts: FamilyMetaDraft[],
   atingimento: Record<string, number | null>,
   base: BaseFinanceira = {},
+  permitirEstimativa = true,
 ): { ratio: number | null; fonte: BaseFonte | null } {
   let realizado = 0;
   let meta = 0;
   const fontes: BaseFonte[] = [];
   for (const d of drafts) {
-    const r = realizadoBase(d, atingimento[d.familia] ?? null, base[d.familia]);
+    const r = realizadoBase(d, atingimento[d.familia] ?? null, base[d.familia], permitirEstimativa);
     if (r == null || d.metaOficial == null || d.metaOficial <= 0) continue;
     realizado += r.valor;
     meta += d.metaOficial;
@@ -423,16 +427,17 @@ export function buildComparativo(
   atingimento: Record<string, number | null>,
   vis: MetasVisibility,
   base: BaseFinanceira = {},
+  permitirEstimativa = true,
 ): ComparativoPoint[] {
   const total = drafts.reduce((s, d) => s + (d.metaOficial ?? 0), 0);
   const refTotal = drafts.reduce((s, d) => s + (d.referencia ?? 0), 0);
   return drafts.map((d) => {
     const ratio = atingimento[d.familia] ?? null;
-    const r = realizadoBase(d, ratio, base[d.familia]);
+    const r = realizadoBase(d, ratio, base[d.familia], permitirEstimativa);
     return {
       familia: d.familia,
       label: METAS_FAMILY_LABEL[d.familia],
-      performancePct: pctOrNull(projectedAttainment(d, ratio, r)),
+      performancePct: pctOrNull(projectedAttainment(d, ratio, r, permitirEstimativa)),
       fonte: r?.fonte ?? null,
       performanceOficialPct: vis.verMetaPadrao ? pctOrNull(ratio) : null,
       metaPct: total > 0 ? ((d.metaOficial ?? 0) / total) * 100 : null,

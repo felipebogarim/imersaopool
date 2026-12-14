@@ -66,7 +66,7 @@ export interface ResultadoProtegida {
     erros: string[];
     resultado: {
       modo: "protegido";
-      meses: { mes: string; itens: number; carteiras: number; bloqueadas: number }[];
+      meses: { mes: string; itens: number; carteiras: number; bloqueadas: number; representantes_conciliados: number[] }[];
       divergencias: { mes: string; div: { rep: number; motivo: string }[] }[];
     };
   };
@@ -134,6 +134,7 @@ export async function executarAtualizacaoProtegida(
         porRep.set(t.cod_representante, []);
 
     const div: { rep: number; motivo: string }[] = [];
+    const conciliados: number[] = [];
     for (const rep of [...porRep.keys()].sort((a, b) => a - b)) {
       try {
         const r = (await deps.rpc("newline_svc_apply_month_rep", {
@@ -143,7 +144,9 @@ export async function executarAtualizacaoProtegida(
           _fim: fim,
           _cod_representante: rep,
           _itens: porRep.get(rep),
-        })) as { inseridos?: number; alterados?: number } | null;
+        })) as { cod_representante?: number; inseridos?: number; alterados?: number } | null;
+        if (r?.cod_representante !== rep) throw new Error("Conciliação sem confirmação da carteira");
+        conciliados.push(rep);
         resumo.itens_gravados += r?.inseridos ?? 0;
         resumo.itens_alterados += r?.alterados ?? 0;
       } catch (e) {
@@ -162,6 +165,7 @@ export async function executarAtualizacaoProtegida(
       itens: snap.itens.length,
       carteiras: porRep.size,
       bloqueadas: div.length,
+      representantes_conciliados: conciliados,
     });
   }
   const status = mesesLidos === 0 ? "erro" : parcial ? "parcial" : "sucesso";

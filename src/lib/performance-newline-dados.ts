@@ -1,5 +1,6 @@
 // Faturamento agregado do representante, mês a mês e em paralelo (cada mês fica bem abaixo do
 // limite de linhas da API; se algum chegar nele, a consulta é recusada em vez de truncar valores).
+import { centavosNewline } from "./newline-valores";
 import type { Agregado } from "./newline-performance";
 import type { NewlineFamilia, RegraEntregaFutura } from "./newline-fat";
 
@@ -21,7 +22,7 @@ export async function agregadosParalelos(
       const i = prox++;
       const c = competencias[i];
       const linhas =
-        ((await rpc("newline_svc_fat_agregado", {
+        (await rpc("newline_svc_fat_agregado", {
           _company: companyId,
           _cod_representante: codRepresentante,
           _inicio: c,
@@ -34,17 +35,25 @@ export async function agregadosParalelos(
               familia: string | null;
               valor: number | string;
             }[]
-          | null) ?? [];
+          | null;
+      if (!Array.isArray(linhas)) throw new Error(`Faturamento de ${c.slice(0, 7)} indisponível.`);
       if (linhas.length >= LIMITE_LINHAS_MES)
         throw new Error(
           `Faturamento de ${c.slice(0, 7)} chegou ao limite de ${LIMITE_LINHAS_MES} linhas da API: consulta recusada para não truncar valores`,
         );
-      porMes[i] = linhas.map((g) => ({
-        cod_cliente: g.cod_cliente === null ? null : Number(g.cod_cliente),
-        competencia: String(g.competencia).slice(0, 10),
-        familia: (g.familia as NewlineFamilia | null) ?? null,
-        valor: Number(g.valor),
-      }));
+      porMes[i] = linhas.map((g) => {
+        const competencia = String(g.competencia).slice(0, 10);
+        if (competencia !== c || (typeof g.valor !== "number" &&
+          (typeof g.valor !== "string" || !g.valor.trim()))) {
+          throw new Error(`Resposta Newline incompleta ou fora da competência ${c.slice(0, 7)}.`);
+        }
+        return {
+          cod_cliente: g.cod_cliente === null ? null : Number(g.cod_cliente),
+          competencia,
+          familia: (g.familia as NewlineFamilia | null) ?? null,
+          valor: centavosNewline(Number(g.valor)) / 100,
+        };
+      });
     }
   }
   await Promise.all(Array.from({ length: Math.min(PARALELO, competencias.length) }, trabalhador));

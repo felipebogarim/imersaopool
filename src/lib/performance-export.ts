@@ -1,3 +1,4 @@
+import { somaNewline } from "./newline-valores";
 // Exporta a matriz de performance para .xlsx no MESMO padrão visual do painel
 // de Performance (mesma ordem de colunas, mesmo cabeçalho sólido, mesmas
 // linhas de rodapé Total / Participação / Atingimento e mesma paleta do farol).
@@ -44,6 +45,7 @@ const border = {
 } as const;
 
 function buildPerformanceSheet(opts: {
+  newlineOficial?: boolean;
   representante: string;
   periodo: string;
   familias: string[];
@@ -54,6 +56,9 @@ function buildPerformanceSheet(opts: {
 }): ReturnType<typeof XLSXStyle.utils.aoa_to_sheet> {
   const { representante, periodo, familias, rows, totals } = opts;
 
+  const percentual = (v: unknown) => opts.newlineOficial
+    ? typeof v === "number" && Number.isFinite(v) ? v * 100 : null
+    : pctOf(v);
   const header = ["Razão social", "Categoria", "Total meta", "Total %", ...familias];
   const nCols = header.length;
 
@@ -62,7 +67,7 @@ function buildPerformanceSheet(opts: {
   for (const r of rows) {
     const somaMetas = familias.reduce((s, f) => s + (Number(r.metas?.[f]) || 0), 0);
     const totalMeta = Number(r.total_meta) || somaMetas || null;
-    const totalPct = pctOf(r.total_pct);
+    const totalPct = percentual(r.total_pct);
     aoa.push([
       r.razao_social,
       r.categoria ?? "",
@@ -73,7 +78,7 @@ function buildPerformanceSheet(opts: {
         const realValue = r.realizado?.[f];
         const real = typeof realValue === "number" && Number.isFinite(realValue) ? realValue : null;
         const pct =
-          pctOf(r.familia_pct?.[f]) ?? (meta > 0 && real != null ? (real / meta) * 100 : null);
+          percentual(r.familia_pct?.[f]) ?? (meta > 0 && real != null ? (real / meta) * 100 : null);
         if (pct != null) return fmtPctCell(pct) as any;
         return "N/D" as any;
       }),
@@ -90,7 +95,7 @@ function buildPerformanceSheet(opts: {
 
   const fmtPct = (n: number | null | undefined) => {
     if (n == null || Number.isNaN(n)) return "";
-    const v = Math.abs(n) <= 1.5 ? n * 100 : n;
+    const v = opts.newlineOficial || Math.abs(n) <= 1.5 ? n * 100 : n;
     return `${v.toFixed(1).replace(".", ",")}%`;
   };
   const participacaoRow: any[] = [
@@ -107,15 +112,17 @@ function buildPerformanceSheet(opts: {
   const atingFam = (f: string) => {
     const given = opts.atingimento?.[f] as number | null | undefined;
     if (given != null) return fmtPct(given);
-    const calc = mediaPct(rows.map((r) => pctOf(r.familia_pct?.[f])));
+    if (opts.newlineOficial) return "";
+    const calc = mediaPct(rows.map((r) => percentual(r.familia_pct?.[f])));
     return calc == null ? "" : fmtPctCell(calc);
   };
   const givenTotal = opts.atingimento?.__total__;
-  const calcTotal = mediaPct(rows.map((r) => pctOf(r.total_pct)));
+  const calcTotal = mediaPct(rows.map((r) => percentual(r.total_pct)));
   const atingTotalTxt =
-    givenTotal != null ? fmtPct(givenTotal) : calcTotal == null ? "" : fmtPctCell(calcTotal);
+    givenTotal != null ? fmtPct(givenTotal)
+      : opts.newlineOficial || calcTotal == null ? "" : fmtPctCell(calcTotal);
   const atingimentoRow: any[] = [
-    "ATINGIMENTO ESTIMADO DA META",
+    opts.newlineOficial ? "ATINGIMENTO DA META (REALIZADO / META ELEGÍVEL)" : "ATINGIMENTO ESTIMADO DA META",
     "",
     "",
     atingTotalTxt,
@@ -255,6 +262,8 @@ function buildPerformanceSheet(opts: {
 
 export function exportPerformanceXlsx(opts: {
   filename: string;
+  newlineOficial?: boolean;
+  exibirRealizadoNewline?: boolean;
   representante: string;
   periodo: string;
   familias: string[];
@@ -266,6 +275,24 @@ export function exportPerformanceXlsx(opts: {
   const ws = buildPerformanceSheet(opts);
   const wb = XLSXStyle.utils.book_new();
   XLSXStyle.utils.book_append_sheet(wb, ws, "Performance");
+  if (opts.newlineOficial && opts.exibirRealizadoNewline) {
+    const linhas = opts.rows.map((r) => {
+      const valores = opts.familias.map((f) => r.realizado?.[f] ?? null);
+      return [r.razao_social, ...valores, somaNewline(valores.filter((v): v is number => v !== null))];
+    });
+    const totais = opts.familias.map((f) => somaNewline(opts.rows.flatMap((r) => {
+      const v = r.realizado?.[f];
+      return v == null ? [] : [v];
+    })));
+    const realizado = XLSXStyle.utils.aoa_to_sheet([
+      ["Newline · faturamento atribuído às famílias da carteira (R$)", opts.periodo],
+      ["Razão social", ...opts.familias, "Total atribuído"],
+      ...linhas,
+      ["TOTAL", ...totais, somaNewline(totais)],
+    ]);
+    XLSXStyle.utils.book_append_sheet(wb, realizado, "Faturamento Newline");
+  }
+
   XLSXStyle.writeFile(
     wb,
     opts.filename.endsWith(".xlsx") ? opts.filename : `${opts.filename}.xlsx`,

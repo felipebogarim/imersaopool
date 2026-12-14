@@ -71,12 +71,14 @@ function ratio(v: number | null): number | null {
 export function mediaDoPortfolio(
   base: BaseImportada,
   familia: string,
+  permitirEstimativa = true,
 ): { valor: number; fonte: FonteMedia } | null {
   if (!base) return null;
   const media = lookup(base.media, familia);
-  if (media != null && media >= 0) return { valor: media, fonte: "media" };
+  if (media != null && (!permitirEstimativa || media >= 0)) return { valor: media, fonte: "media" };
   const real = lookup(base.realizado, familia);
-  if (real != null && real >= 0) return { valor: real, fonte: "realizado" };
+  if (real != null && (!permitirEstimativa || real >= 0)) return { valor: real, fonte: "realizado" };
+  if (!permitirEstimativa) return null;
   const pct = ratio(lookup(base.familia_pct, familia));
   const metaOriginal = lookup(base.metas, familia);
   if (pct != null && metaOriginal != null && metaOriginal > 0)
@@ -84,9 +86,9 @@ export function mediaDoPortfolio(
   return null;
 }
 
-export function mediaMensalCompras(base: BaseImportada | undefined): MediaCliente {
+export function mediaMensalCompras(base: BaseImportada | undefined, permitirEstimativa = true): MediaCliente {
   const portfolios: MediaPortfolio[] = CANONICAL_FAMILIES.map((familia) => {
-    const r = mediaDoPortfolio(base ?? null, familia);
+    const r = mediaDoPortfolio(base ?? null, familia, permitirEstimativa);
     return { familia, valor: r?.valor ?? null, fonte: r?.fonte ?? null };
   });
   const com = portfolios.filter((p) => p.valor != null);

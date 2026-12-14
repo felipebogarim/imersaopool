@@ -130,6 +130,7 @@ export function aplicarNewlineNoBiMetas(
       ...b,
       metas: base?.metas ?? {},
       realizado: {},
+      realizadoNewlinePeriodo: base?.realizado ?? null,
       media: base?.media ?? {},
       familia_pct: base?.familia_pct ?? {},
     };

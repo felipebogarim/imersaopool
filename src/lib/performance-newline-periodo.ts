@@ -16,6 +16,8 @@ import {
   type Modalidade,
 } from "./newline-performance";
 
+import { somaNewline } from "./newline-valores";
+
 export type TipoPeriodo = "mes" | "trimestre" | "semestre" | "ano" | "personalizado";
 
 export interface Periodo {
@@ -269,7 +271,7 @@ function comAtingimento(c: Omit<CelulaPeriodo, "atingimento" | "farol">): Celula
 }
 
 /** Soma células: o atingimento compara só o realizado que tem meta com a soma dessas metas. */
-export function somarCelulas(cs: CelulaPeriodo[], nMeses: number): CelulaPeriodo {
+export function somarCelulas(cs: CelulaPeriodo[], nMeses: number, monetario = true): CelulaPeriodo {
   let real = 0;
   let realComMeta = 0;
   let meta = 0;
@@ -285,9 +287,9 @@ export function somarCelulas(cs: CelulaPeriodo[], nMeses: number): CelulaPeriodo
     }
   }
   return comAtingimento({
-    realizado: arred(real),
-    realizado_com_meta: arred(realComMeta),
-    meta: temMeta ? arred(meta) : null,
+    realizado: monetario ? somaNewline(cs.map((c) => c.realizado)) : real,
+    realizado_com_meta: monetario ? somaNewline(cs.filter((c) => c.meta !== null).map((c) => c.realizado_com_meta)) : realComMeta,
+    meta: temMeta ? meta : null,
     meses_com_meta: temMeta ? nMeses : 0,
     origem_meta:
       origens.size > 1 || origens.has("mista")
@@ -315,7 +317,7 @@ export function calcularPerformancePeriodo(args: {
     const pendente = !VINCULO_CONFIAVEL.has(l.vinculo.status);
     const fams: Record<string, CelulaPeriodo> = {};
     for (const f of familias) {
-      const real = pendente ? 0 : competencias.reduce((s, c) => s + (l.mensal[f]?.[c] ?? 0), 0);
+      const real = pendente ? 0 : somaNewline(competencias.map((c) => l.mensal[f]?.[c] ?? 0));
       let meta = 0;
       let meses = 0;
       const origens = new Set<OrigemMeta>();
@@ -326,11 +328,11 @@ export function calcularPerformancePeriodo(args: {
         meses++;
         origens.add(m.origem);
       }
-      const completa = meses === n && n > 0;
+      const completa = !pendente && meses === n && n > 0;
       fams[f] = comAtingimento({
-        realizado: arred(real),
-        realizado_com_meta: completa ? arred(real) : 0,
-        meta: completa ? arred(meta) : null,
+        realizado: real,
+        realizado_com_meta: completa ? real : 0,
+        meta: completa ? meta : null,
         meses_com_meta: meses,
         origem_meta: !completa
           ? null
@@ -402,7 +404,7 @@ export function sanitizarResultado(res: ResultadoPeriodo): ResultadoPeriodo & { 
     return {
       ...l,
       familias,
-      total: somarCelulas(Object.values(familias), n),
+      total: somarCelulas(Object.values(familias), n, false),
       valor_sem_familia: 0,
     };
   });
@@ -413,6 +415,7 @@ export function sanitizarResultado(res: ResultadoPeriodo): ResultadoPeriodo & { 
       somarCelulas(
         ativas.map((l) => l.familias[f]),
         n,
+        false,
       ),
     ]),
   );
@@ -424,6 +427,7 @@ export function sanitizarResultado(res: ResultadoPeriodo): ResultadoPeriodo & { 
       total: somarCelulas(
         ativas.map((l) => l.total),
         n,
+        false,
       ),
     },
     sigiloso: true,
