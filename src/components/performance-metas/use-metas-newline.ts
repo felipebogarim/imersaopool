@@ -8,7 +8,9 @@ import {
   type DadosPeriodo,
 } from "@/lib/performance-newline-cliente";
 import { lerPeriodo, mesAtualISO, useVersaoDosPeriodos } from "@/lib/performance-newline-selecao";
+import { indicadoresDaLinha } from "@/lib/indicadores-comerciais";
 import {
+  linhaDoCliente,
   baseMetasDosPeriodos,
   casarCliente,
   periodosDosMeses,
@@ -133,11 +135,29 @@ export function aplicarNewlineNoBiMetas(
             { razaoSocial: c.razao_social },
             nMeses,
           );
+    // Período único (o da carteira): indicadores oficiais da linha, idênticos aos da Performance.
+    const unico = !("erro" in nl) && nl.dados.length === 1 ? nl.dados[0] : null;
+    const linha =
+      unico && !(unico.resultado as { sigiloso?: boolean }).sigiloso
+        ? (linhaDoCliente(unico.resultado.linhas, { razaoSocial: c.razao_social })?.linha ?? null)
+        : null;
+    const oficialNewline =
+      unico && linha && !linha.pendente
+        ? Object.fromEntries(
+            indicadoresDaLinha(unico.resultado.familias, linha).familias.map((f) => [
+              f.familia,
+              { meta: f.meta, realizadoComMeta: f.realizadoComMeta },
+            ]),
+          )
+        : unico
+          ? null
+          : undefined;
     return {
       ...b,
       metas: base?.metas ?? {},
       realizado: {},
       realizadoNewlinePeriodo: base?.realizado ?? null,
+      oficialNewline,
       media: base?.media ?? {},
       familia_pct: base?.familia_pct ?? {},
     };

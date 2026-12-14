@@ -18,6 +18,12 @@ type NumMap = Record<string, number | string | null> | null | undefined;
 export type MetasBiBackendRow = {
   /** Newline: total oficial do intervalo, null se a consulta não pôde atribuir faturamento. */
   realizadoNewlinePeriodo?: Record<string, number> | null;
+  /**
+   * Newline: indicadores oficiais do motor por período por família (meta oficial do período,
+   * realizado comparável). Presente: substitui meta salva/padrão e base, para o BI dar o mesmo
+   * atingimento da Performance. null: o motor não atribuiu a linha (pendência visível).
+   */
+  oficialNewline?: Record<string, { meta: number | null; realizadoComMeta: number }> | null;
   row_id: string;
   representative_id: string | null;
   rep_regiao: string | null;
@@ -244,6 +250,26 @@ export function buildMetasBiFacts(
         if (saved && origem === "padrao" && saved.origem !== "padrao") origem = saved.origem;
       }
       const bv = base[familia] ?? null;
+      // Newline: meta oficial e realizado comparável do motor por período (fonte compartilhada).
+      if (b?.oficialNewline !== undefined) {
+        const o = b.oficialNewline?.[familia];
+        facts.push({
+          rowId: c.id,
+          cliente: c.razao_social,
+          repId: c.repId,
+          repName: c.repName,
+          regiao,
+          uf,
+          categoria,
+          familia,
+          metaAtual: o?.meta ?? null,
+          metaPadrao: padraoMensal == null ? null : padraoMensal * n,
+          origem,
+          realizado: o && o.meta !== null ? o.realizadoComMeta : null,
+          fonte: o && o.meta !== null ? "realizado" : null,
+        });
+        continue;
+      }
       facts.push({
         rowId: c.id,
         cliente: c.razao_social,
@@ -256,12 +282,18 @@ export function buildMetasBiFacts(
         metaAtual,
         metaPadrao: padraoMensal == null ? null : padraoMensal * n,
         origem,
-        realizado: b?.realizadoNewlinePeriodo !== undefined
-          ? (b.realizadoNewlinePeriodo?.[familia] ?? null)
-          : bv == null ? null : bv.valor * n,
-        fonte: b?.realizadoNewlinePeriodo !== undefined
-          ? (b.realizadoNewlinePeriodo?.[familia] == null ? null : "realizado")
-          : (bv?.fonte ?? null),
+        realizado:
+          b?.realizadoNewlinePeriodo !== undefined
+            ? (b.realizadoNewlinePeriodo?.[familia] ?? null)
+            : bv == null
+              ? null
+              : bv.valor * n,
+        fonte:
+          b?.realizadoNewlinePeriodo !== undefined
+            ? b.realizadoNewlinePeriodo?.[familia] == null
+              ? null
+              : "realizado"
+            : (bv?.fonte ?? null),
       });
     }
   }

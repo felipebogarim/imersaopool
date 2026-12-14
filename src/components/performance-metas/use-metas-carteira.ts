@@ -17,6 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import type { FarolStatus } from "@/lib/performance-farol";
 import { sanitizeRatio } from "@/lib/performance-metrics";
+import { indicadoresDaLinha } from "@/lib/indicadores-comerciais";
 import { getLatestActiveVersionByRep } from "@/lib/performance-periods";
 import { isClientRow } from "@/lib/client-row-filter";
 import {
@@ -236,15 +237,17 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
 function indicadoresNewline(nl: NewlineDoRep, razaoSocial: string, categoriaVersao: string | null) {
   const r = linhaNewlineDaCarteira(nl, razaoSocial);
   const l = r?.linha && !r.linha.pendente ? r.linha : null;
+  // Indicadores oficiais da linha (fonte compartilhada): mesmo atingimento e farol da Performance,
+  // sem o corte de plausibilidade da planilha (atingimento real acima de 1000% é exibido).
+  const ind = l ? indicadoresDaLinha(Object.keys(l.familias), l) : null;
   const familiaPct: Record<string, number | null> = {};
   const metasStatus: Record<string, FarolStatus | null> = {};
-  if (l)
-    for (const [f, c] of Object.entries(l.familias)) {
-      familiaPct[f] = c.atingimento;
-      metasStatus[f] = (c.farol as FarolStatus | null) ?? null;
-    }
+  for (const f of ind?.familias ?? []) {
+    familiaPct[f.familia] = f.atingimento;
+    metasStatus[f.familia] = f.farol;
+  }
   return {
-    totalPct: l ? sanitizeRatio(l.total.atingimento) : null,
+    totalPct: ind ? ind.total.atingimento : null,
     familiaPct,
     metasStatus,
     categoria: r?.linha?.categoria ?? categoriaVersao,

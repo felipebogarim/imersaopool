@@ -17,6 +17,7 @@ import {
 } from "./newline-performance";
 
 import { somaNewline } from "./newline-valores";
+import { atingimentoDe } from "./indicadores-comerciais";
 
 export type TipoPeriodo = "mes" | "trimestre" | "semestre" | "ano" | "personalizado";
 
@@ -266,7 +267,7 @@ export interface ResultadoPeriodo {
 const arred = (v: number) => Math.round(v * 100) / 100;
 
 function comAtingimento(c: Omit<CelulaPeriodo, "atingimento" | "farol">): CelulaPeriodo {
-  const atingimento = c.meta !== null && c.meta > 0 ? c.realizado_com_meta / c.meta : null;
+  const atingimento = atingimentoDe(c.realizado_com_meta, c.meta);
   return { ...c, atingimento, farol: atingimento === null ? null : faixaFarol(atingimento) };
 }
 
@@ -288,7 +289,9 @@ export function somarCelulas(cs: CelulaPeriodo[], nMeses: number, monetario = tr
   }
   return comAtingimento({
     realizado: monetario ? somaNewline(cs.map((c) => c.realizado)) : real,
-    realizado_com_meta: monetario ? somaNewline(cs.filter((c) => c.meta !== null).map((c) => c.realizado_com_meta)) : realComMeta,
+    realizado_com_meta: monetario
+      ? somaNewline(cs.filter((c) => c.meta !== null).map((c) => c.realizado_com_meta))
+      : realComMeta,
     meta: temMeta ? meta : null,
     meses_com_meta: temMeta ? nMeses : 0,
     origem_meta:

@@ -5,6 +5,7 @@
 import { NEWLINE_FAMILIAS, familiaDoUpload, normTexto, type NewlineFamilia } from "./newline-fat";
 
 import { centavosNewline, somarCentavos } from "./newline-valores";
+import { statusFromRatio } from "./performance-farol";
 import { categoriaErpDosCodigos, resolverCategoriaOficial } from "./categoria-oficial-fonte";
 
 export type Modalidade = "realizado" | "media";
@@ -481,13 +482,9 @@ export function montarPerformanceNewline(args: {
 
 /** Compara, célula a célula, o upload-base (planilha) com o resultado Newline. */
 /** Faixa do farol para um atingimento (mesmos limites de performance_private.farol_from_ratio). */
+/** Faixa do farol: a regra única de performance-farol (sem cópia local das faixas). */
 export function faixaFarol(ratio: number): string {
-  if (ratio <= 0) return "sem_compra";
-  if (ratio < 0.5) return "abaixo_meta";
-  if (ratio < 0.7) return "pode_melhorar";
-  if (ratio < 0.9) return "proximo";
-  if (ratio <= 1) return "otimo";
-  return "excelente";
+  return statusFromRatio(ratio) ?? "sem_compra";
 }
 
 /**
