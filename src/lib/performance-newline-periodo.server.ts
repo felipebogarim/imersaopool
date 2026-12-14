@@ -29,7 +29,7 @@ type CicloLido = {
   performance_goal_items: ItemLido[] | null;
 };
 
-/** Precedência proposta (desligada): ciclo pela identidade confirmada e item com aceite comprovado. */
+/** Precedência oficial (carteiras homologadas): ciclo pela identidade confirmada e item com aceite comprovado. */
 export async function resolvedorOficial(
   empresa: string,
   base: Parameters<typeof import("./performance-newline-periodo").criarResolvedorMetas>[0],
@@ -219,7 +219,7 @@ export async function lerPerformanceNewlinePeriodo(
     familias: base.familias,
   };
   const O = await import("./performance-newline-metas-oficiais");
-  const metaDe = O.PRECEDENCIA_METAS_OFICIAIS_ATIVA
+  const metaDe = O.precedenciaOficialAtiva(data.representativeId)
     ? await resolvedorOficial(empresa, baseMetas, ciclos as CicloLido[], res.linhas, clientesNL, clientesPF)
     : P.criarResolvedorMetas(
         baseMetas,

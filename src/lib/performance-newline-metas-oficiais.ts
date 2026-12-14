@@ -1,6 +1,6 @@
 // Precedência proposta das metas oficiais (ciclos da plataforma) na Performance Newline por período.
-// Lógica pura, desligada por PRECEDENCIA_METAS_OFICIAIS_ATIVA: enquanto for false, o servidor
-// continua usando criarResolvedorMetas (regra atual). Diferenças em relação à regra atual:
+// Lógica pura, aplicada só às carteiras homologadas (CARTEIRAS_PRECEDENCIA_OFICIAL); as demais
+// continuam com criarResolvedorMetas (regra atual). Diferenças em relação à regra atual:
 //   - o ciclo só vale pela identidade confirmada (client_id do ciclo → consolidador Newline), nunca
 //     pelo nome; a linha precisa conter o grupo oficial completo do consolidador;
 //   - só conta item salvo pelo gestor, ou de IA com aceite comprovado para a mesma versão do item;
@@ -17,8 +17,18 @@ import {
 import { familiaDoUpload, NEWLINE_FAMILIAS, type NewlineFamilia } from "./newline-fat";
 import { VINCULO_CONFIAVEL, type LinhaNewline } from "./newline-performance";
 
-/** Interruptor da nova precedência. Ativar somente após autorização formal. */
-export const PRECEDENCIA_METAS_OFICIAIS_ATIVA = false;
+/**
+ * Carteiras com a precedência oficial homologada. Fora delas vale a regra atual: ativar a regra
+ * para outra carteira sem vincular e homologar seus ciclos retiraria metas já usadas hoje.
+ * Anderson Basso (Newline, 4939): 7 ciclos vinculados e 38 metas conferidas em 14/12/2026.
+ */
+export const CARTEIRAS_PRECEDENCIA_OFICIAL: ReadonlySet<string> = new Set([
+  "4b96dd30-8d17-483b-8470-0ba6e6e5d4bc",
+]);
+
+export function precedenciaOficialAtiva(representativeId: string): boolean {
+  return CARTEIRAS_PRECEDENCIA_OFICIAL.has(representativeId);
+}
 
 export type EvidenciaAceite =
   | "salvo_pelo_gestor"

@@ -5,7 +5,7 @@ import {
   carteiraDoCiclo,
   criarResolvedorMetasOficiais,
   evidenciasDosCiclos,
-  PRECEDENCIA_METAS_OFICIAIS_ATIVA,
+  precedenciaOficialAtiva,
   type CicloOficialBruto,
   type ItemCicloOficial,
 } from "./performance-newline-metas-oficiais";
@@ -77,8 +77,9 @@ const resolver = (
   );
 
 describe("precedência proposta das metas oficiais", () => {
-  it("permanece desligada", () => {
-    expect(PRECEDENCIA_METAS_OFICIAIS_ATIVA).toBe(false);
+  it("vale só para a carteira homologada", () => {
+    expect(precedenciaOficialAtiva("4b96dd30-8d17-483b-8470-0ba6e6e5d4bc")).toBe(true);
+    expect(precedenciaOficialAtiva("outra-carteira")).toBe(false);
   });
 
   it("jan–out/2026: só a planilha, mesmo com ciclo vinculado", () => {
