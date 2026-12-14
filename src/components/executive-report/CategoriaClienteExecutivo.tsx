@@ -4,12 +4,12 @@ import {
   linhaNewlineDaCarteira,
   useNewlineDosReps,
 } from "@/components/performance-metas/use-metas-newline";
-import { useMetasViewer } from "@/components/performance-metas/use-metas-viewer";
 import { supabase } from "@/integrations/supabase/client";
 import { matchPerformanceRow } from "@/lib/client-commercial-resolver";
 import { situacaoCategoria } from "@/lib/performance-categoria";
-import { acumuladoNoAno, mediaMensalCompras } from "@/lib/performance-media-cliente";
-import { getMetasGoals } from "@/lib/performance-metas.functions";
+import { mediaMensalCompras } from "@/lib/performance-media-cliente";
+import { carregarPeriodoNewline } from "@/lib/performance-newline-cliente";
+import { mesAtualISO } from "@/lib/performance-newline-selecao";
 import { baseMetasDaLinha } from "@/lib/performance-newline-metas";
 
 /** Usa a linha e a apuração da tela individual de Metas, sem manter regras próprias. */
@@ -22,7 +22,6 @@ export function CategoriaClienteExecutivo({
   razaoSocial: string;
   versionId?: string | null;
 }) {
-  const viewer = useMetasViewer();
   const {
     data: linha,
     isLoading,
@@ -62,56 +61,76 @@ export function CategoriaClienteExecutivo({
     },
   });
   const { data: newline, isLoading: loadingNewline } = useNewlineDosReps([repId]);
+  const nl = newline?.get(repId);
+  const periodoSelecionado = nl && !("erro" in nl) ? nl.dados[0]?.periodo : null;
+  const fimYtd = periodoSelecionado
+    ? periodoSelecionado.fim < mesAtualISO()
+      ? periodoSelecionado.fim
+      : mesAtualISO()
+    : null;
   const {
-    data: goals,
-    isLoading: loadingGoals,
-    isError: goalsError,
+    data: ytd,
+    isLoading: loadingYtd,
+    isError: ytdError,
   } = useQuery({
-    queryKey: ["performance-metas", "goals", linha?.id],
-    enabled: !!linha && !viewer.loading && viewer.role === "gestor",
-    queryFn: () => getMetasGoals({ data: { rowId: linha!.id } }),
-    staleTime: Infinity,
+    queryKey: ["exec-categoria-ytd", repId, fimYtd],
+    enabled: !!fimYtd,
+    queryFn: () =>
+      carregarPeriodoNewline(repId, {
+        tipo: "personalizado",
+        inicio: `${fimYtd!.slice(0, 4)}-01-01`,
+        fim: fimYtd!,
+      }),
   });
-  if (
-    isLoading ||
-    loadingNewline ||
-    viewer.loading ||
-    (!!linha && viewer.role === "gestor" && loadingGoals)
-  )
-    return null;
-  if (isError || goalsError || !linha)
+  if (isLoading || loadingNewline || (!!fimYtd && loadingYtd)) return null;
+  if (isError || !linha)
     return (
       <p className="text-sm text-muted-foreground">
         Não foi possível carregar a categoria em Metas para este cliente.
       </p>
     );
 
-  const nl = newline?.get(repId);
-  const r = linhaNewlineDaCarteira(nl, linha.razao_social);
-  const l = r?.linha && !r.linha.pendente ? r.linha : null;
-  const comps = r?.dados.competencias;
-  const ult = comps?.[comps.length - 1];
-  const periodoFim = ult
-    ? new Date(Date.UTC(+ult.slice(0, 4), +ult.slice(5, 7), 0)).toISOString().slice(0, 10)
-    : linha.periodoFim;
-  const base = nl
-    ? l && r
-      ? baseMetasDaLinha(r.dados.resultado, l)
-      : null
-    : goals?.available
-      ? goals.state.base
-      : null;
-  const media = mediaMensalCompras(base);
-  const situacao = situacaoCategoria(
-    r?.linha?.categoria ?? linha.categoria,
-    media,
-    acumuladoNoAno(media.total, periodoFim),
-  );
+  // Uma média mensal isolada não comprova o acumulado anual. Só apura quando a fonte
+  // fornece o período completo de janeiro até a competência de referência.
+  const resultadoYtd = ytd
+    ? linhaNewlineDaCarteira(
+        { repId, dados: [ytd], rotulo: ytd.periodo.rotulo },
+        linha.razao_social,
+      )
+    : null;
+  const l = resultadoYtd?.linha && !resultadoYtd.linha.pendente ? resultadoYtd.linha : null;
+  const base = l && ytd ? baseMetasDaLinha(ytd.resultado, l) : null;
+  if (
+    ytdError ||
+    !fimYtd ||
+    !ytd ||
+    !l ||
+    !base ||
+    "sigiloso" in ytd.resultado ||
+    ytd.competencias.length !== Number(fimYtd.slice(5, 7)) ||
+    ytd.competencias[0] !== `${fimYtd.slice(0, 4)}-01-01` ||
+    ytd.competencias[ytd.competencias.length - 1] !== fimYtd
+  )
+    return (
+      <p className="text-sm text-muted-foreground">
+        Acumulado anual da categoria indisponível para este cliente.
+      </p>
+    );
+  const media = {
+    ...mediaMensalCompras(base),
+    total: l.total.realizado / Number(fimYtd.slice(5, 7)),
+  };
+  const situacao = situacaoCategoria(l.categoria ?? linha.categoria, media, {
+    valor: l.total.realizado,
+    meses: Number(fimYtd.slice(5, 7)),
+    ano: Number(fimYtd.slice(0, 4)),
+    estimado: false,
+  });
   return (
     <CategoriaTimelineCard
       situacao={situacao}
       mediaCliente={media}
-      periodoLabel={r?.dados.periodo.rotulo ?? linha.periodoLabel}
+      periodoLabel={ytd.periodo.rotulo}
     />
   );
 }
