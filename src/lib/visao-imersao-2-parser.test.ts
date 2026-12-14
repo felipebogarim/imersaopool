@@ -1,48 +1,78 @@
 import { describe, it, expect } from "vitest";
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { parseVisaoImersao2File, buildVisaoImersao2ViewModel } from "./visao-imersao-2-import";
-import { matchPerformanceRow, normalizeCommercialName, stripCorporateSuffixes } from "./client-commercial-resolver";
+import {
+  matchPerformanceRow,
+  normalizeCommercialName,
+  stripCorporateSuffixes,
+} from "./client-commercial-resolver";
+
+// Exemplos sintéticos e versionados em código; não dependem de drops locais do Orca.
+function relatorioSintetico(
+  client: { name: string; trade_name?: string },
+  aliases: { trade_name?: string; documento?: string } = {},
+) {
+  const body = {
+    schema: "visao_imersao_2_data_v1",
+    block: "visao_imersao_2",
+    client: {
+      ...client,
+      representative: "Representante Exemplo",
+      location: "Salvador, BA",
+      visit_date: "2026-01-10",
+    },
+    ...aliases,
+    brands_observed: [],
+    families_analyzed: [],
+    perspectives: [],
+    quotes: [],
+    signals: [],
+  };
+  const fence = "```";
+  return [
+    "# Relatório de imersão",
+    "",
+    fence + "json visao_imersao_2",
+    JSON.stringify(body),
+    fence,
+  ].join("\n");
+}
 
 describe("Visao Imersao 2 - Parser e Vinculo Comercial", () => {
-  it("faz parse de Relatorio_ALL_LED_BAHIA preservando trade_name e dados do cliente", () => {
-    const filePath = path.resolve(
-      process.cwd(),
-      ".orca/drops/Relatorio_ALL_LED_BAHIA_Salvador_VISAO_IMERSAO_2_FINAL_CORRIGIDO.md"
-    );
-    const content = fs.readFileSync(filePath, "utf-8");
-    const data = parseVisaoImersao2File(content);
+  it("preserva razão social, nome fantasia e dados da visita", () => {
+    const name = "DISTRIBUIDORA EXEMPLO DE ILUMINAÇÃO LTDA";
+    const tradeName = "ILUMINAÇÃO EXEMPLO";
+    const data = parseVisaoImersao2File(relatorioSintetico({ name, trade_name: tradeName }));
 
-    expect(data.client.name).toBe("RSS DISTRIBUIDORA DE MATERIAL ELETRICO E SERVICOS LTDA");
-    expect(data.client.trade_name).toBe("ALL LED BAHIA");
-    expect(data.trade_name).toBe("ALL LED BAHIA");
-    expect(data.client.representative).toBe("Anselmo");
+    expect(data.client.name).toBe(name);
+    expect(data.client.trade_name).toBe(tradeName);
+    expect(data.trade_name).toBe(tradeName);
+    expect(data.client.representative).toBe("Representante Exemplo");
     expect(data.client.location).toBe("Salvador, BA");
 
     const vm = buildVisaoImersao2ViewModel(data);
-    expect(vm.metadata.client_name).toBe("RSS DISTRIBUIDORA DE MATERIAL ELETRICO E SERVICOS LTDA");
-    expect(vm.metadata.client_trade_name).toBe("ALL LED BAHIA");
-    expect(vm.metadata.representative_name).toBe("Anselmo");
+    expect(vm.metadata.client_name).toBe(name);
+    expect(vm.metadata.client_trade_name).toBe(tradeName);
+    expect(vm.metadata.representative_name).toBe("Representante Exemplo");
   });
 
-  it("faz parse de Relatorio_Final_Imersao_BAHIA_ILUMINACAO_Salvador_NOVO com documento e dados cadastrais corretos", () => {
-    const filePath = path.resolve(
-      process.cwd(),
-      ".orca/drops/Relatorio_Final_Imersao_BAHIA_ILUMINACAO_Salvador_NOVO.md"
+  it("normaliza o nome fantasia e o documento do bloco para o cliente", () => {
+    const name = "COMÉRCIO DE MATERIAL ELÉTRICO EXEMPLO";
+    const tradeName = "COMÉRCIO EXEMPLO";
+    const documento = "00.000.000/0000-00"; // Identificador sintético; o parser preserva o formato.
+    const data = parseVisaoImersao2File(
+      relatorioSintetico({ name }, { trade_name: tradeName, documento }),
     );
-    const content = fs.readFileSync(filePath, "utf-8");
-    const data = parseVisaoImersao2File(content);
 
-    expect(data.client.name).toBe("BAHIA COMERCIO DE MATERIAIS E ARTIGOS EL");
-    expect(data.client.trade_name).toBe("BAHIA COMERCIO");
-    expect(data.client.documento).toBe("25.526.063/0001-07");
-    expect(data.client.cnpj).toBe("25.526.063/0001-07");
-    expect(data.client.representative).toBe("Anselmo");
+    expect(data.client.name).toBe(name);
+    expect(data.client.trade_name).toBe(tradeName);
+    expect(data.client.documento).toBe(documento);
+    expect(data.client.cnpj).toBe(documento);
+    expect(data.client.representative).toBe("Representante Exemplo");
     expect(data.client.location).toBe("Salvador, BA");
 
     const vm = buildVisaoImersao2ViewModel(data);
-    expect(vm.metadata.client_name).toBe("BAHIA COMERCIO DE MATERIAIS E ARTIGOS EL");
-    expect(vm.metadata.client_trade_name).toBe("BAHIA COMERCIO");
+    expect(vm.metadata.client_name).toBe(name);
+    expect(vm.metadata.client_trade_name).toBe(tradeName);
   });
 
   it("reconhece correspondencia entre razao social, trade_name e linha de performance", () => {
@@ -57,15 +87,17 @@ describe("Visao Imersao 2 - Parser e Vinculo Comercial", () => {
     expect(matchPerformanceRow("ALL LED", client)).toBe(true);
 
     // 2. Linha na planilha com a razão social sem LTDA
-    expect(matchPerformanceRow("RSS DISTRIBUIDORA DE MATERIAL ELETRICO E SERVICOS", client)).toBe(true);
+    expect(matchPerformanceRow("RSS DISTRIBUIDORA DE MATERIAL ELETRICO E SERVICOS", client)).toBe(
+      true,
+    );
     expect(matchPerformanceRow("RSS DISTRIBUIDORA", client)).toBe(true);
 
     // 3. Normalização e remoção de sufixos
     expect(normalizeCommercialName("RSS DISTRIBUIDORA DE MATERIAL ELÉTRICO E SERVIÇOS LTDA.")).toBe(
-      "RSS DISTRIBUIDORA DE MATERIAL ELETRICO E SERVICOS LTDA"
+      "RSS DISTRIBUIDORA DE MATERIAL ELETRICO E SERVICOS LTDA",
     );
     expect(stripCorporateSuffixes("RSS DISTRIBUIDORA DE MATERIAL ELÉTRICO E SERVIÇOS LTDA.")).toBe(
-      "RSS DISTRIBUIDORA DE MATERIAL ELETRICO E SERVICOS"
+      "RSS DISTRIBUIDORA DE MATERIAL ELETRICO E SERVICOS",
     );
   });
 });
