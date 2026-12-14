@@ -1,11 +1,9 @@
 // Categoria comercial OFICIAL do cliente (Silver/Gold/Black): uma classificação registrada, com
 // vigência e histórico, nunca um farol de atingimento nem o resultado de uma média projetada.
 //
-// Revisões oficiais:
-// - semestral, vigente a partir de 1º de julho: faturamento real elegível de janeiro a junho; só
-//   promove (nunca rebaixa nesta revisão);
-// - anual, vigente a partir de 1º de janeiro: faturamento real elegível de janeiro a dezembro do
-//   ano encerrado; promove, mantém ou rebaixa.
+// Revisão oficial ANUAL (única): faturamento real elegível de janeiro a dezembro do ano encerrado,
+// vigente a partir de 1º de janeiro seguinte; promove, mantém ou rebaixa. O ciclo de METAS pode ser
+// semestral, mas não altera a periodicidade da avaliação de categoria.
 // O piso de cada categoria é o piso mensal da classificação comercial (PISOS_CATEGORIA) × meses da
 // apuração. Só faturamento REAL, completo e certificado efetiva uma decisão: período incompleto,
 // faturamento divergente ou não certificado bloqueiam a revisão (o cliente mantém a categoria).
@@ -19,7 +17,7 @@ import {
   type PisosCategoria,
 } from "./performance-categoria";
 
-export type TipoRevisao = "semestral" | "anual";
+export type TipoRevisao = "anual";
 
 export interface FaturamentoApurado {
   /** Faturamento real elegível somado nas competências apuradas (R$). */
@@ -43,7 +41,7 @@ export type MotivoBloqueio =
 
 export interface DecisaoCategoria {
   tipo: TipoRevisao;
-  /** Ano de apuração (janeiro a junho ou janeiro a dezembro deste ano). */
+  /** Ano de apuração (janeiro a dezembro deste ano). */
   ano: number;
   resultado: ResultadoRevisao;
   motivo: MotivoBloqueio | null;
@@ -59,28 +57,27 @@ export interface DecisaoCategoria {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** Janela de apuração e data de vigência de uma revisão. */
-export function janelaRevisao(tipo: TipoRevisao, ano: number) {
-  const meses = tipo === "semestral" ? 6 : 12;
+/** Janela de apuração (jan–dez) e data de vigência (1º/jan seguinte) da revisão anual. */
+export function janelaRevisao(_tipo: TipoRevisao, ano: number) {
+  const meses = 12;
   return {
     inicio: `${ano}-01-01`,
     fim: `${ano}-${pad(meses)}-01`,
     meses,
     competencias: Array.from({ length: meses }, (_, i) => `${ano}-${pad(i + 1)}-01`),
-    vigenteDesde: tipo === "semestral" ? `${ano}-07-01` : `${ano + 1}-01-01`,
+    vigenteDesde: `${ano + 1}-01-01`,
   };
 }
 
-/** Próxima revisão oficial a partir de uma data (AAAA-MM-DD): 1º de julho ou 1º de janeiro. */
+/** Próxima revisão oficial a partir de uma data (AAAA-MM-DD): sempre 1º de janeiro seguinte. */
 export function proximaRevisao(hojeISO: string): {
   tipo: TipoRevisao;
   vigenteDesde: string;
   ano: number;
   apuracao: { inicio: string; fim: string };
 } {
-  const [a, m] = hojeISO.slice(0, 7).split("-").map(Number);
-  // Até junho: a próxima é a semestral (1º/jul do mesmo ano); depois, a anual (1º/jan seguinte).
-  const tipo: TipoRevisao = m <= 6 ? "semestral" : "anual";
+  const a = Number(hojeISO.slice(0, 4));
+  const tipo: TipoRevisao = "anual";
   const j = janelaRevisao(tipo, a);
   return { tipo, vigenteDesde: j.vigenteDesde, ano: a, apuracao: { inicio: j.inicio, fim: j.fim } };
 }
@@ -144,12 +141,6 @@ export function avaliarRevisaoCategoria(input: {
   if (!anterior) return bloquear("sem_categoria_vigente");
 
   const alcancada = categoriaPeloFaturamento(input.faturamento.valor, j.meses, pisos);
-  if (input.tipo === "semestral") {
-    // Semestral só promove: abaixo do piso vigente, mantém.
-    return idx(alcancada) > idx(anterior)
-      ? { ...base, resultado: "promovida", motivo: null, categoriaNova: alcancada }
-      : { ...base, resultado: "mantida", motivo: null, categoriaNova: anterior };
-  }
   // Anual: abaixo do piso Silver não há categoria oficial para enquadrar; decisão formal manual.
   if (!alcancada) return bloquear("abaixo_do_piso_silver");
   const resultado: ResultadoRevisao =
@@ -200,7 +191,7 @@ export function janelaApuradaAte(
 ): { tipo: TipoRevisao; vigenteDesde: string; inicio: string; fim: string; meses: number } | null {
   const r = proximaRevisao(hojeISO);
   const mesHoje = Number(hojeISO.slice(5, 7));
-  const ultimoFechado = Math.min(r.tipo === "semestral" ? 6 : 12, mesHoje - 1);
+  const ultimoFechado = Math.min(12, mesHoje - 1);
   if (ultimoFechado < 1) return null;
   return {
     tipo: r.tipo,

@@ -6,7 +6,7 @@
 -- critério nem responsável). Este arquivo cria o registro que faltava, SEM fabricar histórico:
 --   * nenhuma linha retroativa é inserida; a categoria atual continua em clients.categoria e a tela
 --     mostra "vigência não registrada" até a primeira decisão formal;
---   * cada decisão (revisão semestral 1º/jul, anual 1º/jan, ajuste manual) é uma linha imutável com
+--   * cada decisão (revisão anual jan–dez vigente 1º/jan, ajuste manual) é uma linha imutável com
 --     categoria anterior, nova, vigência, período e faturamento apurados, critérios (pisos), origem e
 --     responsável; não há UPDATE nem DELETE;
 --   * a função registrar_decisao_categoria grava a decisão e, na mesma transação, a categoria nova em
@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS public.client_category_decisions (
   client_id uuid NOT NULL REFERENCES public.clients(id) ON DELETE CASCADE,
   categoria_anterior public.client_category,
   categoria_nova public.client_category NOT NULL,
-  tipo_revisao text NOT NULL CHECK (tipo_revisao IN ('semestral', 'anual', 'manual')),
+  tipo_revisao text NOT NULL CHECK (tipo_revisao IN ('anual', 'manual')),
   resultado text NOT NULL CHECK (resultado IN ('promovida', 'mantida', 'rebaixada', 'ajuste', 'reversao')),
   revoga_decisao uuid REFERENCES public.client_category_decisions(id),
   vigente_desde date NOT NULL,
@@ -44,10 +44,7 @@ CREATE TABLE IF NOT EXISTS public.client_category_decisions (
   justificativa text,
   decidido_por uuid NOT NULL,
   decidido_em timestamptz NOT NULL DEFAULT now(),
-  CHECK (tipo_revisao <> 'semestral' OR (extract(month FROM vigente_desde) = 7 AND extract(day FROM vigente_desde) = 1)),
   CHECK (tipo_revisao <> 'anual' OR (extract(month FROM vigente_desde) = 1 AND extract(day FROM vigente_desde) = 1)),
-  -- semestral nunca rebaixa
-  CHECK (tipo_revisao <> 'semestral' OR resultado IN ('promovida', 'mantida')),
   -- revisão oficial exige o período e o faturamento real apurados
   CHECK (origem <> 'revisao_oficial' OR (periodo_inicio IS NOT NULL AND periodo_fim IS NOT NULL AND faturamento_apurado IS NOT NULL)),
   -- decisão administrativa (abaixo de Silver, reversão) exige justificativa

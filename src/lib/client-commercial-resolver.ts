@@ -67,16 +67,15 @@ export function stripCorporateSuffixes(text?: string | null): string {
 
 export function matchPerformanceRow(
   rowRazaoSocial: string | null | undefined,
-  clientInfo: { razao_social?: string | null; nome_fantasia?: string | null }
+  clientInfo: { razao_social?: string | null; nome_fantasia?: string | null },
 ): boolean {
   if (!rowRazaoSocial) return false;
   const normRow = normalizeCommercialName(rowRazaoSocial);
   if (!normRow) return false;
 
-  const namesToTest = [
-    clientInfo.razao_social,
-    clientInfo.nome_fantasia,
-  ].filter(Boolean) as string[];
+  const namesToTest = [clientInfo.razao_social, clientInfo.nome_fantasia].filter(
+    Boolean,
+  ) as string[];
 
   for (const name of namesToTest) {
     const normName = normalizeCommercialName(name);
@@ -230,11 +229,13 @@ export async function resolveClientCommercialData(
       for (const ver of sorted) {
         const { data: rows } = await sb
           .from("rep_performance_rows")
-          .select("id, razao_social, categoria, ordem, familia_pct, metas_status, total_pct, total_pct_status")
+          .select(
+            "id, razao_social, categoria, ordem, familia_pct, metas_status, total_pct, total_pct_status",
+          )
           .eq("upload_id", ver.id);
 
-        const found = (rows ?? []).find(
-          (r: any) => matchPerformanceRow(r.razao_social, clientInfo),
+        const found = (rows ?? []).find((r: any) =>
+          matchPerformanceRow(r.razao_social, clientInfo),
         );
 
         if (found) {
@@ -318,7 +319,8 @@ export async function resolveClientCommercialData(
     const bi = calculateClientBI(targetVersion, targetRow);
     // Categoria OFICIAL = a registrada no cadastro; a da planilha só preenche cadastro vazio.
     // Nunca grava a categoria durante a navegação (a mudança é uma decisão formal com vigência).
-    const resolvedCategoria = clientInfo.categoria || targetRow.categoria || null;
+    // Categoria cadastrada; a da linha da planilha nunca substitui o cadastro.
+    const resolvedCategoria = clientInfo.categoria || null;
 
     let geralPct: number | null = null;
     if (targetRow.total_pct != null) {
@@ -340,7 +342,8 @@ export async function resolveClientCommercialData(
       clientId: clientInfo.id,
       razaoSocial: targetRow.razao_social || clientInfo.razao_social,
       nomeFantasia: clientInfo.nome_fantasia,
-      representativeId: targetVersion.representative_id || targetRepId || clientInfo.representative_id,
+      representativeId:
+        targetVersion.representative_id || targetRepId || clientInfo.representative_id,
       categoria: resolvedCategoria,
       geralPct,
       periodoLabel: targetVersion.periodo_label || "Período recente",
@@ -364,7 +367,7 @@ export async function resolveClientCommercialData(
   const biPayload = biUpload?.data as any;
 
   if (biPayload) {
-    const resolvedCategoria = clientInfo.categoria || biPayload?.categoria || null;
+    const resolvedCategoria = clientInfo.categoria || null;
     const familias = Array.isArray(biPayload?.familias)
       ? biPayload.familias.map((item: any) => ({
           familia: String(item.familia ?? ""),

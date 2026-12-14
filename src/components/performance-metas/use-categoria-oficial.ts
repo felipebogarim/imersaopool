@@ -1,6 +1,6 @@
-// Categoria oficial registrada (histórico formal) de um cadastro, para as telas que já resolvem o
-// cliente (Visão Imersão 2, Relatório Executivo). Sem histórico implantado ou sem decisão: null e a
-// tela segue com a categoria do cadastro. Não muda com o período de análise.
+// Categoria OFICIAL de um cadastro (histórico → cadastro ERP do consolidador → cadastro PoolFlux;
+// ver categoria-oficial-fonte.ts), para as telas que já resolvem o cliente (Visão Imersão 2,
+// Relatório Executivo). Nunca vem da planilha ou do relatório. Não muda com o período de análise.
 import { useQuery } from "@tanstack/react-query";
 import { categoriaOficialFn } from "@/lib/categoria-oficial.functions";
 
@@ -12,5 +12,5 @@ export function useCategoriaOficial(clientId: string | null | undefined) {
     retry: false,
     queryFn: () => categoriaOficialFn({ data: { clientId: clientId as string } }),
   });
-  return data && data.historico === "disponivel" ? (data.categoria ?? null) : null;
+  return data?.categoria ?? null;
 }

@@ -41,15 +41,19 @@ async function cadastroOficial(db: Db, empresa: string, clientId: string) {
   if (c.error) throw new Error(c.error.message);
   if (!c.data || c.data.company_id !== empresa) return null;
   const cod = Number(String(c.data.codigo_erp ?? "").trim());
-  if (!Number.isInteger(cod) || cod <= 0) return { ...c.data, codigo: null as number | null };
+  if (!Number.isInteger(cod) || cod <= 0)
+    return { ...c.data, codigo: null as number | null, categoriaErp: null as string | null };
   const nl = await db.rpc("newline_svc_clientes", { _company: empresa });
   if (nl.error) throw new Error(nl.error.message);
-  const consolidador = Number(
-    ((nl.data ?? []) as { codigo: number; consolidador: number | null }[]).find(
-      (x) => Number(x.codigo) === cod,
-    )?.consolidador ?? cod,
-  );
-  if (consolidador === cod) return { ...c.data, codigo: cod };
+  const lista = (nl.data ?? []) as {
+    codigo: number;
+    consolidador: number | null;
+    categoria: string | null;
+  }[];
+  const { categoriaErpDosCodigos } = await import("./categoria-oficial-fonte");
+  const categoriaErp = categoriaErpDosCodigos(lista, [cod]);
+  const consolidador = Number(lista.find((x) => Number(x.codigo) === cod)?.consolidador ?? cod);
+  if (consolidador === cod) return { ...c.data, codigo: cod, categoriaErp };
   const o = await db
     .from("clients")
     .select("id, company_id, categoria, codigo_erp")
@@ -57,8 +61,8 @@ async function cadastroOficial(db: Db, empresa: string, clientId: string) {
     .eq("codigo_erp", String(consolidador));
   if (o.error) throw new Error(o.error.message);
   // Sem cadastro único do consolidador: decisão fica no próprio cadastro (nunca um palpite).
-  if ((o.data ?? []).length !== 1) return { ...c.data, codigo: cod };
-  return { ...o.data[0], codigo: consolidador };
+  if ((o.data ?? []).length !== 1) return { ...c.data, codigo: cod, categoriaErp };
+  return { ...o.data[0], codigo: consolidador, categoriaErp };
 }
 
 async function contexto(context: unknown, equipe: boolean) {
@@ -86,21 +90,26 @@ export const categoriaOficialFn = createServerFn({ method: "POST" })
     const { ctx, db, empresa } = await contexto(context, false);
     const cad = await cadastroOficial(db, empresa, data.clientId);
     if (!cad) return null;
+    const { resolverCategoriaOficial } = await import("./categoria-oficial-fonte");
     const r = await ctx.supabase.rpc("categoria_oficial_vigente", { _client_id: cad.id });
-    if (r.error && ausente(r.error))
-      return {
-        clientIdOficial: String(cad.id),
-        categoria: (cad.categoria as string | null) ?? null,
-        vigenteDesde: null,
-        historico: "indisponivel" as const,
-      };
-    if (r.error) throw new Error(r.error.message);
-    const v = (r.data ?? {}) as { categoria?: string | null; vigente_desde?: string | null };
+    const semHistorico = !!r.error && ausente(r.error);
+    if (r.error && !semHistorico) throw new Error(r.error.message);
+    const v = (semHistorico ? {} : (r.data ?? {})) as {
+      categoria?: string | null;
+      vigente_desde?: string | null;
+    };
+    const oficial = resolverCategoriaOficial({
+      historico: v.categoria ?? null,
+      erp: cad.categoriaErp,
+      cadastro: (cad.categoria as string | null) ?? null,
+    });
     return {
       clientIdOficial: String(cad.id),
-      categoria: v.categoria ?? (cad.categoria as string | null) ?? null,
+      categoria: oficial.categoria,
+      fonte: oficial.fonte,
+      divergencias: oficial.divergencias,
       vigenteDesde: v.vigente_desde ?? null,
-      historico: "disponivel" as const,
+      historico: semHistorico ? ("indisponivel" as const) : ("disponivel" as const),
     };
   });
 
@@ -162,7 +171,7 @@ export const historicoCategoriaFn = createServerFn({ method: "POST" })
   });
 
 const revisao = alvo.extend({
-  tipo: z.enum(["semestral", "anual"]),
+  tipo: z.literal("anual"),
   ano: z.number().int().min(2024).max(2100),
 });
 
@@ -184,6 +193,15 @@ async function calcularPrevia(
   const Cert = await import("./categoria-certificacao");
   const cad = await cadastroOficial(db, empresa, input.clientId);
   if (!cad) throw new Error("Cliente não encontrado");
+  // Categoria vigente = a oficial (histórico → ERP → cadastro), nunca a de planilha.
+  const vig = await ctx.supabase.rpc("categoria_oficial_vigente", { _client_id: cad.id });
+  if (vig.error && !ausente(vig.error)) throw new Error(vig.error.message);
+  const { resolverCategoriaOficial } = await import("./categoria-oficial-fonte");
+  const categoriaVigente = resolverCategoriaOficial({
+    historico: vig.error ? null : ((vig.data ?? {}) as { categoria?: string | null }).categoria,
+    erp: cad.categoriaErp,
+    cadastro: (cad.categoria as string | null) ?? null,
+  }).categoria;
   const j = C.janelaRevisao(input.tipo, input.ano);
   const hoje = new Date();
   const mesAtual = `${hoje.getUTCFullYear()}-${String(hoje.getUTCMonth() + 1).padStart(2, "0")}-01`;
@@ -193,7 +211,7 @@ async function calcularPrevia(
     const d = C.avaliarRevisaoCategoria({
       tipo: input.tipo,
       ano: input.ano,
-      categoriaVigente: cad.categoria,
+      categoriaVigente,
       faturamento: { valor: 0, competencias: [], certificado: false },
     });
     return {
@@ -235,7 +253,7 @@ async function calcularPrevia(
   const d = C.avaliarRevisaoCategoria({
     tipo: input.tipo,
     ano: input.ano,
-    categoriaVigente: cad.categoria,
+    categoriaVigente,
     faturamento: {
       // Todo o faturamento oficial conciliado da linha, inclusive famílias sem meta.
       valor: Math.round((linha.total.realizado + linha.valor_sem_familia) * 100) / 100,
@@ -299,8 +317,7 @@ export const registrarCategoriaFn = createServerFn({ method: "POST" })
       pisos_periodo: d.pisosPeriodo,
       competencias: p.certificacao.map((c) => c.competencia),
       certificacao: p.certificacao,
-      regra:
-        d.tipo === "semestral" ? "semestral: só promoção" : "anual: promove, mantém ou rebaixa",
+      regra: "anual (jan–dez): promove, mantém ou rebaixa",
     };
     const id = await gravar(db, {
       _company: empresa,

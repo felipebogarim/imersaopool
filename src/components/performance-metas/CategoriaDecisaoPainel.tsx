@@ -37,10 +37,9 @@ const RESULTADO: Record<string, string> = {
   reversao: "Reversão",
 };
 
-/** Revisão mais recente já encerrada (padrão da prévia). */
+/** Revisão anual mais recente já encerrada (padrão da prévia): o ano anterior. */
 function revisaoPadrao(hoje: string): { tipo: TipoRevisao; ano: number } {
-  const r = proximaRevisao(hoje);
-  return r.tipo === "anual" ? { tipo: "semestral", ano: r.ano } : { tipo: "anual", ano: r.ano - 1 };
+  return { tipo: "anual", ano: proximaRevisao(hoje).ano - 1 };
 }
 
 export function CategoriaDecisaoPainel({ clientId }: { clientId: string }) {
@@ -50,7 +49,7 @@ export function CategoriaDecisaoPainel({ clientId }: { clientId: string }) {
   const registrarFn = useServerFn(registrarCategoriaFn);
   const reverterFn = useServerFn(reverterCategoriaFn);
   const padrao = revisaoPadrao(new Date().toISOString().slice(0, 10));
-  const [tipo, setTipo] = useState<TipoRevisao>(padrao.tipo);
+  const tipo: TipoRevisao = padrao.tipo;
   const [ano, setAno] = useState(padrao.ano);
   const [previa, setPrevia] = useState<Awaited<ReturnType<typeof previaFn>> | null>(null);
   const [carregando, setCarregando] = useState(false);
@@ -153,17 +152,9 @@ export function CategoriaDecisaoPainel({ clientId }: { clientId: string }) {
       )}
 
       <div className="flex flex-wrap items-end gap-2">
-        <div className="w-36">
-          <Select value={tipo} onValueChange={(v) => setTipo(v as TipoRevisao)}>
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="semestral">Semestral (1º/jul)</SelectItem>
-              <SelectItem value="anual">Anual (1º/jan)</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
+        <p className="pb-2 text-xs text-muted-foreground">
+          Revisão anual (jan–dez, vigente 1º/jan)
+        </p>
         <div className="w-24">
           <Select value={String(ano)} onValueChange={(v) => setAno(Number(v))}>
             <SelectTrigger>

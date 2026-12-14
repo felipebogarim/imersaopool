@@ -50,7 +50,7 @@ O arquivo foi validado num Postgres 16 descartável:
 - usuário sem papel recebe "Acesso negado";
 - revisão anual grava e atualiza o cadastro;
 - decisão futura fica agendada;
-- revisão semestral não rebaixa;
+- a avaliação de categoria é só anual (jan–dez); ciclos semestrais de metas não criam revisão de categoria;
 - revisão oficial sem faturamento é recusada;
 - reversão sem justificativa é recusada;
 - reversão restaura a categoria e mantém a original;
@@ -71,7 +71,7 @@ A certificação histórica está no branch `auditoria-calculos-newline` (`estad
 
 ## 4. Bloqueado até a certificação
 
-- Registro de revisão oficial, semestral ou anual.
+- Registro de revisão oficial anual.
 - Decisão administrativa abaixo de Silver, porque ela exige uma prévia anual certificada.
 
 Continuam liberados:

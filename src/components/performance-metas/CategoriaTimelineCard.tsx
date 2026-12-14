@@ -1,6 +1,6 @@
 // Evolução e faixa de categoria. Duas partes separadas:
-// 1. Categoria OFICIAL (classificação registrada): vigência, próxima revisão oficial (1º/jul
-//    semestral, 1º/jan anual), faturamento REAL apurado na janela da revisão, piso da categoria e
+// 1. Categoria OFICIAL (classificação registrada): vigência, próxima revisão oficial (anual,
+//    jan–dez, vigente 1º/jan), faturamento REAL apurado na janela da revisão, piso da categoria e
 //    distância real até ele. Não muda com o período de análise nem com o atingimento de meta.
 // 2. Projeção/simulação: régua pela MÉDIA MENSAL e blocos de fechamento anual, sempre identificados
 //    como estimativa; nunca uma reclassificação.
@@ -68,9 +68,8 @@ function CategoriaOficial({
 }) {
   const prox = apuracao?.janela ?? null;
   const rev = proximaRevisao(new Date().toISOString().slice(0, 10));
-  const tipo = prox?.tipo ?? rev.tipo;
   const vig = prox?.vigenteDesde ?? rev.vigenteDesde;
-  const mesesRevisao = tipo === "semestral" ? 6 : 12;
+  const mesesRevisao = 12;
   const real = apuracao?.apuracao.valor ?? null;
   const dist = distanciaAoPiso(cad, real, mesesRevisao, PISOS_CATEGORIA);
   const janela = prox ? `${mesBR(prox.inicio)} a ${mesBR(prox.fim)}` : null;
@@ -89,7 +88,7 @@ function CategoriaOficial({
       <Campo
         rotulo="Próxima revisão oficial"
         valor={dataBR(vig)}
-        sub={tipo === "semestral" ? "semestral · só promoção" : "anual · promoção ou rebaixamento"}
+        sub="anual · promoção ou rebaixamento"
       />
       <Campo
         rotulo={`Faturamento real${janela ? ` (${janela})` : ""}`}
@@ -97,7 +96,7 @@ function CategoriaOficial({
         sub={apuracao?.apuracao.ressalva ?? "sem faturamento real mês a mês nesta fonte"}
       />
       <Campo
-        rotulo={`Piso ${cad ?? ""} (${tipo === "semestral" ? "jan–jun" : "jan–dez"})`}
+        rotulo={`Piso ${cad ?? ""} (jan–dez)`}
         valor={cad ? fmtBRL(PISOS_CATEGORIA[cad] * mesesRevisao) : "—"}
         sub={cad ? `${fmtBRL(PISOS_CATEGORIA[cad])}/mês × ${mesesRevisao}` : null}
       />
