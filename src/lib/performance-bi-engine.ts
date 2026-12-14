@@ -9,11 +9,7 @@
 // Nenhum resultado pronto (Excel/JSON antigo de BI) participa deste motor.
 // ============================================================================
 
-import {
-  FAROL_LABEL,
-  FAROL_ORDER,
-  type FarolStatus,
-} from "./performance-farol";
+import { FAROL_LABEL, FAROL_ORDER, type FarolStatus } from "./performance-farol";
 import { normalizeFamilyName } from "./client-bi-familias";
 import { vinculoPendenteDaLinha } from "./performance-celula-motivo";
 import {
@@ -26,7 +22,6 @@ import {
   getFarolCoefficient as getFarolCoefficientMetric,
   sanitizeRatio,
   type MetricsObject,
-
 } from "./performance-metrics";
 
 /** Versão da metodologia de cálculo. Alterar quando as regras mudarem. */
@@ -34,7 +29,6 @@ export const CALCULATION_VERSION = METRICS_VERSION;
 
 /** Coeficiente analítico do farol (índice do BI). NÃO é atingimento real. */
 export { FAROL_COEFFICIENT };
-
 
 // ============================ Tipos de entrada ==============================
 
@@ -69,8 +63,9 @@ export type PerformanceRow = {
   observacao?: string | null;
   /** Versões Newline por período: códigos de cliente do vínculo (identificam homônimos). */
   cod_clientes?: number[] | null;
+  /** Newline sem acesso a valores: metas e realizado são pontos relativos, nunca R$. */
+  sigiloso?: boolean;
 };
-
 
 // ============================ Tipos de saída ================================
 
@@ -87,7 +82,16 @@ export type FamiliaBI = {
   indice_ponderado: number;
   /** indice_ponderado / Σ indices do cliente (0..1) */
   participacao: number | null;
+  /**
+   * Meta da família na própria linha (R$ ou pontos relativos no sigilo): no Newline, a meta oficial
+   * do período (soma das metas mensais). null quando a linha não traz meta. Nunca a meta padrão.
+   */
+  meta_linha?: number | null;
 };
+
+/** Versão virtual Newline (motor por período): mesmo prefixo de performance-newline-adaptador. */
+const ehVersaoPeriodoNewline = (id: string | null | undefined) =>
+  !!id && id.startsWith("newline-periodo:");
 
 export type ClientBIResult = {
   performance_version_id: string;
@@ -109,7 +113,6 @@ export type ClientBIResult = {
   pior_familia: { label: string | null; labels: string[]; atingimento_ratio: number | null };
   distribuicao_farol: Array<{ grupo: string; status: FarolStatus; quantidade: number }>;
   erros: string[];
-
 };
 
 export type FamilyShare = {
@@ -142,10 +145,20 @@ export type RepresentativeBIResult = {
     atingimento: number | null;
     indice: number | null;
   }>;
-  farol: Array<{ grupo: string; status: FarolStatus; participacao: number | null; quantidade: number }>;
+  farol: Array<{
+    grupo: string;
+    status: FarolStatus;
+    participacao: number | null;
+    quantidade: number;
+  }>;
   familiasPorCategoria: Record<string, FamilyShare[]>;
   /** Consolidado por família (todas as categorias). */
-  familias: Array<{ familia: string; shareRatio: number; attainmentRatio: number | null; metaTotal: number }>;
+  familias: Array<{
+    familia: string;
+    shareRatio: number;
+    attainmentRatio: number | null;
+    metaTotal: number;
+  }>;
   /** Objeto padrão de métricas do representante (governança única). */
   metrics: MetricsObject;
   /** Métricas detalhadas por nível (clientes, famílias, categorias). */
@@ -164,7 +177,6 @@ export function classifyFarol(ratio: number | null | undefined): FarolStatus | n
 
 export function getFarolCoefficient(status: FarolStatus | null | undefined): number | null {
   return getFarolCoefficientMetric(status);
-
 }
 
 const asStatus = (v: unknown): FarolStatus | null =>
@@ -177,7 +189,10 @@ const num = (v: unknown): number | null => {
 };
 
 /** Famílias da versão (ordem oficial da própria Performance). */
-export function versionFamilies(version: PerformanceVersion, rows: PerformanceRow[] = []): string[] {
+export function versionFamilies(
+  version: PerformanceVersion,
+  rows: PerformanceRow[] = [],
+): string[] {
   const out: string[] = [];
   const push = (f: unknown) => {
     const name = String(f ?? "").trim();
@@ -236,8 +251,16 @@ export function calculateClientBI(
   const erros: string[] = [];
   const familias = familiasOverride?.length ? familiasOverride : versionFamilies(version, [row]);
 
+  // Newline: o atingimento vem do motor por período (real, sem limite de plausibilidade da planilha),
+  // então o gráfico mostra o mesmo número da Performance, inclusive acima de 1000%.
+  const periodoNewline = ehVersaoPeriodoNewline(version.id);
   const itens: FamiliaBI[] = familias.map((familia) => {
-    const ratio = sanitizeRatio(row.familia_pct?.[familia] ?? null);
+    const bruto = row.familia_pct?.[familia] ?? null;
+    const ratio =
+      periodoNewline && typeof bruto === "number" && Number.isFinite(bruto) && bruto >= 0
+        ? bruto
+        : sanitizeRatio(bruto);
+    const metaLinha = Number(row.metas?.[familia]);
     const farol = classifyFarol(ratio);
     const coef = getFarolCoefficient(farol);
     const meta = familyMetaWeight(version, row.categoria, familia, familias.length);
@@ -250,9 +273,9 @@ export function calculateClientBI(
       meta_peso: meta,
       indice_ponderado: coef == null ? 0 : meta * coef,
       participacao: null,
+      meta_linha: Number.isFinite(metaLinha) && metaLinha > 0 ? metaLinha : null,
     };
   });
-
 
   const somaIndices = itens.reduce((s, f) => s + f.indice_ponderado, 0);
   const somaMetas = itens.reduce((s, f) => s + f.meta_peso, 0);
@@ -321,7 +344,6 @@ export function calculateClientBI(
     erros,
   };
 }
-
 
 // ========================= BI do representante ==============================
 
@@ -476,7 +498,6 @@ export function calculateRepresentativeBI(
     atingimento_geral_ratio: detalhado.metrics.real_achievement,
     erros,
   };
-
 }
 
 // ============================== Validação ===================================
@@ -512,7 +533,10 @@ export function validateRepresentativeBIResult(bi: RepresentativeBIResult): stri
 
 /** O BI só pode ser exibido quando pertence à versão selecionada. */
 export function isBIForVersion(
-  bi: { performance_version_id?: string | null; calculation_version?: string | null } | null | undefined,
+  bi:
+    | { performance_version_id?: string | null; calculation_version?: string | null }
+    | null
+    | undefined,
   versionId: string | null | undefined,
 ): boolean {
   if (!bi || !versionId) return false;
@@ -524,8 +548,7 @@ export function isBIForVersion(
 /** Converte para o formato legado (percentuais 0..100) usado por PDFs/comparativos. */
 export function toLegacyClientBIData(bi: ClientBIResult) {
   return {
-    geral:
-      bi.atingimento_geral_ratio != null ? bi.atingimento_geral_ratio * 100 : null,
+    geral: bi.atingimento_geral_ratio != null ? bi.atingimento_geral_ratio * 100 : null,
     categoria: bi.categoria,
     familias: bi.familias.map((f) => ({
       familia: f.familia,
@@ -543,9 +566,7 @@ export function toLegacyClientBIData(bi: ClientBIResult) {
     pior_familia: {
       label: bi.pior_familia.label,
       atingimento:
-        bi.pior_familia.atingimento_ratio != null
-          ? bi.pior_familia.atingimento_ratio * 100
-          : null,
+        bi.pior_familia.atingimento_ratio != null ? bi.pior_familia.atingimento_ratio * 100 : null,
     },
     distribuicao_farol: bi.distribuicao_farol.map((g) => ({
       grupo: g.grupo,

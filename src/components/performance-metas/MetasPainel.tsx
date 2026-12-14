@@ -203,12 +203,23 @@ export function MetasPainel({
     }
   }
 
+  // Newline: atingimento oficial do motor (fonte compartilhada), exibido como na Performance, sem o
+  // limite de plausibilidade que só protege percentuais lidos de planilha.
+  const atingimentoOficial = cliente.baseNewline !== undefined;
+  const ratio = (v: number | null | undefined) =>
+    atingimentoOficial
+      ? typeof v === "number" && Number.isFinite(v) && v >= 0
+        ? v
+        : null
+      : sanitizeRatio(v);
   const atingimento = useMemo(
     () =>
-      Object.fromEntries(
-        METAS_FAMILIES.map((f) => [f, sanitizeRatio(cliente.familiaPct[f])]),
-      ) as Record<string, number | null>,
-    [cliente.familiaPct],
+      Object.fromEntries(METAS_FAMILIES.map((f) => [f, ratio(cliente.familiaPct[f])])) as Record<
+        string,
+        number | null
+      >,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ratio depende só de atingimentoOficial
+    [cliente.familiaPct, atingimentoOficial],
   );
   // Valor vendido real (R$) do backend; sem ele o atingimento é marcado como estimado.
   // null (Newline sem base: pendente ou fora da carteira) = sem dado, nunca a base da versão.
@@ -245,7 +256,7 @@ export function MetasPainel({
     [drafts, atingimento, vis, base, fonteNewline],
   );
   const semReferencia = drafts.every((d) => d.referencia == null);
-  const totalOficial = sanitizeRatio(cliente.totalPct);
+  const totalOficial = ratio(cliente.totalPct);
   const totalProjetado = useMemo(
     () => projectedTotalAttainment(drafts, atingimento, base, !fonteNewline),
     [drafts, atingimento, base, fonteNewline],
@@ -538,27 +549,31 @@ export function MetasPainel({
           <div className="lg:col-span-8 flex flex-col h-full">
             {fonteNewline ? (
               <div className="rounded-lg border p-4">
-                <p className="font-medium">Categoria oficial: {cliente.categoria ?? "Sem categoria"}</p>
+                <p className="font-medium">
+                  Categoria oficial: {cliente.categoria ?? "Sem categoria"}
+                </p>
                 <p className="text-sm text-muted-foreground">
-                  A categoria financeira exige competências fechadas e conciliadas e confirmação
-                  dos meses de elegibilidade do cliente na carteira.
+                  A categoria financeira exige competências fechadas e conciliadas e confirmação dos
+                  meses de elegibilidade do cliente na carteira.
                 </p>
               </div>
             ) : (
-            <CategoriaTimelineCard
-              apuracao={cliente.apuracaoCategoria ?? null}
-              vigenteDesde={cliente.categoriaVigenteDesde ?? null}
-              situacao={situacaoCat}
-              mediaCliente={mediaCliente}
-              periodoLabel={cliente.periodoLabel}
-            />
+              <CategoriaTimelineCard
+                apuracao={cliente.apuracaoCategoria ?? null}
+                vigenteDesde={cliente.categoriaVigenteDesde ?? null}
+                situacao={situacaoCat}
+                mediaCliente={mediaCliente}
+                periodoLabel={cliente.periodoLabel}
+              />
             )}
           </div>
         </div>
 
         {/* 3. Destaque separado: Alerta de Situação (degrade, upgrade, consolidação) */}
         <div ref={alertaRef}>
-          {!fonteNewline && <AlertaSituacaoCard situacao={situacaoCat} periodoLabel={cliente.periodoLabel} />}
+          {!fonteNewline && (
+            <AlertaSituacaoCard situacao={situacaoCat} periodoLabel={cliente.periodoLabel} />
+          )}
         </div>
       </div>
 

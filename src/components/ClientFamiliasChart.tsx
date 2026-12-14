@@ -41,7 +41,10 @@ type ChartDatum = {
   farol: string;
   fill: string;
   categoria: string | null;
+  /** Meta oficial da família no período (da própria linha); null = sem meta ou valor restrito. */
   meta: number | null;
+  /** Meta padrão da categoria (planejamento, nunca a meta do atingimento). */
+  metaPadrao: number | null;
 };
 
 function PerformanceTooltip({
@@ -60,10 +63,12 @@ function PerformanceTooltip({
       <p className="mt-1">
         Atingimento real: {fmtPct(item.atingimento)} · {item.farol}
       </p>
-      <p>
-        Meta{item.categoria ? ` ${item.categoria}` : ""}:{" "}
-        {item.meta == null ? "—" : fmtCurrency(item.meta)}
-      </p>
+      <p>Meta oficial do período: {item.meta == null ? "—" : fmtCurrency(item.meta)}</p>
+      {item.metaPadrao != null && (
+        <p className="text-xs text-muted-foreground">
+          Padrão {item.categoria} (planejamento): {fmtCurrency(item.metaPadrao)}/mês
+        </p>
+      )}
     </div>
   );
 }
@@ -116,7 +121,8 @@ export function ClientFamiliasChart({
         farol: f.farol ? FAROL_LABEL[f.farol] : "—",
         fill: FAROL_HEX[f.farol ?? "sem_compra"],
         categoria,
-        meta: getPerformancePortfolioTarget(categoria, f.familia),
+        meta: bi?.sigiloso ? null : (f.meta_linha ?? null),
+        metaPadrao: bi?.sigiloso ? null : getPerformancePortfolioTarget(categoria, f.familia),
       }));
   }, [bi, filterFams]);
 

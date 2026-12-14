@@ -83,7 +83,11 @@ export function usePerformanceVersion(repId: string, versionId?: string | null) 
 
 /** BI de um cliente, derivado exclusivamente da versão de Performance. */
 /** BI do cliente + observação da linha (versões Newline registram ali o vínculo pendente). */
-export type ClientBIComObservacao = ClientBIResult & { observacao: string | null };
+export type ClientBIComObservacao = ClientBIResult & {
+  observacao: string | null;
+  /** Metas/realizado da linha em pontos relativos (sigilo): o gráfico não mostra R$. */
+  sigiloso?: boolean;
+};
 
 /**
  * `alvo`: identificação do cliente (código ERP e códigos do vínculo Newline). Numa versão Newline
@@ -125,6 +129,7 @@ export function useClientBI(
       return {
         ...calculateClientBI(version, row),
         observacao: (row as { observacao?: string | null }).observacao ?? null,
+        sigiloso: !!row.sigiloso,
       };
     },
   });
