@@ -10,6 +10,58 @@ async function rpcAdmin(db: Db, fn: string, args: Record<string, unknown>) {
   return data;
 }
 
+type ItemLido = {
+  id: string;
+  familia: string;
+  vigente_desde: string;
+  meta_mensal: number | null;
+  origem: string;
+  comentario_gestor: string | null;
+};
+type CicloLido = {
+  id: string;
+  client_id: string | null;
+  vinculo_confirmado_em: string | null;
+  renovado_de: string | null;
+  cliente_key: string;
+  inicio: string;
+  fim: string;
+  performance_goal_items: ItemLido[] | null;
+};
+
+/** Precedência proposta (desligada): ciclo pela identidade confirmada e item com aceite comprovado. */
+export async function resolvedorOficial(
+  empresa: string,
+  base: Parameters<typeof import("./performance-newline-periodo").criarResolvedorMetas>[0],
+  ciclos: CicloLido[],
+  linhas: import("./newline-performance").LinhaNewline[],
+  clientesNL: { codigo: number; consolidador: number }[] | null,
+  clientesPF: { id: string; codigo_erp: string | number | null }[] | null,
+) {
+  const O = await import("./performance-newline-metas-oficiais");
+  const { temAceiteHistorico } = await import("./performance-metas-aceite-historico.server");
+  const brutos = ciclos.map((c) => ({
+    id: c.id,
+    client_id: c.client_id,
+    vinculo_confirmado_em: c.vinculo_confirmado_em,
+    renovado_de: c.renovado_de,
+    inicio: c.inicio,
+    fim: c.fim,
+    itens: c.performance_goal_items ?? [],
+  }));
+  const codigoDoCadastro = new Map<string, number>();
+  for (const p of clientesPF ?? []) {
+    const cod = Number(String(p.codigo_erp ?? "").trim());
+    if (p.id && Number.isInteger(cod) && cod > 0) codigoDoCadastro.set(p.id, cod);
+  }
+  const identidade = {
+    consolidadorDe: new Map((clientesNL ?? []).map((n) => [Number(n.codigo), Number(n.consolidador)])),
+    codigoDoCadastro,
+  };
+  const evidencias = O.evidenciasDosCiclos(brutos, (i) => temAceiteHistorico(empresa, i));
+  return O.criarResolvedorMetasOficiais(base, brutos, linhas, identidade, evidencias);
+}
+
 type BaseSvc = {
   id: string;
   company_id: string;
@@ -130,20 +182,14 @@ export async function lerPerformanceNewlinePeriodo(
       db
         .from("performance_goal_cycles")
         .select(
-          "cliente_key, inicio, fim, performance_goal_items(familia, vigente_desde, meta_mensal)",
+          "id, client_id, vinculo_confirmado_em, renovado_de, cliente_key, inicio, fim, " +
+            "performance_goal_items(id, familia, vigente_desde, meta_mensal, origem, comentario_gestor)",
         )
         .eq("company_id", empresa)
         .eq("representative_id", data.representativeId)
         .then((r: { data: unknown[] | null; error: { message: string } | null }) => {
           if (r.error) throw new Error(r.error.message);
-          return (r.data ?? []) as {
-            cliente_key: string;
-            inicio: string;
-            fim: string;
-            performance_goal_items:
-              | { familia: string; vigente_desde: string; meta_mensal: number | null }[]
-              | null;
-          }[];
+          return (r.data ?? []) as CicloLido[];
         }),
       db
         .from("newline_sync_runs")
@@ -166,30 +212,25 @@ export async function lerPerformanceNewlinePeriodo(
     decisoes: decisoes ?? [],
     modalidade,
   });
-  const metaDe = P.criarResolvedorMetas(
-    {
-      periodo_inicio: base.periodo_inicio,
-      periodo_fim: base.periodo_fim,
-      modalidade: res.modalidade,
-      familias: base.familias,
-    },
-    (
-      ciclos as {
-        cliente_key: string;
-        inicio: string;
-        fim: string;
-        performance_goal_items:
-          | { familia: string; vigente_desde: string; meta_mensal: number | null }[]
-          | null;
-      }[]
-    ).map((c) => ({
-      cliente_key: c.cliente_key,
-      inicio: c.inicio,
-      fim: c.fim,
-      itens: c.performance_goal_items ?? [],
-    })),
-    res.linhas,
-  );
+  const baseMetas = {
+    periodo_inicio: base.periodo_inicio,
+    periodo_fim: base.periodo_fim,
+    modalidade: res.modalidade,
+    familias: base.familias,
+  };
+  const O = await import("./performance-newline-metas-oficiais");
+  const metaDe = O.PRECEDENCIA_METAS_OFICIAIS_ATIVA
+    ? await resolvedorOficial(empresa, baseMetas, ciclos as CicloLido[], res.linhas, clientesNL, clientesPF)
+    : P.criarResolvedorMetas(
+        baseMetas,
+        (ciclos as CicloLido[]).map((c) => ({
+          cliente_key: c.cliente_key,
+          inicio: c.inicio,
+          fim: c.fim,
+          itens: c.performance_goal_items ?? [],
+        })),
+        res.linhas,
+      );
   const resultado = P.calcularPerformancePeriodo({
     linhas: res.linhas,
     familias: base.familias,
