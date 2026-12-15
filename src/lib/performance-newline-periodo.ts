@@ -245,6 +245,8 @@ export interface LinhaPeriodo {
   ordem: number;
   razao_social: string;
   categoria: string | null;
+  /** Origem da categoria: só cadastro_erp ou cadastro_poolflux são oficiais. */
+  categoria_fonte?: "cadastro_erp" | "cadastro_poolflux" | "planilha" | "nao_informada";
   status_vinculo: string;
   motivo_vinculo: string;
   /** Códigos de cliente Newline da linha (agrupamento confirmado: todos os cadastros do grupo). */
@@ -355,6 +357,7 @@ export function calcularPerformancePeriodo(args: {
       ordem: l.ordem,
       razao_social: l.razao_social,
       categoria: l.categoria,
+      categoria_fonte: l.categoria_fonte,
       status_vinculo: l.vinculo.status,
       motivo_vinculo: l.vinculo.motivo,
       cod_clientes: [...l.vinculo.cod_clientes],

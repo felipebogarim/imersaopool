@@ -43,7 +43,7 @@ export function CategoriaClienteExecutivo({
       for (const upload of ordered) {
         const { data: rows, error: rowError } = await supabase
           .from("rep_performance_rows")
-          .select("id, razao_social, categoria")
+          .select("id, razao_social")
           .eq("upload_id", upload.id);
         if (rowError) throw rowError;
         const matches = (rows ?? []).filter((row) =>
@@ -120,7 +120,19 @@ export function CategoriaClienteExecutivo({
     ...mediaMensalCompras(base),
     total: l.total.realizado / Number(fimYtd.slice(5, 7)),
   };
-  const situacao = situacaoCategoria(l.categoria ?? linha.categoria, media, {
+  // Só a categoria oficial (cadastro ERP do consolidador ou cadastro PoolFlux) entra na apuração:
+  // a da planilha nunca decide a categoria.
+  const oficial =
+    l.categoria_fonte === "cadastro_erp" || l.categoria_fonte === "cadastro_poolflux"
+      ? l.categoria
+      : null;
+  if (!oficial)
+    return (
+      <p className="text-sm text-muted-foreground">
+        Categoria oficial não informada para este cliente.
+      </p>
+    );
+  const situacao = situacaoCategoria(oficial, media, {
     valor: l.total.realizado,
     meses: Number(fimYtd.slice(5, 7)),
     ano: Number(fimYtd.slice(0, 4)),

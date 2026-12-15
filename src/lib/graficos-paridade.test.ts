@@ -118,3 +118,26 @@ describe("gráficos: mesma matemática da Performance", () => {
       );
   });
 });
+
+describe("categoria oficial no período", () => {
+  it("a linha do período preserva a origem da categoria (ROVA Black pelo ERP)", () => {
+    const r = calcularPerformancePeriodo({
+      linhas: [{ ...rova, categoria_fonte: "cadastro_erp", categoria_planilha: "Gold" }],
+      familias: FAM,
+      competencias: COMP,
+      metaDe,
+    });
+    expect(r.linhas[0].categoria).toBe("Black");
+    expect(r.linhas[0].categoria_fonte).toBe("cadastro_erp");
+  });
+
+  it("categoria vinda da planilha fica marcada como não oficial", () => {
+    const r = calcularPerformancePeriodo({
+      linhas: [{ ...rova, categoria: "Gold", categoria_fonte: "planilha" }],
+      familias: FAM,
+      competencias: COMP,
+      metaDe,
+    });
+    expect(r.linhas[0].categoria_fonte).toBe("planilha");
+  });
+});
