@@ -68,10 +68,10 @@ async function rpc<T = unknown>(fn: string, args: object): Promise<T> {
       },
       signal: AbortSignal.timeout(180_000),
     }).catch((e: Error) => ({ status: 0, json: async () => ({ erro: e.message }) }) as const);
-    const j = (await r.json().catch(() => ({}))) as { data?: T; erro?: string };
+    const j = (await r.json().catch(() => ({}))) as { data?: T; erro?: string; error?: string };
     if (r.status === 200) return j.data as T;
     if (tentativa >= 3 || (r.status >= 400 && r.status < 500))
-      throw new Error(`${fn}: ${r.status} ${String(j.erro ?? "").slice(0, 300)}`);
+      throw new Error(`${fn}: ${r.status} ${String(j.error ?? j.erro ?? "").slice(0, 300)}`);
     await new Promise((ok) => setTimeout(ok, 5000 * tentativa));
   }
 }
