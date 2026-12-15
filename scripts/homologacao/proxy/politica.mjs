@@ -37,13 +37,36 @@ export function payloadJwt(token) {
   }
 }
 
-/** Nomes dos recursos embutidos em um select do PostgREST (alias:tabela!dica(...)). */
+/**
+ * Nomes dos recursos embutidos em um select do PostgREST.
+ * Cobre alias:tabela!dica(...), tabela!inner(...) e o spread ...tabela(...)
+ * (inclusive aninhado). Sem reconhecer o spread, ...companies(*) passava
+ * fora da lista fechada no caminho privilegiado.
+ */
 export function embutidos(select) {
   const nomes = [];
-  const re = /(?:^|[,(])\s*(?:[a-zA-Z_][\w]*\s*:\s*)?([a-zA-Z_][\w]*)(?:![\w]+)*\s*\(/g;
+  const re =
+    /(?:^|(?<=[,(]))\s*(?:\.\.\.\s*)?(?:[a-zA-Z_][\w]*\s*:\s*)?(?:\.\.\.\s*)?([a-zA-Z_][\w]*)(?:![\w]+)*\s*\(/g;
   let m;
   while ((m = re.exec(select ?? ""))) nomes.push(m[1]);
   return nomes;
+}
+
+/**
+ * Primeiro recurso embutido fora da lista fechada, ou null.
+ * Falha fechada: qualquer "(" que não corresponda a um embutido reconhecido
+ * (sintaxe desconhecida, alias entre aspas, função no select) é recusado no
+ * caminho privilegiado, em vez de ser encaminhado sem conferência.
+ */
+function embutidoNaoPermitido(selects) {
+  for (const select of selects) {
+    if (!select) continue;
+    const nomes = embutidos(select);
+    const aberturas = (String(select).match(/\(/g) ?? []).length;
+    if (aberturas !== nomes.length) return "(sintaxe de select não reconhecida)";
+    for (const nome of nomes) if (!TABELAS_PRIVILEGIADAS.has(nome)) return nome;
+  }
+  return null;
 }
 
 function valorRpc(v) {
@@ -305,6 +328,12 @@ export function decidir(r, cfg) {
     } else return recusar(405, "método não permitido");
     const v = validarArgs(spec, args, ctx);
     if (v.erro) return recusar(403, v.erro);
+    if (caminho === "privilegiado") {
+      // O select do resultado também embute recursos (inclusive via spread):
+      // mesma lista fechada das tabelas, sem filtro de empresa no embutido.
+      const estranho = embutidoNaoPermitido(resultado.getAll("select"));
+      if (estranho) return recusar(403, `recurso embutido não permitido: ${estranho}`);
+    }
     const q = new URLSearchParams();
     for (const [k, val] of Object.entries(args))
       if (val !== undefined && val !== null) q.append(k, valorRpc(val));
@@ -332,9 +361,8 @@ export function decidir(r, cfg) {
     if (!TABELAS_PRIVILEGIADAS.has(tabela))
       return recusar(403, `tabela fora do backend da homologação: ${tabela}`);
     if (!cfg.colunasEmpresa.has(tabela)) return recusar(403, `tabela sem company_id: ${tabela}`);
-    for (const e of embutidos(u.searchParams.get("select")))
-      if (!TABELAS_PRIVILEGIADAS.has(e))
-        return recusar(403, `recurso embutido não permitido: ${e}`);
+    const estranho = embutidoNaoPermitido(u.searchParams.getAll("select"));
+    if (estranho) return recusar(403, `recurso embutido não permitido: ${estranho}`);
   }
   const q = new URLSearchParams(u.search);
   if (caminho === "privilegiado") q.append("company_id", `eq.${cfg.empresa}`);
