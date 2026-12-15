@@ -170,7 +170,7 @@ describe("política: gravações bloqueadas", () => {
 });
 
 describe("política: isolamento da empresa", () => {
-  it("injeta o filtro da empresa em toda leitura de tabela com company_id", () => {
+  it("injeta o filtro da empresa no caminho privilegiado", () => {
     const d = req({
       url: `/rest/v1/clients?select=id&company_id=eq.${OUTRA}`,
       cabecalhos: priv,
@@ -182,7 +182,8 @@ describe("política: isolamento da empresa", () => {
       url: "/rest/v1/profiles_empresa?select=*",
       cabecalhos: usr,
     }) as { url: string };
-    expect(u.url).toContain(`company_id=eq.${EMPRESA}`);
+    // caminho do usuário: só RLS (sem filtro injetado, para não esconder linhas globais)
+    expect(u.url).not.toContain("company_id");
   });
   it("caminho privilegiado: tabela fora da lista, sem company_id ou embutido estranho é recusado", () => {
     expect(req({ url: "/rest/v1/user_roles?select=*", cabecalhos: priv }).tipo).toBe("recusar");

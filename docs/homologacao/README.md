@@ -26,7 +26,13 @@ Mac (Chrome) ──túnel SSH──► 127.0.0.1:8095  app (imersao-app)        
 ### Separação navegador × backend
 
 - **Navegador** (`8096`): aceita apenas a chave publicável com o JWT do usuário (ou login). O token
-  técnico é recusado neste ouvinte. Usuários limitados à lista `usuarios_permitidos`; JWT com papel
+  técnico é recusado neste ouvinte.
+- **Troca de tokens**: login, renovação e MFA passam pelo proxy, que guarda o par real (access e
+  refresh) e devolve ao cliente um token **local** (HS256 assinado com chave efêmera do proxy, mesmas
+  claims) e um refresh local opaco. O token real nunca sai do proxy; o local não vale no Supabase
+  (`401` se usado direto) e só serve pelo proxy, que é somente leitura. A app valida tokens HS256 com
+  `GET /auth/v1/user`, que também passa pelo proxy. Reiniciar o proxy invalida as sessões locais
+  (basta novo login). Usuários limitados à lista `usuarios_permitidos`; JWT com papel
   diferente de `authenticated` é recusado.
 - **Backend** (`8097`): o cliente administrativo da app usa como "service role" um **token local**
   aleatório. O proxy reconhece esse token, descarta-o e injeta a chave técnica real só na chamada ao
@@ -56,7 +62,10 @@ Mac (Chrome) ──túnel SSH──► 127.0.0.1:8095  app (imersao-app)        
 - Argumentos de função: `_company` precisa ser a Newline; representantes, versões, linhas, clientes e
   códigos de representante são conferidos pelo próprio proxy (consulta filtrada pela empresa) antes
   de a chamada seguir.
-- O caminho do usuário recebe o mesmo filtro de empresa, além da RLS do próprio usuário.
+- O caminho do usuário usa só a RLS do próprio usuário (lista fechada de usuários, todos da Newline);
+  não recebe filtro injetado, para não esconder linhas globais (`company_id` nulo) que a app espera.
+- Função fora da lista responde `404 PGRST202` (como função inexistente), para a app usar o mesmo
+  caminho de "função ainda não implantada" que já trata em produção.
 
 ### Chave técnica
 
@@ -76,7 +85,11 @@ O proxy aceita uma **chave secreta dedicada** (`sb_secret_...`) ou a `service_ro
 
 Ver `docs/homologacao/auditoria-rpc.md` (gerado por `node scripts/homologacao/auditoria/auditar-rpc.mjs`).
 Antes de instalar, conferir a definição real em produção com
-`scripts/homologacao/auditoria/verificar-funcoes-producao.sql` (somente leitura).
+`scripts/homologacao/auditoria/verificar-funcoes-producao.sql`: um único `SELECT` sobre o catálogo
+(funciona no SQL Editor, que mostra só o último resultado), segue as funções chamadas em qualquer schema
+(`private_helpers`, `newline_private`…) e termina numa linha `RESUMO` com `apto`/`NÃO APTO`.
+`gravacoes-possiveis-gestor.sql` (também um único `SELECT`) lista o que um token real de usuário
+autenticado poderia gravar direto no Supabase: é o risco residual se a senha do usuário técnico vazar.
 
 ## Testes (dados fictícios)
 
@@ -92,16 +105,26 @@ Pré-requisitos (você):
 
 1. No Lovable Cloud, criar a chave secreta dedicada `imersao-homologacao` (ou decidir usar a
    `service_role` legada, ciente do risco de revogação).
-2. Criar o usuário técnico `homologacao@…` só na empresa Newline, com papel não administrativo
-   (ex.: `diretoria` ou `gestor_comercial`), sem MFA obrigatório.
-3. Rodar no SQL Editor a consulta somente leitura `verificar-funcoes-producao.sql` e confirmar
-   nenhuma linha `REVISAR` e `apto = true`.
+2. Criar o usuário técnico `homologacao@…` só na empresa Newline, com papel `gestor` (as telas de
+   equipe exigem `admin` ou `gestor`; `gestor` não exige MFA). Entrar uma vez com ele em produção
+   para aceitar termos, NDA e confidencialidade e selecionar a empresa Newline (a homologação não
+   grava esses aceites).
+3. Rodar no SQL Editor `verificar-funcoes-producao.sql` (linha `RESUMO` = `apto`) e
+   `gravacoes-possiveis-gestor.sql` (ciência do risco residual). Ambos são um único `SELECT`.
+4. Decidir sobre o grupo `docker` do usuário `poolflux` (ver riscos).
+5. Rodar o instalador de um terminal SSH próprio (não pelo `!` da sessão de um agente), a partir de
+   uma cópia root-owned conferida contra os hashes SHA-256 informados na aprovação.
 
 Na VPS:
 
 ```bash
 cd /home/poolflux/projetos/imersaopool && git fetch origin
-sudo USUARIOS=homologacao@…,seu-email@… bash scripts/homologacao/instalacao/instalar.sh <commit-da-app>
+sudo install -d -o root -g root -m 0700 /root/imersao-instalador
+git archive origin/homologacao/proxy-leitura scripts/homologacao | sudo tar -x -C /root/imersao-instalador
+sudo sh -c 'cd /root/imersao-instalador && find scripts/homologacao/instalacao scripts/homologacao/proxy/*.mjs -type f | sort | xargs sha256sum'
+# conferir os hashes acima com os da aprovação antes de seguir
+sudo SUPABASE_URL=https://<projeto>.supabase.co USUARIOS=homologacao@…,seu-email@… \
+  bash /root/imersao-instalador/scripts/homologacao/instalacao/instalar.sh <commit-da-app>
 sudoedit /etc/imersao-homolog/segredos.env        # SUPABASE_SECRET_KEY, HOMOLOG_EMAIL, HOMOLOG_SENHA
 sudo systemctl start imersao-homolog-proxy imersao-homolog-app
 sudo /opt/imersao-homolog/bin/validar             # deve terminar em "VALIDAÇÃO OK"
@@ -124,16 +147,25 @@ antigo, `PORTA_APP=8091` em `/etc/imersao-homolog/app.env`, incluir `http://loca
 
 - Implantar um commit já publicado: `sudo /opt/imersao-homolog/bin/atualizar-app <commit>`
   (o root não executa git nem npm; só commits contidos em `origin/*`).
-- Sessão técnica para navegador headless: `curl http://127.0.0.1:8096/__homolog/sessao` devolve só o
-  `access_token` (≈1 h), sem refresh token; injetar no `localStorage` da origem `http://localhost:8095`.
+- Sessão técnica para navegador headless: `curl http://127.0.0.1:8096/__homolog/sessao` devolve uma
+  sessão **local** (token do proxy, ≈1 h; inútil fora do proxy); gravar o JSON no `localStorage` da
+  origem `http://localhost:8095` na chave `sb-127-auth-token` (derivada do host `127.0.0.1` da URL do
+  Supabase vista pelo navegador).
 - Logs: `/var/log/imersao-homolog/{proxy,app,deploy}.log`.
 
 ## Riscos remanescentes
 
 - A chave técnica fica na VPS: comprometimento do root ou do processo do proxy expõe a produção.
   Mitigação: proxy pequeno, root-owned, endurecido no systemd; chave dedicada e revogável.
-- O `access_token` da sessão técnica funciona direto no Supabase por até 1 h, fora do proxy, com as
-  permissões do papel do usuário técnico. Mitigação: papel não administrativo, só na Newline.
+- **Grupo `docker`**: o usuário `poolflux` (o dos agentes) está nos grupos `docker` e `sudo`. Acesso
+  ao Docker equivale a root: um agente poderia montar `/etc/imersao-homolog` num contêiner e ler a
+  chave técnica, ou alterar `/opt/imersao-homolog`. Nenhuma separação de usuários resiste a isso.
+  Opções: retirar `poolflux` do grupo `docker` (Docker rootless ou `sudo docker`), ou aceitar o risco.
+  O `sudoers` da instalação só libera `atualizar-app` e `validar`; o grupo `sudo` com senha não é
+  explorável pelos agentes sem a senha.
+- Senha do usuário técnico: fica só nos segredos do proxy. Se vazar, o token real permitiria as
+  gravações listadas por `gravacoes-possiveis-gestor.sql` (papel `gestor`). Mitigação: senha longa
+  e exclusiva, usuário só na Newline, trocar a senha ao desinstalar.
 - Agentes controlam o código da app e, portanto, o token local; ele só vale na porta do backend,
   que só o usuário `imersao-app` alcança, e só para leituras da Newline.
 - O plugin do Lovable no modo dev tenta buscar recursos externos; com a rede da app restrita a

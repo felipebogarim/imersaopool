@@ -14,7 +14,11 @@ EMPRESA="${EMPRESA:-c86498e0-be56-4ed4-a362-6cdfbf72eff7}"
 PORTA_APP="${PORTA_APP:-8095}"
 PORTA_NAVEGADOR="${PORTA_NAVEGADOR:-8096}"
 PORTA_BACKEND="${PORTA_BACKEND:-8097}"
-NODE_ORIGEM="${NODE_ORIGEM:-/home/poolflux/.nvm/versions/node/v22.23.2}"
+# Runtime oficial do Node com hash fixado (não copia o Node do usuário poolflux, que os agentes alteram)
+NODE_VERSAO=v22.23.2
+NODE_SHA256=d60acfe00a2932254bb0ad20e01b0d74397a0875595de719654b214f4b03f307
+# URL do projeto Supabase informada por você (não é lida de arquivo que os agentes possam alterar)
+SUPABASE_URL="${SUPABASE_URL:?informe SUPABASE_URL=https://<projeto>.supabase.co}"
 USUARIOS="${USUARIOS:?informe USUARIOS=email1,email2 (usuário técnico e quem valida no navegador)}"
 AQUI="$(cd "$(dirname "$0")" && pwd)"
 ORIGEM="$(cd "$AQUI/.." && pwd)"
@@ -24,13 +28,13 @@ ORIGEM="$(cd "$AQUI/.." && pwd)"
 for p in "$PORTA_APP" "$PORTA_NAVEGADOR" "$PORTA_BACKEND"; do
   if grep -q LISTEN <<< "$(ss -ltn "( sport = :$p )")"; then echo "porta $p ocupada"; exit 1; fi
 done
-[ -x "$NODE_ORIGEM/bin/node" ] || { echo "Node 22 não encontrado em $NODE_ORIGEM"; exit 1; }
+[[ "$SUPABASE_URL" =~ ^https://[a-z0-9]+\.supabase\.co$ ]] || { echo "SUPABASE_URL inválida"; exit 1; }
 
 # Valores PÚBLICOS do projeto (URL e chave publicável), lidos do .env versionado da app.
 lerpublico() { runuser -u "$DONO" -- git -C "$REPO" show "$COMMIT:.env" | sed -n "s/^$1=[\"']\{0,1\}\([^\"']*\)[\"']\{0,1\}$/\1/p" | head -1; }
 UPSTREAM="$(lerpublico VITE_SUPABASE_URL)"
 PUBLICA="$(lerpublico VITE_SUPABASE_PUBLISHABLE_KEY)"
-[[ "$UPSTREAM" =~ ^https://[a-z0-9]+\.supabase\.co$ ]] || { echo "URL pública do Supabase não encontrada"; exit 1; }
+[ "$UPSTREAM" = "$SUPABASE_URL" ] || { echo "a URL do .env do commit difere da SUPABASE_URL informada: abortado"; exit 1; }
 [ -n "$PUBLICA" ] || { echo "chave publicável não encontrada"; exit 1; }
 
 echo "== usuários de sistema"
@@ -40,8 +44,13 @@ done
 
 echo "== runtime e proxy (root, imutáveis para os agentes)"
 install -d -o root -g root -m 0755 /opt/imersao-homolog /opt/imersao-homolog/proxy /opt/imersao-homolog/bin
-rm -rf /opt/imersao-homolog/node && cp -a "$NODE_ORIGEM" /opt/imersao-homolog/node && chown -R root:root /opt/imersao-homolog/node
-for f in politica.mjs regras.mjs servidor.mjs; do install -o root -g root -m 0644 "$ORIGEM/proxy/$f" /opt/imersao-homolog/proxy/; done
+TMPN="$(mktemp -d)"
+curl -fsS -m 300 -o "$TMPN/node.tar.xz" "https://nodejs.org/dist/$NODE_VERSAO/node-$NODE_VERSAO-linux-x64.tar.xz"
+echo "$NODE_SHA256  $TMPN/node.tar.xz" | sha256sum -c --quiet || { echo "hash do Node não confere"; rm -rf "$TMPN"; exit 1; }
+rm -rf /opt/imersao-homolog/node && install -d -o root -g root -m 0755 /opt/imersao-homolog/node
+tar -xJf "$TMPN/node.tar.xz" -C /opt/imersao-homolog/node --strip-components=1 --no-same-owner
+rm -rf "$TMPN"
+for f in politica.mjs regras.mjs servidor.mjs sessoes.mjs http-util.mjs; do install -o root -g root -m 0644 "$ORIGEM/proxy/$f" /opt/imersao-homolog/proxy/; done
 install -o root -g root -m 0755 "$AQUI/atualizar-app.sh" /opt/imersao-homolog/bin/atualizar-app
 install -o root -g root -m 0755 "$AQUI/validar.sh" /opt/imersao-homolog/bin/validar
 sed "s/__PORTA_BACKEND__/$PORTA_BACKEND/" "$AQUI/modelos/firewall.nft" > /opt/imersao-homolog/firewall.nft

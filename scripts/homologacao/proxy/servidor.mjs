@@ -11,8 +11,9 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { decidir } from "./politica.mjs";
+import { criarSessoes } from "./sessoes.mjs";
+import { cors, lerCorpo, responderJson, SEM_REFRESH } from "./http-util.mjs";
 
-const LIMITE_CORPO = 1024 * 1024;
 const CACHE_MS = 5 * 60 * 1000;
 
 export function lerSegredos(env = process.env) {
@@ -47,7 +48,9 @@ export function criarProxy({ config, segredos, log = (l) => console.log(l), fetc
   };
   let introspeccaoOk = false;
   const cacheEscopo = new Map();
-  let sessao = null;
+  let sessaoTecnica = null;
+  const sessoes = criarSessoes();
+  const renovando = new Map();
 
   const segredo = segredos.SUPABASE_SECRET_KEY;
   const cabecalhosPrivilegiados = () => ({
@@ -109,67 +112,61 @@ export function criarProxy({ config, segredos, log = (l) => console.log(l), fetc
     return true;
   }
 
+  const cabecalhosAuth = () => ({
+    apikey: cfg.chavePublica,
+    "content-type": "application/json",
+    "user-agent": "imersao-homolog-proxy/1",
+  });
+
+  /** Renova no Supabase o par real de uma sessão (um por vez por sessão). */
+  async function renovarReal(sid) {
+    if (renovando.has(sid)) return renovando.get(sid);
+    const p = (async () => {
+      const real = sessoes.real(sid);
+      const r = await chamar("/auth/v1/token?grant_type=refresh_token", {
+        method: "POST",
+        headers: cabecalhosAuth(),
+        body: JSON.stringify({ refresh_token: real?.refresh_token }),
+      });
+      if (r.status !== 200) {
+        sessoes.remover(sid);
+        return null;
+      }
+      return r.json();
+    })().finally(() => renovando.delete(sid));
+    renovando.set(sid, p);
+    return p;
+  }
+
+  /** Token real válido de uma sessão local (renova se faltar menos de 2 minutos). */
+  async function realValido(sid) {
+    const real = sessoes.real(sid);
+    if (!real) return null;
+    if (real.expires_at - Date.now() / 1000 > 120) return real;
+    const j = await renovarReal(sid);
+    if (!j) return null;
+    sessoes.trocarReal(sid, j);
+    return sessoes.real(sid);
+  }
+
+  /** Sessão LOCAL do usuário técnico para os agentes (o token real fica no proxy). */
   async function obterSessao() {
-    if (sessao && sessao.expires_at * 1000 - Date.now() > 5 * 60 * 1000) return sessao;
+    if (
+      sessaoTecnica &&
+      sessoes.verificar(sessaoTecnica.access_token) &&
+      sessaoTecnica.expires_at * 1000 - Date.now() > 5 * 60 * 1000
+    )
+      return sessaoTecnica;
     if (!segredos.HOMOLOG_EMAIL || !segredos.HOMOLOG_SENHA)
       throw new Error("usuário técnico não configurado");
     const r = await chamar("/auth/v1/token?grant_type=password", {
       method: "POST",
-      headers: {
-        apikey: cfg.chavePublica,
-        "content-type": "application/json",
-        "user-agent": "imersao-homolog-proxy/1",
-      },
+      headers: cabecalhosAuth(),
       body: JSON.stringify({ email: segredos.HOMOLOG_EMAIL, password: segredos.HOMOLOG_SENHA }),
     });
     if (r.status !== 200) throw new Error(`login técnico ${r.status}`);
-    const j = await r.json();
-    // Só o token de acesso (curto). O refresh token fica no proxy.
-    sessao = {
-      access_token: j.access_token,
-      token_type: "bearer",
-      expires_in: j.expires_in,
-      expires_at: j.expires_at ?? Math.floor(Date.now() / 1000) + Number(j.expires_in ?? 3600),
-      user: { id: j.user?.id, email: j.user?.email },
-    };
-    return sessao;
-  }
-
-  function cors(req, res) {
-    const origem = req.headers.origin;
-    if (origem && cfg.origensPermitidas.has(origem)) {
-      res.setHeader("access-control-allow-origin", origem);
-      res.setHeader("vary", "origin");
-      res.setHeader(
-        "access-control-expose-headers",
-        "content-range, content-profile, preference-applied",
-      );
-    }
-  }
-
-  function responderJson(res, status, corpo) {
-    const b = Buffer.from(JSON.stringify(corpo));
-    res.writeHead(status, {
-      "content-type": "application/json; charset=utf-8",
-      "content-length": b.length,
-    });
-    res.end(b);
-  }
-
-  function lerCorpo(req) {
-    return new Promise((ok, falha) => {
-      const partes = [];
-      let total = 0;
-      req.on("data", (c) => {
-        total += c.length;
-        if (total > LIMITE_CORPO) {
-          falha(new Error("corpo grande demais"));
-          req.destroy();
-        } else partes.push(c);
-      });
-      req.on("end", () => ok(partes.length ? Buffer.concat(partes) : null));
-      req.on("error", falha);
-    });
+    sessaoTecnica = sessoes.registrar(await r.json());
+    return sessaoTecnica;
   }
 
   function tratador(ouvinte) {
@@ -182,7 +179,7 @@ export function criarProxy({ config, segredos, log = (l) => console.log(l), fetc
           `${ouvinte} ${caminhoLog} ${req.method} ${pathname} -> ${status}${motivo ? ` (${motivo})` : ""} ${Date.now() - inicio}ms`,
         );
       try {
-        if (ouvinte === "navegador") cors(req, res);
+        if (ouvinte === "navegador") cors(req, res, cfg.origensPermitidas);
         // Sem introspecção não se sabe onde injetar o filtro da empresa: nada de REST até lá.
         if (pathname.startsWith("/rest/v1/") && !introspeccaoOk) {
           responderJson(res, 503, {
@@ -224,10 +221,10 @@ export function criarProxy({ config, segredos, log = (l) => console.log(l), fetc
         }
         if (d.tipo === "recusar") {
           responderJson(res, d.status, {
-            code: "HOMOLOG_BLOQUEIO",
-            message: `Homologação somente leitura: ${d.motivo}`,
+            code: d.codigo ?? "HOMOLOG_BLOQUEIO",
+            message: d.codigo ? d.motivo : `Homologação somente leitura: ${d.motivo}`,
             details: null,
-            hint: null,
+            hint: "Homologação somente leitura",
           });
           return registrar(d.status, d.motivo);
         }
@@ -247,16 +244,77 @@ export function criarProxy({ config, segredos, log = (l) => console.log(l), fetc
             : {
                 ...d.cabecalhos,
                 apikey: cfg.chavePublica,
-                authorization: d.cabecalhos.authorization ?? `Bearer ${cfg.chavePublica}`,
+                authorization: `Bearer ${cfg.chavePublica}`,
                 "user-agent": "imersao-homolog-proxy/1",
               };
+        // Caminho do usuário: só tokens LOCAIS emitidos por este proxy; troca pelo token real.
+        let sid = null;
+        let corpoEnvio = d.corpo;
+        if (d.caminho === "usuario") {
+          const portador = /^Bearer\s+(.+)$/i.exec(d.cabecalhos.authorization ?? "")?.[1];
+          if (portador && portador !== cfg.chavePublica) {
+            sid = sessoes.verificar(portador);
+            const real = sid ? await realValido(sid) : null;
+            if (!real) {
+              responderJson(res, 401, {
+                code: "PGRST301",
+                message: "Sessão da homologação inválida ou expirada",
+                msg: "Sessão da homologação inválida ou expirada",
+              });
+              return registrar(401, "token local inválido");
+            }
+            cab.authorization = `Bearer ${real.access_token}`;
+          }
+          if (d.auth === "renovar") {
+            let local = null;
+            try {
+              local = JSON.parse(String(d.corpo ?? "")).refresh_token;
+            } catch {
+              /* corpo inválido: tratado abaixo */
+            }
+            sid = sessoes.sidDoRefresh(local);
+            if (!sid) {
+              responderJson(res, 400, SEM_REFRESH);
+              return registrar(400, "refresh local desconhecido");
+            }
+            const j = await renovarReal(sid);
+            if (!j) {
+              responderJson(res, 400, SEM_REFRESH);
+              return registrar(400, "renovação real recusada");
+            }
+            responderJson(res, 200, sessoes.atualizar(sid, j));
+            return registrar(200, "renovação local");
+          }
+        }
         const r = await chamar(d.url, {
           method: d.metodo,
           headers: cab,
-          body: d.corpo ?? undefined,
+          body: corpoEnvio ?? undefined,
         });
+        if (d.auth === "login" || (d.auth === "mfa" && sid)) {
+          const j = r.status === 200 ? await r.json() : null;
+          if (j?.access_token) {
+            responderJson(
+              res,
+              200,
+              d.auth === "login" ? sessoes.registrar(j) : sessoes.atualizar(sid, j),
+            );
+            return registrar(200, d.auth === "login" ? "login local" : "mfa local");
+          }
+          responderJson(
+            res,
+            r.status === 200 ? 502 : r.status,
+            j ?? (await r.json().catch(() => ({}))),
+          );
+          return registrar(r.status === 200 ? 502 : r.status, "login sem sessão");
+        }
+        if (d.auth === "logout" && sid) sessoes.remover(sid);
         const b = Buffer.from(await r.arrayBuffer());
-        if (b.includes(segredo) || b.includes(cfg.tokenBackend)) {
+        if (
+          b.includes(segredo) ||
+          b.includes(cfg.tokenBackend) ||
+          sessoes.tokensReais().some((t) => b.includes(t))
+        ) {
           responderJson(res, 502, {
             code: "HOMOLOG_BLOQUEIO",
             message: "Resposta recusada pelo proxy",

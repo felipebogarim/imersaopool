@@ -9,7 +9,15 @@ const DATA = /^\d{4}-\d{2}-\d{2}$/;
 const IDENT = /^[a-z_][a-z0-9_]*$/;
 const PARAMS_RPC_RESULTADO = new Set(["select", "order", "limit", "offset"]);
 
-const recusar = (status, motivo) => ({ tipo: "recusar", status, motivo });
+const recusar = (status, motivo, codigo) => ({ tipo: "recusar", status, motivo, codigo });
+// Função fora da lista: responde como o PostgREST responde a função inexistente (PGRST202), para que
+// a app use o mesmo caminho de "função ainda não implantada" que já trata em produção.
+const funcaoBloqueada = (fn) =>
+  recusar(
+    404,
+    `Could not find the function public.${fn} (bloqueada na homologação somente leitura)`,
+    "PGRST202",
+  );
 
 export function iguaisSeguro(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || !a || !b) return false;
@@ -151,6 +159,25 @@ export function decidir(r, cfg) {
   if (r.ouvinte === "navegador" && h.origin && !cfg.origensPermitidas.has(h.origin))
     return recusar(403, "origem não permitida");
 
+  // Objetos públicos e URLs assinadas são abertos por <img>/<a> sem cabeçalhos: leitura anônima
+  // (o próprio Storage exige o token da URL assinada).
+  if (
+    r.ouvinte === "navegador" &&
+    (metodo === "GET" || metodo === "HEAD") &&
+    /^\/storage\/v1\/object\/(public|sign)\/[^?]+$/.test(caminhoUrl) &&
+    !h.apikey &&
+    !h.authorization
+  )
+    return {
+      tipo: "encaminhar",
+      caminho: "usuario",
+      metodo,
+      url: caminhoUrl + u.search,
+      cabecalhos: filtrarCabecalhos(h, { comCorpo: false }),
+      corpo: null,
+      verificacoes: [],
+    };
+
   // ---- Credencial: separa rigorosamente o caminho privilegiado do caminho do usuário
   const apikey = h.apikey ?? "";
   const bearer = /^Bearer\s+(.+)$/i.exec(h.authorization ?? "")?.[1] ?? "";
@@ -185,8 +212,10 @@ export function decidir(r, cfg) {
     if (caminho !== "usuario") return recusar(403, "autenticação fora do caminho do usuário");
     const regra = AUTH.find((a) => a.metodo === metodo && a.caminho.test(caminhoUrl));
     if (!regra) return recusar(403, "rota de autenticação bloqueada");
+    let auth = "repasse";
     if (regra.grant) {
       const grant = u.searchParams.get("grant_type");
+      auth = grant === "password" ? "login" : "renovar";
       if (!regra.grant.includes(grant ?? "")) return recusar(403, "tipo de login bloqueado");
       if (grant === "password") {
         let email = "";
@@ -198,9 +227,12 @@ export function decidir(r, cfg) {
         if (!cfg.usuariosPermitidos.has(email)) return recusar(403, "usuário fora da homologação");
       }
     }
+    if (/\/logout$/.test(caminhoUrl)) auth = "logout";
+    if (/\/verify$/.test(caminhoUrl)) auth = "mfa";
     return {
       tipo: "encaminhar",
       caminho,
+      auth,
       metodo,
       url: caminhoUrl + u.search,
       cabecalhos: {
@@ -246,7 +278,7 @@ export function decidir(r, cfg) {
   if (rpc) {
     const fn = rpc[1];
     const spec = FUNCOES[caminho === "privilegiado" ? "privilegiado" : "navegador"][fn];
-    if (!spec) return recusar(403, `função bloqueada na homologação: ${fn}`);
+    if (!spec) return funcaoBloqueada(fn);
     let args = {};
     const resultado = new URLSearchParams();
     if (metodo === "POST") {
@@ -288,7 +320,8 @@ export function decidir(r, cfg) {
     };
   }
 
-  // ---- Tabelas: só leitura, com filtro da empresa injetado
+  // ---- Tabelas: só leitura. Caminho privilegiado: filtro da empresa injetado. Caminho do usuário:
+  // RLS do próprio usuário (lista fechada de usuários), sem filtro, para não esconder linhas globais.
   const tab = /^\/rest\/v1\/([a-z_][a-z0-9_]*)$/.exec(caminhoUrl);
   if (!tab) return recusar(403, "rota REST bloqueada");
   if (metodo !== "GET" && metodo !== "HEAD")
@@ -304,7 +337,7 @@ export function decidir(r, cfg) {
         return recusar(403, `recurso embutido não permitido: ${e}`);
   }
   const q = new URLSearchParams(u.search);
-  if (cfg.colunasEmpresa.has(tabela)) q.append("company_id", `eq.${cfg.empresa}`);
+  if (caminho === "privilegiado") q.append("company_id", `eq.${cfg.empresa}`);
   return {
     tipo: "encaminhar",
     caminho,

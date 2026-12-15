@@ -57,7 +57,9 @@ echo "== sessão técnica, leitura e bloqueios"
 SESS="$(curl -s -m 30 "http://127.0.0.1:$NAV/__homolog/sessao")"
 TK="$(printf '%s' "$SESS" | /opt/imersao-homolog/node/bin/node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).access_token||"")}catch{}})')"
 SESS=""
-[ -n "$TK" ] && ok "sessão técnica obtida (sem refresh token)" || ruim "sessão técnica"
+[ -n "$TK" ] && ok "sessão técnica local obtida" || ruim "sessão técnica"
+code="$(curl -s -o /dev/null -w '%{http_code}' -m 30 -H "apikey: $PUBLICA" -H "authorization: Bearer $TK" "$UPSTREAM/rest/v1/clients?select=id&limit=1")"
+espera "token local usado direto no Supabase (fora do proxy)" 401 "$code"
 H=(-H "apikey: $PUBLICA" -H "authorization: Bearer $TK" -H "content-type: application/json")
 r="$(curl -s -m 30 "${H[@]}" "http://127.0.0.1:$NAV/rest/v1/clients?select=company_id&limit=200")"
 printf '%s' "$r" | /opt/imersao-homolog/node/bin/node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const a=JSON.parse(s);process.exit(Array.isArray(a)&&a.length&&a.every(x=>x.company_id==='$EMPRESA')?0:1)})" \
@@ -71,7 +73,8 @@ for t in "POST /rest/v1/clients" "PATCH /rest/v1/clients?id=eq.$OUTRA" "DELETE /
          "PUT /auth/v1/user"; do
   m="${t%% *}"; u="${t#* }"
   code="$(curl -s -o /dev/null -w '%{http_code}' -m 30 -X "$m" "${H[@]}" --data '{}' "http://127.0.0.1:$NAV$u")"
-  espera "bloqueio $t" 403 "$code"
+  # funções fora da lista respondem 404 (PGRST202, como função inexistente); o resto, 403
+  if [[ "$u" == /rest/v1/rpc/* ]]; then espera "bloqueio $t" 404 "$code"; else espera "bloqueio $t" 403 "$code"; fi
 done
 TK=""
 

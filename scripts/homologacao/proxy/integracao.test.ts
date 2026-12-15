@@ -20,7 +20,6 @@ import {
 } from "./ficticios";
 
 const priv = { apikey: TOKEN, authorization: `Bearer ${TOKEN}` };
-const usr = { apikey: PUBLICA, authorization: `Bearer ${JWT_OK}` };
 
 // ---------------- Integração com Supabase falso
 type Recebida = { metodo: string; url: string; cab: http.IncomingHttpHeaders };
@@ -41,6 +40,7 @@ const dados = {
   ],
 };
 let falso: http.Server;
+let renovacoes = 0;
 let proxy: ReturnType<typeof criarProxy>;
 const logs: string[] = [];
 let urlFalso = "";
@@ -83,13 +83,18 @@ beforeAll(async () => {
       });
     }
     if (u.pathname === "/auth/v1/token") {
+      renovacoes += u.searchParams.get("grant_type") === "refresh_token" ? 1 : 0;
       return json(200, {
         access_token: JWT_OK,
-        refresh_token: "refresh-ficticio",
+        refresh_token: `refresh-ficticio-${renovacoes}`,
         expires_in: 3600,
         user: { id: SUB, email: USUARIO },
       });
     }
+    if (u.pathname === "/auth/v1/user")
+      return req.headers.authorization === `Bearer ${JWT_OK}`
+        ? json(200, { id: SUB, email: USUARIO })
+        : json(401, { msg: "invalid JWT" });
     const t = /^\/rest\/v1\/([a-z_]+)$/.exec(u.pathname);
     if (t && t[1] in dados) return json(200, filtrar(t[1] as keyof typeof dados, u.searchParams));
     if (u.pathname.startsWith("/rest/v1/rpc/")) return json(200, { ok: true, metodo: req.method });
@@ -186,21 +191,74 @@ describe("integração com Supabase falso", () => {
         headers: { ...priv, "content-type": "application/json" },
         body: metodo === "GET" ? undefined : "{}",
       });
-      expect(r.status).toBe(403);
+      expect([403, 404]).toContain(r.status); // função bloqueada responde como inexistente (PGRST202)
     }
     expect(recebidas).toEqual([]);
   });
-  it("navegador: nunca recebe a chave nem o token; sessão técnica sem refresh token", async () => {
-    const r = await viaNavegador("/__homolog/sessao");
-    const s = await r.json();
-    expect(s.access_token).toBe(JWT_OK);
-    expect(s.refresh_token).toBeUndefined();
-    expect(JSON.stringify(s)).not.toContain(SEGREDO);
+  it("troca de tokens: o token real nunca sai do proxy", async () => {
+    // login do navegador
+    const login = await viaNavegador("/auth/v1/token?grant_type=password", {
+      method: "POST",
+      headers: { apikey: PUBLICA, "content-type": "application/json" },
+      body: JSON.stringify({ email: USUARIO, password: "x" }),
+    });
+    expect(login.status).toBe(200);
+    const sessao = await login.json();
+    expect(sessao.access_token).not.toBe(JWT_OK);
+    expect(sessao.refresh_token).toMatch(/^lr_/);
+    expect(JSON.stringify(sessao)).not.toContain("refresh-ficticio");
+    // o token local funciona só pelo proxy, que troca pelo real
     recebidas.length = 0;
-    const r2 = await viaNavegador("/rest/v1/clients?select=id", { headers: usr });
-    expect(r2.status).toBe(200);
-    expect(recebidas.at(-1)!.cab.apikey).toBe(PUBLICA);
+    const lido = await viaNavegador("/rest/v1/clients?select=id", {
+      headers: { apikey: PUBLICA, authorization: `Bearer ${sessao.access_token}` },
+    });
+    expect(lido.status).toBe(200);
     expect(recebidas.at(-1)!.cab.authorization).toBe(`Bearer ${JWT_OK}`);
+    const usuario = await viaBackend("/auth/v1/user", {
+      headers: { apikey: PUBLICA, authorization: `Bearer ${sessao.access_token}` },
+    });
+    expect(await usuario.json()).toEqual({ id: SUB, email: USUARIO });
+    // o token real e um token local forjado são recusados
+    for (const t of [JWT_OK, `${sessao.access_token.slice(0, -4)}AAAA`]) {
+      const r = await viaNavegador("/rest/v1/clients?select=id", {
+        headers: { apikey: PUBLICA, authorization: `Bearer ${t}` },
+      });
+      expect(r.status).toBe(401);
+    }
+    // renovação com refresh local rotaciona; refresh real é desconhecido
+    const ren = await viaNavegador("/auth/v1/token?grant_type=refresh_token", {
+      method: "POST",
+      headers: { apikey: PUBLICA, "content-type": "application/json" },
+      body: JSON.stringify({ refresh_token: sessao.refresh_token }),
+    });
+    const nova = await ren.json();
+    expect(ren.status).toBe(200);
+    expect(nova.refresh_token).not.toBe(sessao.refresh_token);
+    const velho = await viaNavegador("/auth/v1/token?grant_type=refresh_token", {
+      method: "POST",
+      headers: { apikey: PUBLICA, "content-type": "application/json" },
+      body: JSON.stringify({ refresh_token: "refresh-ficticio-0" }),
+    });
+    expect(velho.status).toBe(400);
+    // logout invalida a sessão local
+    await viaNavegador("/auth/v1/logout", {
+      method: "POST",
+      headers: { apikey: PUBLICA, authorization: `Bearer ${nova.access_token}` },
+    });
+    const depois = await viaNavegador("/rest/v1/clients?select=id", {
+      headers: { apikey: PUBLICA, authorization: `Bearer ${nova.access_token}` },
+    });
+    expect(depois.status).toBe(401);
+  });
+  it("sessão técnica dos agentes também é local", async () => {
+    const s = await (await viaNavegador("/__homolog/sessao")).json();
+    expect(s.access_token).not.toBe(JWT_OK);
+    expect(JSON.stringify(s)).not.toContain("refresh-ficticio");
+    expect(JSON.stringify(s)).not.toContain(SEGREDO);
+    const r = await viaNavegador("/rest/v1/clients?select=id", {
+      headers: { apikey: PUBLICA, authorization: `Bearer ${s.access_token}` },
+    });
+    expect(r.status).toBe(200);
     const r3 = await viaNavegador("/rest/v1/clients?select=id", { headers: priv });
     expect(r3.status).toBe(403);
   });

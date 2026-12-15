@@ -143,7 +143,7 @@ describe.skipIf(!POSTGREST)("PostgREST real (dados fictícios)", () => {
         headers: priv,
         body: m === "DELETE" ? undefined : JSON.stringify({ id: "x", company_id: EMPRESA }),
       });
-      expect(r.status).toBe(403);
+      expect([403, 404]).toContain(r.status);
     }
     const ainda = await (
       await fetch(`${POSTGREST}/clients?select=id&order=id`, {

@@ -33,39 +33,65 @@ const ESCRITA =
 const EFEITOS =
   /\b(nextval|setval|pg_notify|NOTIFY|set_config|pg_advisory_xact_lock|pg_advisory_lock|dblink|http_\w+|net\.\w+|EXECUTE\s|lo_import|pg_terminate_backend)\b/gi;
 
-function definicao(nome) {
-  let ultima = null;
+// Última definição de cada schema com esse nome; se o nome existir em mais de um schema (ex.: public e
+// private_helpers), vale o pior caso entre elas (auditoria conservadora).
+function definicoes(nome) {
+  const porSchema = new Map();
   for (const t of textos) {
     const re = new RegExp(
-      String.raw`CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?${nome}\s*\(([^)]*)\)`,
+      String.raw`CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:"?([a-z_][a-z0-9_]*)"?\.)?"?${nome}"?\s*\(([^)]*)\)`,
       "gi",
     );
     let m;
     while ((m = re.exec(t.s)))
-      ultima = { ...t, pos: m.index, sig: m[1].replace(/\s+/g, " ").trim() };
+      porSchema.set((m[1] ?? "public").toLowerCase(), {
+        ...t,
+        pos: m.index,
+        sig: m[2].replace(/\s+/g, " ").trim(),
+      });
   }
-  if (!ultima) return null;
-  const resto = ultima.s.slice(ultima.pos);
-  const tag = /\$(\w*)\$/.exec(resto);
-  const ini = resto.indexOf(tag[0]) + tag[0].length;
-  const fim = resto.indexOf(tag[0], ini);
-  const cab = resto.slice(0, ini) + resto.slice(fim, fim + 400).split(/;\s*\n/)[0];
-  const corpo = resto.slice(ini, fim);
-  const vol =
-    /\b(IMMUTABLE|STABLE|VOLATILE)\b/i.exec(resto.slice(0, ini)) ??
-    /\b(IMMUTABLE|STABLE|VOLATILE)\b/i.exec(cab);
+  return [...porSchema.entries()].map(([schema, ultima]) => {
+    const resto = ultima.s.slice(ultima.pos);
+    const tag = /\$(\w*)\$/.exec(resto);
+    const ini = resto.indexOf(tag[0]) + tag[0].length;
+    const fim = resto.indexOf(tag[0], ini);
+    const cab = resto.slice(0, ini) + resto.slice(fim, fim + 400).split(/;\s*\n/)[0];
+    const corpo = resto.slice(ini, fim);
+    const vol =
+      /\b(IMMUTABLE|STABLE|VOLATILE)\b/i.exec(resto.slice(0, ini)) ??
+      /\b(IMMUTABLE|STABLE|VOLATILE)\b/i.exec(cab);
+    return {
+      origem: `${schema}: ${ultima.d}/${ultima.f}`,
+      volatilidade: (vol?.[1] ?? "VOLATILE (padrão)").toUpperCase(),
+      definer: /SECURITY\s+DEFINER/i.test(cab),
+      escrita: [...corpo.matchAll(ESCRITA)].map((x) => x[1].replace(/\s+/g, " ").toUpperCase()),
+      efeitos: [...corpo.matchAll(EFEITOS)].map((x) => x[1].trim().toLowerCase()),
+      chama: [...corpo.matchAll(/\b(?:[a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)\s*\(/gi)].map((x) =>
+        x[1].toLowerCase(),
+      ),
+    };
+  });
+}
+
+function definicao(nome) {
+  const ds = definicoes(nome);
+  if (!ds.length) return null;
+  const ordem = ["IMMUTABLE", "STABLE"];
+  const pior = ds
+    .map((d) => d.volatilidade)
+    .sort(
+      (a, b) =>
+        (ordem.indexOf(a) === -1 ? 9 : ordem.indexOf(a)) -
+        (ordem.indexOf(b) === -1 ? 9 : ordem.indexOf(b)),
+    )
+    .at(-1);
   return {
-    origem: `${ultima.d}/${ultima.f}`,
-    assinatura: ultima.sig,
-    volatilidade: (vol?.[1] ?? "VOLATILE (padrão)").toUpperCase(),
-    definer: /SECURITY\s+DEFINER/i.test(cab),
-    escrita: [
-      ...new Set([...corpo.matchAll(ESCRITA)].map((x) => x[1].replace(/\s+/g, " ").toUpperCase())),
-    ],
-    efeitos: [...new Set([...corpo.matchAll(EFEITOS)].map((x) => x[1].trim().toLowerCase()))],
-    chama: [
-      ...new Set([...corpo.matchAll(/\b(?:public\.)?([a-z_][a-z0-9_]*)\s*\(/g)].map((x) => x[1])),
-    ],
+    origem: ds.map((d) => d.origem).join("<br>"),
+    volatilidade: pior,
+    definer: ds.some((d) => d.definer),
+    escrita: [...new Set(ds.flatMap((d) => d.escrita))],
+    efeitos: [...new Set(ds.flatMap((d) => d.efeitos))],
+    chama: [...new Set(ds.flatMap((d) => d.chama))],
   };
 }
 
@@ -73,7 +99,7 @@ const todas = new Set(
   textos.flatMap((t) =>
     [
       ...t.s.matchAll(
-        /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?([a-z_][a-z0-9_]*)\s*\(/gi,
+        /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:"?[a-z_][a-z0-9_]*"?\.)?"?([a-z_][a-z0-9_]*)"?\s*\(/gi,
       ),
     ].map((m) => m[1]),
   ),
@@ -104,7 +130,7 @@ for (const [via, fns] of Object.entries(FUNCOES))
 const md = `# Auditoria das funções liberadas na homologação
 
 Gerado por \`scripts/homologacao/auditoria/auditar-rpc.mjs\` a partir de \`supabase/migrations\` e
-\`supabase/sql-pendente\` (última definição de cada função). Funções chamadas internamente aparecem
+\`supabase/sql-pendente\` (última definição de cada função, em qualquer schema: \`public\`, \`private_helpers\`, \`newline_private\`…). Funções chamadas internamente aparecem
 recuadas (↳). "ok" exige STABLE/IMMUTABLE, nenhum comando de escrita ou DDL e nenhum efeito colateral
 conhecido (sequências, NOTIFY, locks de sessão, SQL dinâmico, rede).
 

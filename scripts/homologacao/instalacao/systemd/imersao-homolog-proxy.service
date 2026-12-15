@@ -16,6 +16,8 @@ RestartSec=5
 StandardOutput=append:/var/log/imersao-homolog/proxy.log
 StandardError=append:/var/log/imersao-homolog/proxy.log
 UMask=0077
+# Sem core dump (a memória do processo contém a chave técnica)
+LimitCORE=0
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
