@@ -75,6 +75,12 @@ const SUGESTAO: Record<Recomendacao["sugestao"], { texto: string; classe: string
   individual: { texto: "Sugere individual", classe: "bg-sky-50 text-sky-800 border-sky-300" },
   revisar: { texto: "Revisar", classe: "bg-amber-50 text-amber-900 border-amber-300" },
 };
+type FiltroRecomendacao = "todos" | "somar" | "revisar";
+const FILTRO_RECOMENDACAO: { v: FiltroRecomendacao; l: string }[] = [
+  { v: "todos", l: "Todas as recomendações" },
+  { v: "somar", l: "Sugere somar" },
+  { v: "revisar", l: "Revisar" },
+];
 type Lote = { decisao: "grupo_confirmado" | "individual_confirmado"; grupos: Grupo[] };
 
 const cnpjFmt = (c: string | null) =>
@@ -90,6 +96,7 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
   const [cod, setCod] = useState<string>("todos");
   const [somentePendentes, setSomentePendentes] = useState(true);
   const [somenteImpacto, setSomenteImpacto] = useState(false);
+  const [filtroRec, setFiltroRec] = useState<FiltroRecomendacao>("todos");
   const [busca, setBusca] = useState("");
   const [grupos, setGrupos] = useState<Grupo[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -153,6 +160,10 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- chave deriva dos mesmos filtros
   }, [carregar]);
 
+  const recomendacoes = useMemo(
+    () => new Map((grupos ?? []).map((g) => [g.consolidador, recomendarAgrupamento(g)])),
+    [grupos],
+  );
   const visiveis = useMemo(() => {
     const q = normBusca(busca);
     // ordem de impacto financeiro: maior faturamento primeiro
@@ -161,6 +172,7 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
       .filter(
         (g) =>
           (!somenteImpacto || g.impacta_performance) &&
+          (filtroRec === "todos" || recomendacoes.get(g.consolidador)?.sugestao === filtroRec) &&
           (!q ||
             normBusca(g.consolidador_nome).includes(q) ||
             String(g.consolidador) === q ||
@@ -172,13 +184,12 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
                 normBusca(m.fantasia).includes(q),
             )),
       );
-  }, [grupos, busca, somenteImpacto]);
+  }, [grupos, busca, somenteImpacto, filtroRec, recomendacoes]);
   const totalVisivel = visiveis.reduce((a, g) => a + g.valor, 0);
-  const recomendacoes = useMemo(
-    () => new Map((grupos ?? []).map((g) => [g.consolidador, recomendarAgrupamento(g)])),
-    [grupos],
-  );
   const escolhidos = visiveis.filter((g) => selecionados.has(g.consolidador));
+  // Seleção em lote só alcança pendentes: decisões já tomadas não mudam por seleção em massa
+  // (cada uma continua podendo ser reaberta na própria linha).
+  const pendentesVisiveis = visiveis.filter((g) => g.agrupamento === "pendente");
   const alternar = (c: number) =>
     setSelecionados((s) => {
       const n = new Set(s);
@@ -249,6 +260,18 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
           />
+          <Select value={filtroRec} onValueChange={(v) => setFiltroRec(v as FiltroRecomendacao)}>
+            <SelectTrigger className="w-56" aria-label="Filtrar por recomendação">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {FILTRO_RECOMENDACAO.map((f) => (
+                <SelectItem key={f.v} value={f.v}>
+                  {f.l}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <label className="flex items-center gap-1 text-sm">
             <input
               type="checkbox"
@@ -280,6 +303,15 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
           <span>
             {escolhidos.length} selecionado(s) · {brl(escolhidos.reduce((a, g) => a + g.valor, 0))}
           </span>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!pendentesVisiveis.length || aplicandoLote}
+            onClick={() => setSelecionados(new Set(pendentesVisiveis.map((g) => g.consolidador)))}
+          >
+            Selecionar todos os filtrados ({pendentesVisiveis.length} pendente
+            {pendentesVisiveis.length === 1 ? "" : "s"})
+          </Button>
           <Button
             size="sm"
             disabled={!escolhidos.length || aplicandoLote}
@@ -316,18 +348,12 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
                     type="checkbox"
                     aria-label="Selecionar todos os pendentes visíveis"
                     checked={
-                      escolhidos.length > 0 &&
-                      escolhidos.length ===
-                        visiveis.filter((g) => g.agrupamento === "pendente").length
+                      escolhidos.length > 0 && escolhidos.length === pendentesVisiveis.length
                     }
                     onChange={(e) =>
                       setSelecionados(
                         e.target.checked
-                          ? new Set(
-                              visiveis
-                                .filter((g) => g.agrupamento === "pendente")
-                                .map((g) => g.consolidador),
-                            )
+                          ? new Set(pendentesVisiveis.map((g) => g.consolidador))
                           : new Set(),
                       )
                     }
