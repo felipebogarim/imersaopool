@@ -1,7 +1,12 @@
 // Competências sem atingimento liberado (portão de conciliação e certificação). O servidor recusa o
 // período com a mensagem `Rótulo · AAAA-MM` (várias separadas por " / "); aqui ela vira um aviso
 // explicativo. Não libera nada: só explica o motivo e sugere um período.
-import { rotuloPeriodo, somarMeses, type Periodo } from "./performance-newline-periodo";
+import {
+  competenciasDoPeriodo,
+  rotuloPeriodo,
+  somarMeses,
+  type Periodo,
+} from "./performance-newline-periodo";
 
 export type CompetenciaBloqueada = {
   rotulo: "Aguardando certificação" | "Divergente" | "Indisponível";
@@ -32,17 +37,62 @@ export function rotuloCompetencia(c: CompetenciaBloqueada, mesAtual: string): st
   return c.mes === mesAtual ? `${nome} (em andamento)` : nome;
 }
 
+export interface FaixaBloqueada {
+  rotulo: CompetenciaBloqueada["rotulo"];
+  inicio: string;
+  fim: string;
+  meses: number;
+}
+
+/** Agrupa meses seguidos com o mesmo motivo (ex.: "Janeiro a Outubro 2026 · 10 meses"). */
+export function faixasBloqueadas(bloqueadas: readonly CompetenciaBloqueada[]): FaixaBloqueada[] {
+  const ordenadas = [...bloqueadas].sort((a, b) => a.mes.localeCompare(b.mes));
+  const faixas: FaixaBloqueada[] = [];
+  for (const c of ordenadas) {
+    const ult = faixas[faixas.length - 1];
+    if (ult && ult.rotulo === c.rotulo && somarMeses(ult.fim, 1) === c.mes) {
+      ult.fim = c.mes;
+      ult.meses++;
+    } else faixas.push({ rotulo: c.rotulo, inicio: c.mes, fim: c.mes, meses: 1 });
+  }
+  return faixas;
+}
+
+export function rotuloFaixa(f: FaixaBloqueada, mesAtual: string): string {
+  if (f.meses === 1) return rotuloCompetencia({ rotulo: f.rotulo, mes: f.inicio }, mesAtual);
+  return `${rotuloPeriodo({ tipo: "personalizado", inicio: f.inicio, fim: f.fim })} · ${f.meses} meses`;
+}
+
 /**
- * Sugestão quando o único mês bloqueado é o mês em andamento de um período mensal: o mês anterior
- * (fechado). Nos demais casos não há sugestão automática.
+ * Período que já pode ser consultado: o trecho mais recente do período sem nenhum mês bloqueado
+ * (até o mês em andamento, que entra como prévia). Se o único mês bloqueado de um período mensal
+ * for o mês em andamento, sugere o mês anterior. Não libera nada: só aponta o que já está certificado.
  */
 export function periodoSugerido(
   periodo: Periodo,
   bloqueadas: readonly CompetenciaBloqueada[],
   mesAtual: string,
 ): Periodo | null {
-  if (periodo.tipo !== "mes" || bloqueadas.length !== 1) return null;
-  if (bloqueadas[0].mes !== mesAtual || periodo.inicio !== mesAtual) return null;
-  const anterior = somarMeses(mesAtual, -1);
-  return { tipo: "mes", inicio: anterior, fim: anterior };
+  if (
+    periodo.tipo === "mes" &&
+    bloqueadas.length === 1 &&
+    bloqueadas[0].mes === mesAtual &&
+    periodo.inicio === mesAtual
+  ) {
+    const anterior = somarMeses(mesAtual, -1);
+    return { tipo: "mes", inicio: anterior, fim: anterior };
+  }
+  const fim = periodo.fim < mesAtual ? periodo.fim : mesAtual;
+  if (fim < periodo.inicio) return null;
+  const comps = competenciasDoPeriodo(periodo.inicio, fim);
+  const bloq = new Set(bloqueadas.map((b) => b.mes));
+  let j = comps.length - 1;
+  while (j >= 0 && bloq.has(comps[j])) j--;
+  if (j < 0) return null;
+  let i = j;
+  while (i > 0 && !bloq.has(comps[i - 1])) i--;
+  if (i === 0 && j === comps.length - 1) return null;
+  return comps[i] === comps[j]
+    ? { tipo: "mes", inicio: comps[i], fim: comps[j] }
+    : { tipo: "personalizado", inicio: comps[i], fim: comps[j] };
 }

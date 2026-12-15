@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   competenciasBloqueadas,
+  faixasBloqueadas,
   periodoSugerido,
+  rotuloFaixa,
   rotuloCompetencia,
 } from "./performance-newline-bloqueio";
 
@@ -35,10 +37,37 @@ describe("competências bloqueadas pelo portão de certificação", () => {
     });
     expect(
       periodoSugerido({ tipo: "trimestre", inicio: "2026-10-01", fim: DEZ }, bloq, DEZ),
-    ).toBeNull();
+    ).toEqual({ tipo: "personalizado", inicio: "2026-10-01", fim: "2026-11-01" });
     const nov = competenciasBloqueadas("Divergente · 2026-11")!;
     expect(
       periodoSugerido({ tipo: "mes", inicio: "2026-11-01", fim: "2026-11-01" }, nov, DEZ),
+    ).toBeNull();
+  });
+
+  it("ano com jan–out aguardando: agrupa em faixa e sugere nov–dez (certificado + prévia)", () => {
+    const bloq = Array.from({ length: 10 }, (_, k) => ({
+      rotulo: "Aguardando certificação" as const,
+      mes: `2026-${String(k + 1).padStart(2, "0")}-01`,
+    }));
+    const faixas = faixasBloqueadas(bloq);
+    expect(faixas).toEqual([
+      { rotulo: "Aguardando certificação", inicio: "2026-01-01", fim: "2026-10-01", meses: 10 },
+    ]);
+    expect(rotuloFaixa(faixas[0], DEZ)).toBe("Janeiro a Outubro 2026 · 10 meses");
+    expect(periodoSugerido({ tipo: "ano", inicio: "2026-01-01", fim: DEZ }, bloq, DEZ)).toEqual({
+      tipo: "personalizado",
+      inicio: "2026-11-01",
+      fim: DEZ,
+    });
+  });
+  it("sem nenhum mês livre não há sugestão", () => {
+    const bloq = competenciasBloqueadas("Divergente · 2026-10 / Divergente · 2026-11")!;
+    expect(
+      periodoSugerido(
+        { tipo: "personalizado", inicio: "2026-10-01", fim: "2026-11-01" },
+        bloq,
+        DEZ,
+      ),
     ).toBeNull();
   });
 });

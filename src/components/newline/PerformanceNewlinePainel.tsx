@@ -26,7 +26,8 @@ import {
   competenciasBloqueadas,
   MOTIVO_BLOQUEIO,
   periodoSugerido,
-  rotuloCompetencia,
+  faixasBloqueadas,
+  rotuloFaixa,
 } from "@/lib/performance-newline-bloqueio";
 import { rotuloPeriodo } from "@/lib/performance-newline-periodo";
 import { PERFORMANCE_BI_KEY } from "@/lib/use-performance-bi";
@@ -188,9 +189,10 @@ export function PerformanceNewlinePainel({
                 conciliação.
               </p>
               <ul className="list-disc pl-5">
-                {bloqueadas.map((c) => (
-                  <li key={c.mes}>
-                    {rotuloCompetencia(c, mesAtual)} · {c.rotulo}: {MOTIVO_BLOQUEIO[c.rotulo]}.
+                {faixasBloqueadas(bloqueadas).map((f) => (
+                  <li key={f.inicio}>
+                    <strong>{rotuloFaixa(f, mesAtual)}</strong> · {f.rotulo}:{" "}
+                    {MOTIVO_BLOQUEIO[f.rotulo]}.
                   </li>
                 ))}
               </ul>
@@ -198,7 +200,7 @@ export function PerformanceNewlinePainel({
           </div>
           {sugestao && (
             <Button size="sm" variant="outline" onClick={() => definirPeriodo(repId, sugestao)}>
-              Ver {rotuloPeriodo(sugestao)}
+              Ver {rotuloPeriodo(sugestao)} (já disponível)
             </Button>
           )}
         </div>
@@ -299,8 +301,7 @@ export function PerformanceNewlinePainel({
               </div>
               <p className="text-xs text-muted-foreground">
                 {d.periodo.rotulo} · faturamento oficial Newline
-                {q.isFetching ? " · atualizando…" : ""}. Metas: planilha oficial (
-                {d.base.periodo_label}) nos meses dela; depois, ciclos de metas vigentes.
+                {q.isFetching ? " · atualizando…" : ""}. Metas: ciclos do módulo Metas.
               </p>
             </div>
             <div className="overflow-x-auto">
