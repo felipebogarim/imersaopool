@@ -22,6 +22,13 @@ import { exportPerformanceReport } from "@/lib/performance-report";
 import { linhasExportacao, type PeriodoCalculado } from "@/lib/performance-newline-adaptador";
 import { carregarPeriodoNewline, chavePeriodo } from "@/lib/performance-newline-cliente";
 import { definirPeriodo, mesAtualISO, usePeriodoNewline } from "@/lib/performance-newline-selecao";
+import {
+  competenciasBloqueadas,
+  MOTIVO_BLOQUEIO,
+  periodoSugerido,
+  rotuloCompetencia,
+} from "@/lib/performance-newline-bloqueio";
+import { rotuloPeriodo } from "@/lib/performance-newline-periodo";
 import { PERFORMANCE_BI_KEY } from "@/lib/use-performance-bi";
 import { AtualizarDadosNewline, useEstadoAtualizacaoNewline } from "./AtualizarDadosNewline";
 import { brl, Celula, Indicador, pct } from "./PerformanceNewlineCelula";
@@ -59,7 +66,11 @@ export function PerformanceNewlinePainel({
     // Sempre do servidor (o React Query controla o cache): decisões de agrupamento salvas invalidam
     // "perf-newline-periodo" e o novo resultado alimenta o cache lido pelo BI.
     queryFn: () => carregarPeriodoNewline(repId, periodo, true),
+    // Competência bloqueada pelo portão de certificação não muda com nova tentativa.
+    retry: (n, e) => !competenciasBloqueadas((e as Error).message ?? "") && n < 2,
   });
+  const bloqueadas = q.isError ? competenciasBloqueadas((q.error as Error).message ?? "") : null;
+  const sugestao = bloqueadas ? periodoSugerido(periodo, bloqueadas, mesAtual) : null;
   // Novo resultado do período (troca de período, atualização ou decisão de agrupamento): o BI e as
   // telas de cliente abertas a partir dele recalculam com os mesmos dados.
   useEffect(() => {
@@ -133,10 +144,20 @@ export function PerformanceNewlinePainel({
           </div>
         )}
         <div className="flex gap-2">
-          <Button size="sm" variant="outline" onClick={() => exportar("relatorio")} disabled={!d || exibindoConsultaAnterior}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => exportar("relatorio")}
+            disabled={!d || exibindoConsultaAnterior}
+          >
             <FileText className="h-4 w-4 mr-1" /> Relatório
           </Button>
-          <Button size="sm" variant="outline" onClick={() => exportar("excel")} disabled={!d || exibindoConsultaAnterior}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => exportar("excel")}
+            disabled={!d || exibindoConsultaAnterior}
+          >
             <FileDown className="h-4 w-4 mr-1" /> Excel
           </Button>
         </div>
@@ -154,15 +175,43 @@ export function PerformanceNewlinePainel({
         </div>
       </div>
 
-      {q.isError && (
+      {q.isError && bloqueadas && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm space-y-2"
+        >
+          <div className="flex gap-2">
+            <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" />
+            <div className="space-y-1">
+              <p className="font-medium">
+                Atingimento indisponível para {rotuloPeriodo(periodo)}: nada é estimado antes da
+                conciliação.
+              </p>
+              <ul className="list-disc pl-5">
+                {bloqueadas.map((c) => (
+                  <li key={c.mes}>
+                    {rotuloCompetencia(c, mesAtual)} · {c.rotulo}: {MOTIVO_BLOQUEIO[c.rotulo]}.
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          {sugestao && (
+            <Button size="sm" variant="outline" onClick={() => definirPeriodo(repId, sugestao)}>
+              Ver {rotuloPeriodo(sugestao)}
+            </Button>
+          )}
+        </div>
+      )}
+      {q.isError && !bloqueadas && (
         <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm">
           Não foi possível calcular a Performance: {(q.error as Error).message}
         </div>
       )}
       {exibindoConsultaAnterior && d && (
         <p role="status" className="rounded-lg border px-4 py-3 text-sm">
-          Última consulta conciliada exibida · Newline · {d.periodo.rotulo} ·
-          {" "}dados atualizados em {dataHora(d.ultimaAtualizacao)}.
+          Última consulta conciliada exibida · Newline · {d.periodo.rotulo} · dados atualizados em{" "}
+          {dataHora(d.ultimaAtualizacao)}.
         </p>
       )}
       {divergente && (
@@ -193,11 +242,13 @@ export function PerformanceNewlinePainel({
               <Indicador
                 rotulo="Meta do período"
                 valor={brl(r.totais.total.meta)}
-                sub={!saldo
-                  ? "Sem meta elegível"
-                  : saldo.excedente > 0
-                    ? `Excedente: ${brl(saldo.excedente)}`
-                    : `Falta para a meta: ${brl(saldo.falta)}`}
+                sub={
+                  !saldo
+                    ? "Sem meta elegível"
+                    : saldo.excedente > 0
+                      ? `Excedente: ${brl(saldo.excedente)}`
+                      : `Falta para a meta: ${brl(saldo.falta)}`
+                }
               />
             )}
             <Indicador
