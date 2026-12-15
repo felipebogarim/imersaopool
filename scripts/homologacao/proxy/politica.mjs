@@ -420,12 +420,23 @@ export function decidir(r, cfg) {
     }
     if (/\/logout$/.test(caminhoUrl)) auth = "logout";
     if (/\/verify$/.test(caminhoUrl)) auth = "mfa";
+    // Logout sempre local: scope=global/others (padrão do supabase-js é
+    // global) revogaria também as sessões do usuário técnico em produção,
+    // fora da homologação. Qualquer scope do cliente (ou nenhum) vira local;
+    // a sessão local do proxy continua sendo removida no servidor.
+    let busca = u.search;
+    if (auth === "logout") {
+      const q = new URLSearchParams(u.search);
+      q.delete("scope");
+      q.set("scope", "local");
+      busca = `?${q}`;
+    }
     return {
       tipo: "encaminhar",
       caminho,
       auth,
       metodo,
-      url: caminhoUrl + u.search,
+      url: caminhoUrl + busca,
       cabecalhos: {
         ...filtrarCabecalhos(h, { comCorpo: metodo === "POST" }),
         authorization: h.authorization,

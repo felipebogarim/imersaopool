@@ -91,6 +91,10 @@ beforeAll(async () => {
         user: { id: SUB, email: USUARIO },
       });
     }
+    if (u.pathname === "/auth/v1/logout") {
+      res.writeHead(204);
+      return res.end();
+    }
     if (u.pathname === "/auth/v1/user")
       return req.headers.authorization === `Bearer ${JWT_OK}`
         ? json(200, { id: SUB, email: USUARIO })
@@ -261,6 +265,30 @@ describe("integração com Supabase falso", () => {
     expect(r.status).toBe(200);
     const r3 = await viaNavegador("/rest/v1/clients?select=id", { headers: priv });
     expect(r3.status).toBe(403);
+  });
+  it("logout chega ao upstream sempre com scope=local e remove a sessão local", async () => {
+    for (const busca of ["?scope=global", "?scope=others", ""]) {
+      const login = await viaNavegador("/auth/v1/token?grant_type=password", {
+        method: "POST",
+        headers: { apikey: PUBLICA, "content-type": "application/json" },
+        body: JSON.stringify({ email: USUARIO, password: "x" }),
+      });
+      const sessao = await login.json();
+      recebidas.length = 0;
+      const r = await viaNavegador(`/auth/v1/logout${busca}`, {
+        method: "POST",
+        headers: { apikey: PUBLICA, authorization: `Bearer ${sessao.access_token}` },
+      });
+      expect(r.status).toBe(204);
+      const up = recebidas.at(-1)!;
+      expect(up.metodo).toBe("POST");
+      // scope global/others revogaria sessões do usuário técnico em produção.
+      expect(new URL(up.url, "http://x").searchParams.getAll("scope")).toEqual(["local"]);
+      const depois = await viaNavegador("/rest/v1/clients?select=id", {
+        headers: { apikey: PUBLICA, authorization: `Bearer ${sessao.access_token}` },
+      });
+      expect(depois.status).toBe(401);
+    }
   });
   it("logs não contêm credenciais", () => {
     const tudo = logs.join("\n");

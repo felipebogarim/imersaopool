@@ -530,3 +530,20 @@ describe("política: separação navegador × backend", () => {
     );
   });
 });
+
+describe("política: logout sempre local", () => {
+  it("qualquer scope do cliente (global/others/ausente/repetido) vira local no upstream", () => {
+    for (const busca of ["?scope=global", "?scope=others", "", "?scope=global&scope=others"]) {
+      const d = req({
+        ouvinte: "navegador",
+        metodo: "POST",
+        url: `/auth/v1/logout${busca}`,
+        cabecalhos: usr,
+      }) as { tipo: string; auth: string; url: string };
+      expect(d.tipo).toBe("encaminhar");
+      expect(d.auth).toBe("logout");
+      // Nunca revoga sessões do usuário técnico em produção (scope global).
+      expect(new URL(d.url, "http://x").searchParams.getAll("scope")).toEqual(["local"]);
+    }
+  });
+});

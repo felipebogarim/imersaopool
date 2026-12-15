@@ -80,7 +80,14 @@ describe.skipIf(!POSTGREST)("PostgREST real (dados fictícios)", () => {
   });
 
   it("introspecção real encontra company_id", () => {
-    expect(proxy.cfg.colunasEmpresa.has("clients")).toBe(true);
+    for (const t of [
+      "clients",
+      "performance_goal_cycles",
+      "performance_goal_items",
+      "rep_performance_rows",
+      "rep_performance_uploads",
+    ])
+      expect(proxy.cfg.colunasEmpresa.has(t)).toBe(true);
   });
 
   it("filtro injetado combina com AND: outra empresa nunca volta", async () => {
@@ -96,6 +103,90 @@ describe.skipIf(!POSTGREST)("PostgREST real (dados fictícios)", () => {
       })
     ).json();
     expect(ou).toEqual([]);
+  });
+
+  // Embutidos: prova no PostgREST real a semântica do filtro
+  // <caminho>.company_id=eq.<empresa> injetado pelo proxy (simples, alias,
+  // !inner e aninhado). O schema tem FKs inconsistentes entre empresas
+  // (i2/i3 em cy1, row2 -> up2): sem o filtro injetado, a linha embutida de
+  // outra empresa voltaria. Status 200 explícito: se o PostgREST recusar
+  // alguma forma injetada, o caso falha visível em vez de passar vazio.
+  const ler = async (url: string) => {
+    const r = await via(url, { headers: priv });
+    expect(r.status).toBe(200);
+    return r.json();
+  };
+
+  it("embutido simples: legítimo preservado, linha de outra empresa excluída", async () => {
+    const dados = await ler(
+      "/rest/v1/performance_goal_cycles?select=id,performance_goal_items(id,company_id)" +
+        "&id=eq.cy1&performance_goal_items.order=id",
+    );
+    // i2 (outra empresa, FK para cy1) fora; i1/i3 (empresa) dentro.
+    expect(dados).toEqual([
+      {
+        id: "cy1",
+        performance_goal_items: [
+          { id: "i1", company_id: EMPRESA },
+          { id: "i3", company_id: EMPRESA },
+        ],
+      },
+    ]);
+  });
+
+  it("filtro do cliente pedindo outra empresa no embutido não retorna essa linha", async () => {
+    const dados = await ler(
+      "/rest/v1/performance_goal_cycles?select=id,performance_goal_items(id)" +
+        `&id=eq.cy1&performance_goal_items.company_id=eq.${OUTRA}`,
+    );
+    // AND com o filtro injetado: nem i2 volta, nem o ciclo some (sem !inner).
+    expect(dados).toEqual([{ id: "cy1", performance_goal_items: [] }]);
+  });
+
+  it("embutido com alias: filtro injetado pelo alias escopa igual", async () => {
+    const dados = await ler(
+      "/rest/v1/performance_goal_cycles?select=id,itens:performance_goal_items(id)" +
+        "&id=eq.cy1&itens.order=id",
+    );
+    expect(dados).toEqual([{ id: "cy1", itens: [{ id: "i1" }, { id: "i3" }] }]);
+  });
+
+  it("embutido !inner: linha principal ligada a outra empresa some; sem !inner, embutido vem nulo", async () => {
+    const inner = await ler(
+      "/rest/v1/rep_performance_rows?select=id,rep_performance_uploads!inner(id,representative_id)" +
+        "&order=id",
+    );
+    // row2 (empresa, mas upload de outra empresa) excluída pelo !inner +
+    // filtro injetado; row3 já fora pelo filtro da tabela principal.
+    expect(inner).toEqual([
+      { id: "row1", rep_performance_uploads: { id: "up1", representative_id: "r1" } },
+    ]);
+    const left = await ler(
+      "/rest/v1/rep_performance_rows?select=id,rep_performance_uploads(id,representative_id)" +
+        "&order=id",
+    );
+    expect(left).toEqual([
+      { id: "row1", rep_performance_uploads: { id: "up1", representative_id: "r1" } },
+      { id: "row2", rep_performance_uploads: null },
+    ]);
+  });
+
+  it("embutido aninhado: filtro injetado no caminho pai.filho escopa o neto", async () => {
+    const dados = await ler(
+      "/rest/v1/performance_goal_cycles?select=id,performance_goal_items(id,clients(id))" +
+        "&id=eq.cy1&performance_goal_items.order=id",
+    );
+    // i1 -> c1 (empresa) preservado; i3 -> c2 (outra empresa) vem nulo sem
+    // derrubar o item; i2 fora pelo filtro do primeiro nível.
+    expect(dados).toEqual([
+      {
+        id: "cy1",
+        performance_goal_items: [
+          { id: "i1", clients: { id: "c1" } },
+          { id: "i3", clients: null },
+        ],
+      },
+    ]);
   });
 
   it("função liberada e honesta responde só a empresa", async () => {
