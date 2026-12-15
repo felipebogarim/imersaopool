@@ -21,21 +21,20 @@ export async function agregadosParalelos(
     while (prox < competencias.length) {
       const i = prox++;
       const c = competencias[i];
-      const linhas =
-        (await rpc("newline_svc_fat_agregado", {
-          _company: companyId,
-          _cod_representante: codRepresentante,
-          _inicio: c,
-          _fim: c,
-          _regra: regra,
-        })) as
-          | {
-              cod_cliente: number | null;
-              competencia: string;
-              familia: string | null;
-              valor: number | string;
-            }[]
-          | null;
+      const linhas = (await rpc("newline_svc_fat_agregado", {
+        _company: companyId,
+        _cod_representante: codRepresentante,
+        _inicio: c,
+        _fim: c,
+        _regra: regra,
+      })) as
+        | {
+            cod_cliente: number | null;
+            competencia: string;
+            familia: string | null;
+            valor: number | string;
+          }[]
+        | null;
       if (!Array.isArray(linhas)) throw new Error(`Faturamento de ${c.slice(0, 7)} indisponível.`);
       if (linhas.length >= LIMITE_LINHAS_MES)
         throw new Error(
@@ -43,8 +42,10 @@ export async function agregadosParalelos(
         );
       porMes[i] = linhas.map((g) => {
         const competencia = String(g.competencia).slice(0, 10);
-        if (competencia !== c || (typeof g.valor !== "number" &&
-          (typeof g.valor !== "string" || !g.valor.trim()))) {
+        if (
+          competencia !== c ||
+          (typeof g.valor !== "number" && (typeof g.valor !== "string" || !g.valor.trim()))
+        ) {
           throw new Error(`Resposta Newline incompleta ou fora da competência ${c.slice(0, 7)}.`);
         }
         return {

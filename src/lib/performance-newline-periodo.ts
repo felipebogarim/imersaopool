@@ -151,8 +151,9 @@ export interface CicloMeta {
   itens: ItemMetaCiclo[];
 }
 export interface BaseMetas {
-  periodo_inicio: string;
-  periodo_fim: string;
+  /** Período coberto por metas de planilha; null na carteira da integração (só ciclos). */
+  periodo_inicio: string | null;
+  periodo_fim: string | null;
   modalidade: Modalidade;
   familias: string[];
 }
@@ -172,12 +173,19 @@ export interface ResolvedorMetas {
   } | null;
 }
 
+/** Competências cobertas por metas de planilha (nenhuma na carteira da integração). */
+export function competenciasDaBase(base: Pick<BaseMetas, "periodo_inicio" | "periodo_fim">) {
+  return base.periodo_inicio && base.periodo_fim
+    ? competenciasDoPeriodo(base.periodo_inicio, base.periodo_fim)
+    : [];
+}
+
 export function criarResolvedorMetas(
   base: BaseMetas,
   ciclos: CicloMeta[],
   linhas: Pick<LinhaNewline, "razao_social">[],
 ): ResolvedorMetas {
-  const baseComps = new Set(competenciasDoPeriodo(base.periodo_inicio, base.periodo_fim));
+  const baseComps = new Set(competenciasDaBase(base));
   const nBase = baseComps.size;
   // Nome repetido na carteira: o ciclo não identifica a linha, então não é usado.
   const repetidos = new Set<string>();

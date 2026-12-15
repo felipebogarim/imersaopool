@@ -10,7 +10,7 @@
 import { MARCA_MINIMO_MASSA } from "./performance-metas-bulk";
 import { selecionarMetaAplicavel } from "./performance-newline-metas-aplicaveis";
 import {
-  competenciasDoPeriodo,
+  competenciasDaBase,
   type BaseMetas,
   type ResolvedorMetas,
 } from "./performance-newline-periodo";
@@ -165,7 +165,7 @@ export function criarResolvedorMetasOficiais(
   id: IdentidadeNewline,
   evidencias: ReadonlyMap<string, EvidenciaAceite>,
 ): ResolvedorMetas {
-  const baseComps = new Set(competenciasDoPeriodo(base.periodo_inicio, base.periodo_fim));
+  const baseComps = new Set(competenciasDaBase(base));
   const nBase = baseComps.size;
   const membros = membrosPorConsolidador(id);
   // Duas linhas na mesma carteira: o ciclo não identifica qual delas recebe a meta.

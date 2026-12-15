@@ -185,16 +185,27 @@ describe("atualização protegida (worker)", () => {
     expect(chamadas.find((c) => c.rep === 9999)?.n).toBe(0);
     expect(r.resumo.itens_gravados).toBe(2);
     expect(r.resumo.itens_ausentes).toBe(0);
-    expect(r.resumo.resultado.meses.map((m) => m.representantes_conciliados)).toEqual([[4623], [4623]]);
+    expect(r.resumo.resultado.meses.map((m) => m.representantes_conciliados)).toEqual([
+      [4623],
+      [4623],
+    ]);
     expect(r.resumo.resultado.divergencias).toEqual([
-      { mes: "2026-11", div: [4939, 9999].map((rep) => ({ rep, motivo: "Itens ativos ausentes na origem" })) },
-      { mes: "2026-12", div: [4939, 9999].map((rep) => ({ rep, motivo: "Itens ativos ausentes na origem" })) },
+      {
+        mes: "2026-11",
+        div: [4939, 9999].map((rep) => ({ rep, motivo: "Itens ativos ausentes na origem" })),
+      },
+      {
+        mes: "2026-12",
+        div: [4939, 9999].map((rep) => ({ rep, motivo: "Itens ativos ausentes na origem" })),
+      },
     ]);
   });
 
   it("tudo conferido: sucesso; origem ilegível: dados mantidos e erro/parcial", async () => {
     const ok = vi.fn(async (fn: string, a: Record<string, unknown>) =>
-      fn === "newline_svc_totais" ? [] : { cod_representante: a._cod_representante, inseridos: 0, alterados: 2 },
+      fn === "newline_svc_totais"
+        ? []
+        : { cod_representante: a._cod_representante, inseridos: 0, alterados: 2 },
     );
     const r = await executarAtualizacaoProtegida(
       { rpc: ok, extrairMes: async () => ({ itens: [item(1)], lidas: 1 }) },

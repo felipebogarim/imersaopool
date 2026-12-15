@@ -24,6 +24,7 @@ type CicloLido = {
   vinculo_confirmado_em: string | null;
   renovado_de: string | null;
   cliente_key: string;
+  razao_social?: string | null;
   inicio: string;
   fim: string;
   performance_goal_items: ItemLido[] | null;
@@ -64,25 +65,6 @@ export async function resolvedorOficial(
   return O.criarResolvedorMetasOficiais(base, brutos, linhas, identidade, evidencias);
 }
 
-type BaseSvc = {
-  id: string;
-  company_id: string;
-  representative_id: string;
-  periodo_label: string;
-  periodo_inicio: string | null;
-  periodo_fim: string | null;
-  familias: string[];
-  rows: {
-    razao_social: string;
-    categoria: string | null;
-    ordem: number;
-    metas: Record<string, number>;
-    realizado?: Record<string, number>;
-    media?: Record<string, number>;
-    total_meta?: number | null;
-  }[];
-};
-
 export async function lerPerformanceNewlinePeriodo(
   db: Db,
   empresa: string,
@@ -90,37 +72,12 @@ export async function lerPerformanceNewlinePeriodo(
   data: Periodo & { representativeId: string },
 ) {
   const P = await import("@/lib/performance-newline-periodo");
-  const { montarPerformanceNewline, modalidadeDaBase } = await import("@/lib/newline-performance");
+  const { montarPerformanceNewline } = await import("@/lib/newline-performance");
   const { agregadosParalelos } = await import("@/lib/performance-newline-dados");
   const { lerDecisoesDeVinculoNewline } = await import("@/lib/newline-vinculos.server");
 
-  const fonte = await db
-    .from("performance_data_source")
-    .select("fonte, upload_newline_id, upload_manual_id")
-    .eq("representative_id", data.representativeId)
-    .maybeSingle();
-  if (fonte.error) throw new Error(fonte.error.message);
-  if (!fonte.data || fonte.data.fonte !== "newline") return { fonte: "manual" as const };
-  if (!fonte.data.upload_newline_id)
-    throw new Error("Fonte Newline sem versão operacional disponível.");
-
-  // Modalidade decidida na versão Newline ativa (as linhas trazem realizado ou média) e a
-  // planilha-base de metas registrada na fonte. O acesso ao representante já foi conferido.
-  const ativa = (await rpcAdmin(db, "newline_svc_base_upload", {
-    _upload_id: fonte.data.upload_newline_id,
-  })) as BaseSvc | null;
-  if (!ativa || ativa.company_id !== empresa || ativa.representative_id !== data.representativeId)
-    throw new Error("Versão Newline ativa não encontrada");
-  const modalidade = modalidadeDaBase(ativa);
-  const baseId = fonte.data.upload_manual_id as string | null;
-  if (!baseId) throw new Error("Fonte Newline sem planilha-base de metas");
-  const base = (await rpcAdmin(db, "newline_svc_base_upload", {
-    _upload_id: baseId,
-  })) as BaseSvc | null;
-  if (!base || base.company_id !== empresa || base.representative_id !== data.representativeId)
-    throw new Error("Planilha-base de metas não encontrada");
-  if (!base.periodo_inicio || !base.periodo_fim) throw new Error("Planilha-base sem período");
-
+  // Fonte única: a integração. Representante com código Newline ativo usa o faturamento oficial e
+  // as metas do módulo Metas; sem código vinculado não há Performance (não há mais planilha).
   const map = await db
     .from("newline_rep_map")
     .select("cod_representante")
@@ -128,7 +85,7 @@ export async function lerPerformanceNewlinePeriodo(
     .eq("ativo", true)
     .maybeSingle();
   if (map.error) throw new Error(map.error.message);
-  if (!map.data) throw new Error("Representante sem código Newline vinculado");
+  if (!map.data) return { fonte: "manual" as const };
   const cod = Number(map.data.cod_representante);
   const cfg = await db
     .from("newline_config")
@@ -192,7 +149,7 @@ export async function lerPerformanceNewlinePeriodo(
         .from("performance_goal_cycles")
         .select(
           "id, client_id, vinculo_confirmado_em, renovado_de, cliente_key, inicio, fim, " +
-            "performance_goal_items(id, familia, vigente_desde, meta_mensal, origem, comentario_gestor)",
+            "razao_social, performance_goal_items(id, familia, vigente_desde, meta_mensal, origem, comentario_gestor)",
         )
         .eq("company_id", empresa)
         .eq("representative_id", data.representativeId)
@@ -212,6 +169,12 @@ export async function lerPerformanceNewlinePeriodo(
         ),
     ]);
 
+  const { baseDaCarteira } = await import("./performance-newline-carteira");
+  const base = baseDaCarteira(
+    ciclos as CicloLido[],
+    (clientesPF ?? []) as { id: string; razao_social: string | null }[],
+  );
+  const modalidade = "realizado" as const;
   const res = montarPerformanceNewline({
     base,
     competencias,
@@ -227,26 +190,15 @@ export async function lerPerformanceNewlinePeriodo(
     modalidade: res.modalidade,
     familias: base.familias,
   };
-  const O = await import("./performance-newline-metas-oficiais");
-  const metaDe = O.precedenciaOficialAtiva(data.representativeId)
-    ? await resolvedorOficial(
-        empresa,
-        baseMetas,
-        ciclos as CicloLido[],
-        res.linhas,
-        clientesNL,
-        clientesPF,
-      )
-    : P.criarResolvedorMetas(
-        baseMetas,
-        (ciclos as CicloLido[]).map((c) => ({
-          cliente_key: c.cliente_key,
-          inicio: c.inicio,
-          fim: c.fim,
-          itens: c.performance_goal_items ?? [],
-        })),
-        res.linhas,
-      );
+  // Metas: só os ciclos do módulo Metas, por identidade (cadastro → código ERP → consolidador).
+  const metaDe = await resolvedorOficial(
+    empresa,
+    baseMetas,
+    ciclos as CicloLido[],
+    res.linhas,
+    clientesNL,
+    clientesPF,
+  );
   const resultado = P.calcularPerformancePeriodo({
     linhas: res.linhas,
     familias: base.familias,

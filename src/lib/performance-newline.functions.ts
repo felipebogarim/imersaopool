@@ -109,13 +109,15 @@ export const fontePerformanceFn = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const db = supabaseAdmin as Db;
     const { nivel } = await acessoAoRepresentante(ctx, db, data.representativeId);
+    // Fonte única: a integração (representante com código Newline ativo).
     const fonte = await db
-      .from("performance_data_source")
-      .select("fonte, upload_newline_id")
+      .from("newline_rep_map")
+      .select("cod_representante")
       .eq("representative_id", data.representativeId)
+      .eq("ativo", true)
       .maybeSingle();
     if (fonte.error) throw new Error(fonte.error.message);
-    const newline = fonte.data?.fonte === "newline";
+    const newline = !!fonte.data;
     let atualizacao: "disponivel" | "bloqueada" | "sem_permissao" = "sem_permissao";
     let motivo: string | null = null;
     if (newline && nivel === "equipe") {

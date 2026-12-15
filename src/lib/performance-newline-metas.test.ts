@@ -373,11 +373,9 @@ describe("BI Metas com fonte Newline", () => {
     expect(b12.realizado["DECOR NEWLINE"]).toBe(10000);
     expect(b12.media["DECOR NEWLINE"]).toBe(1000);
     // A mesma competência não pode ser contada duas vezes.
-    expect(baseMetasDosPeriodos(
-      [d.resultado, d.resultado],
-      { razaoSocial: "ROVA ILUMINACAO LTDA" },
-      20,
-    )).toBeNull();
+    expect(
+      baseMetasDosPeriodos([d.resultado, d.resultado], { razaoSocial: "ROVA ILUMINACAO LTDA" }, 20),
+    ).toBeNull();
     // pendente, fora da carteira e sigilo: sem base
     expect(
       baseMetasDosPeriodos([d.resultado], { razaoSocial: "CLIENTE PENDENTE LTDA" }, 10),

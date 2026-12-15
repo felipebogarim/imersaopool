@@ -33,26 +33,32 @@ export function selecionarMetaAplicavel({
   metaHistorica: number | null;
   ciclos: readonly CicloOficial[];
 }): MetaAplicavel | null {
-  const historica = metaHistorica !== null && Number.isFinite(metaHistorica) && metaHistorica > 0
-    ? { valor: metaHistorica, origem: "planilha" as const }
-    : null;
+  const historica =
+    metaHistorica !== null && Number.isFinite(metaHistorica) && metaHistorica > 0
+      ? { valor: metaHistorica, origem: "planilha" as const }
+      : null;
   if (!idCarteira) return historica;
 
   const mes = mesISO(competencia);
-  const vigentes = ciclos.filter((c) =>
-    c.idCarteiraConfirmado === idCarteira && mesISO(c.inicio) <= mes && mes <= mesISO(c.fim),
+  const vigentes = ciclos.filter(
+    (c) => c.idCarteiraConfirmado === idCarteira && mesISO(c.inicio) <= mes && mes <= mesISO(c.fim),
   );
   if (vigentes.length !== 1) return historica;
 
   const [ciclo] = vigentes;
-  const itens = ciclo.itens.filter((i) =>
-    i.familia === familia
-    && mesISO(ciclo.inicio) <= mesISO(i.vigenteDesde)
-    && mesISO(i.vigenteDesde) <= mes,
-  ).sort((a, b) => b.vigenteDesde.localeCompare(a.vigenteDesde));
+  const itens = ciclo.itens
+    .filter(
+      (i) =>
+        i.familia === familia &&
+        mesISO(ciclo.inicio) <= mesISO(i.vigenteDesde) &&
+        mesISO(i.vigenteDesde) <= mes,
+    )
+    .sort((a, b) => b.vigenteDesde.localeCompare(a.vigenteDesde));
   const [meta, outra] = itens;
-  if (!meta || (outra && mesISO(meta.vigenteDesde) === mesISO(outra.vigenteDesde))) return historica;
+  if (!meta || (outra && mesISO(meta.vigenteDesde) === mesISO(outra.vigenteDesde)))
+    return historica;
   if (meta.origem !== "gestor" && !(meta.origem === "ia" && meta.aceiteFormal)) return historica;
-  if (meta.metaMensal === null || !Number.isFinite(meta.metaMensal) || meta.metaMensal <= 0) return historica;
+  if (meta.metaMensal === null || !Number.isFinite(meta.metaMensal) || meta.metaMensal <= 0)
+    return historica;
   return { valor: meta.metaMensal, origem: "ciclo" };
 }

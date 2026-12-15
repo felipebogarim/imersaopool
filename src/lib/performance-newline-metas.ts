@@ -237,9 +237,12 @@ export function baseMetasDosPeriodos(
   const linhas = resultados.map((r) => linhaDoCliente(r.linhas, alvo)?.linha ?? null);
   if (linhas.some((l) => !l || l.pendente)) return null;
   const familias = [...new Set(resultados.flatMap((r) => r.familias))];
-  const realizado = Object.fromEntries(familias.map((f) => [
-    f, somaNewline(linhas.map((linha) => linha!.familias[f]?.realizado ?? 0)),
-  ]));
+  const realizado = Object.fromEntries(
+    familias.map((f) => [
+      f,
+      somaNewline(linhas.map((linha) => linha!.familias[f]?.realizado ?? 0)),
+    ]),
+  );
   const meses = resultados.flatMap((r) => r.competencias);
   const competencias = new Set(meses);
   if (competencias.size === 0 || competencias.size !== meses.length) return null;
