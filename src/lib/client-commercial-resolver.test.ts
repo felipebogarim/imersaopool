@@ -51,8 +51,8 @@ describe("client-commercial-resolver", () => {
         total_pct: 0.45,
         total_pct_status: "critico",
         familia_pct: {
-          "DECOR NEWLINE": 0.40,
-          "FITAS E FONTES": 1.20,
+          "DECOR NEWLINE": 0.4,
+          "FITAS E FONTES": 1.2,
         },
         metas_status: {
           "DECOR NEWLINE": "critico",
@@ -237,5 +237,57 @@ describe("client-commercial-resolver", () => {
       expect(result.geralPct).toBe(95);
       expect(result.source).toBe("performance_bi");
     }
+  });
+  describe("categoria oficial no caminho Newline", () => {
+    const cadastroRova = (categoria: string | null) => ({
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            single: async () => ({
+              data: {
+                id: "c-rova",
+                razao_social: "ROVA ILUMINACAO LTDA",
+                nome_fantasia: "Rova",
+                categoria,
+                representative_id: "rep-basso",
+                codigo_erp: "5026",
+              },
+            }),
+          }),
+        }),
+      }),
+    });
+    const linhaNl = (categoria: string, categoria_fonte: string) =>
+      (async () => ({
+        dados: { periodo: { rotulo: "nov/26" } },
+        linha: {
+          razao_social: "ROVA ILUMINACAO LTDA",
+          categoria,
+          categoria_fonte,
+          pendente: false,
+          cod_clientes: [5026],
+          total: { atingimento: 1 },
+        },
+        criterio: null,
+        situacao: "vinculado",
+        versao: { id: "nl-periodo" },
+        row: null,
+      })) as never;
+
+    it("ROVA: Black do ERP prevalece sobre Gold do cadastro", async () => {
+      const r = await resolveClientCommercialData("c-rova", {
+        customSupabase: cadastroRova("Gold") as never,
+        newline: linhaNl("Black", "cadastro_erp"),
+      });
+      expect(r.status === "linked" && r.categoria).toBe("Black");
+    });
+
+    it("categoria da planilha nunca vira oficial", async () => {
+      const r = await resolveClientCommercialData("c-rova", {
+        customSupabase: cadastroRova(null) as never,
+        newline: linhaNl("Gold", "planilha"),
+      });
+      expect(r.status === "linked" && r.categoria).toBe(null);
+    });
   });
 });

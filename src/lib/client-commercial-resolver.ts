@@ -187,8 +187,11 @@ export async function resolveClientCommercialData(
         razaoSocial: nl.linha?.razao_social ?? clientInfo.razao_social,
         nomeFantasia: clientInfo.nome_fantasia,
         representativeId: targetRepId,
-        // Categoria oficial do cadastro; a da linha da Performance só preenche cadastro vazio.
-        categoria: clientInfo.categoria ?? nl.linha?.categoria ?? null,
+        // Categoria oficial: ERP do consolidador, depois cadastro PoolFlux. A da planilha nunca vale.
+        categoria:
+          (nl.linha?.categoria_fonte === "cadastro_erp" ? nl.linha.categoria : null) ??
+          clientInfo.categoria ??
+          null,
         geralPct: ating === null ? null : ating * 100,
         periodoLabel: nl.dados.periodo.rotulo,
         familias: (bi?.familias ?? [])
