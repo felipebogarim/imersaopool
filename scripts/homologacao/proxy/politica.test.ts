@@ -281,6 +281,71 @@ describe("política: isolamento da empresa", () => {
   });
 });
 
+describe("política: order por embutido no caminho privilegiado", () => {
+  const tabela = (query: string) =>
+    req({ url: `/rest/v1/clients?select=id&${query}`, cabecalhos: priv });
+  it("tabela: order por recurso fora da lista é recusado (parênteses, ponto e chave)", () => {
+    for (const q of [
+      `order=${encodeURIComponent("companies(nome).asc")}`,
+      `order=${encodeURIComponent("companies.nome.asc")}`,
+      `order=${encodeURIComponent("nome.asc,companies(nome).desc")}`,
+      "companies.order=nome.asc",
+      "clients.companies.order=nome.asc",
+    ])
+      expect(tabela(q), q).toMatchObject({ tipo: "recusar", status: 403 });
+  });
+  it("tabela: order simples e por embutido permitido é encaminhado", () => {
+    for (const q of [
+      "order=nome.asc,created_at.desc.nullslast",
+      `order=${encodeURIComponent("clients(nome).asc")}`,
+      `order=${encodeURIComponent("clients.nome.desc")}`,
+      "clients.order=nome.asc",
+    ])
+      expect(tabela(q), q).toMatchObject({ tipo: "encaminhar", caminho: "privilegiado" });
+    // Alias do select resolve para o recurso permitido; alias desconhecido, não.
+    expect(
+      req({
+        url: `/rest/v1/performance_goal_cycles?select=id,itens:performance_goal_items(id)&order=${encodeURIComponent("itens(criado_em).asc")}`,
+        cabecalhos: priv,
+      }).tipo,
+    ).toBe("encaminhar");
+    expect(tabela(`order=${encodeURIComponent("empresa(nome).asc")}`).tipo).toBe("recusar");
+  });
+  it("tabela: sintaxe de order não reconhecida falha fechada", () => {
+    for (const q of [
+      `order=${encodeURIComponent("dados->>nome.asc")}`,
+      `order=${encodeURIComponent('"nome".asc')}`,
+      "order=",
+    ])
+      expect(tabela(q), q).toMatchObject({ tipo: "recusar", status: 403 });
+  });
+  it("RPC privilegiada: order por recurso fora da lista é recusado; simples/permitido passa", () => {
+    const rpc = (order: string) =>
+      req({
+        metodo: "POST",
+        url: `/rest/v1/rpc/newline_svc_clientes?order=${encodeURIComponent(order)}`,
+        cabecalhos: priv,
+        corpo: corpo({ _company: EMPRESA }),
+      });
+    expect(rpc("companies(nome).asc")).toMatchObject({ tipo: "recusar", status: 403 });
+    expect(rpc("companies.nome.asc")).toMatchObject({ tipo: "recusar", status: 403 });
+    expect(rpc("nome.asc")).toMatchObject({ tipo: "encaminhar", caminho: "privilegiado" });
+    expect(rpc("clients(nome).asc")).toMatchObject({
+      tipo: "encaminhar",
+      caminho: "privilegiado",
+    });
+    // <embutido>.order em RPC já era parâmetro não permitido.
+    expect(
+      req({
+        metodo: "POST",
+        url: "/rest/v1/rpc/newline_svc_clientes?clients.order=nome.asc",
+        cabecalhos: priv,
+        corpo: corpo({ _company: EMPRESA }),
+      }),
+    ).toMatchObject({ tipo: "recusar", status: 403 });
+  });
+});
+
 describe("política: separação navegador × backend", () => {
   it("token técnico é recusado no ouvinte do navegador", () => {
     expect(req({ ouvinte: "navegador", url: "/rest/v1/clients", cabecalhos: priv }).tipo).toBe(

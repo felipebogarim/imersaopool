@@ -69,6 +69,90 @@ function embutidoNaoPermitido(selects) {
   return null;
 }
 
+/** Alias -> recurso dos embutidos de um select (alias:tabela(...)); sem alias, o nome é a tabela. */
+function aliasesEmbutidos(selects) {
+  const aliases = new Map();
+  const re =
+    /(?:^|(?<=[,(]))\s*(?:\.\.\.\s*)?(?:([a-zA-Z_][\w]*)\s*:\s*)?(?:\.\.\.\s*)?([a-zA-Z_][\w]*)(?:![\w]+)*\s*\(/g;
+  for (const select of selects) {
+    let m;
+    while ((m = re.exec(select ?? ""))) if (m[1]) aliases.set(m[1], m[2]);
+  }
+  return aliases;
+}
+
+const recursoPermitido = (nome, aliases) =>
+  TABELAS_PRIVILEGIADAS.has(nome) ||
+  (aliases.has(nome) && TABELAS_PRIVILEGIADAS.has(aliases.get(nome)));
+
+/**
+ * Primeiro recurso fora da lista fechada citado num `order`, ou null.
+ * Sem isto, order=companies(nome).asc (ou companies.nome.asc) fazia o
+ * PostgREST juntar e ordenar por recurso fora da lista no caminho
+ * privilegiado, mesmo com o select conferido. Aceita order simples
+ * (coluna[.asc|desc][.nullsfirst|nullslast]) e por embutido permitido
+ * (recurso(coluna)... ou recurso.coluna..., inclusive pelo alias do select);
+ * qualquer outra sintaxe (JSON, aspas, cast) falha fechada, como no select.
+ * Não injeta <embutido>.company_id=eq.<empresa>: com alias, spread, !inner ou
+ * embutido aninhado a chave do filtro muda e um filtro errado quebra embeds
+ * legítimos ou vira erro do PostgREST; sem teste contra PostgREST real
+ * cobrindo essas formas, o risco supera o ganho (o embutido permitido já é
+ * tabela da lista fechada; o vazamento por ordenação é o que fecha aqui).
+ */
+function ordemNaoPermitida(orders, selects) {
+  const aliases = aliasesEmbutidos(selects);
+  const direcao = "(?:\.(?:asc|desc))?(?:\.(?:nullsfirst|nullslast))?";
+  const embutidoParen = new RegExp(`^([a-z_][a-z0-9_]*)\\([a-z_][a-z0-9_]*\\)${direcao}$`);
+  const simples = new RegExp(`^[a-z_][a-z0-9_]*${direcao}$`);
+  const embutidoPonto = new RegExp(`^([a-z_][a-z0-9_]*)\.[a-z_][a-z0-9_]*${direcao}$`);
+  for (const order of orders) {
+    // Vírgulas dentro de parênteses não separam termos.
+    const termos = [];
+    let atual = "";
+    let profundidade = 0;
+    for (const c of String(order ?? "")) {
+      if (c === "(") profundidade++;
+      if (c === ")") profundidade--;
+      if (c === "," && profundidade === 0) {
+        termos.push(atual);
+        atual = "";
+      } else atual += c;
+    }
+    termos.push(atual);
+    for (const bruto of termos) {
+      const termo = bruto.trim();
+      const paren = embutidoParen.exec(termo);
+      if (paren) {
+        if (!recursoPermitido(paren[1], aliases)) return paren[1];
+        continue;
+      }
+      if (simples.test(termo)) continue;
+      const ponto = embutidoPonto.exec(termo);
+      if (ponto) {
+        if (!recursoPermitido(ponto[1], aliases)) return ponto[1];
+        continue;
+      }
+      return "(sintaxe de order não reconhecida)";
+    }
+  }
+  return null;
+}
+
+/**
+ * Recurso fora da lista citado numa chave <embutido>.order (ordenar as linhas
+ * do embutido), ou null. Cada segmento do caminho precisa estar na lista
+ * fechada (ou ser alias de recurso dela no select).
+ */
+function chaveOrderNaoPermitida(params, selects) {
+  const aliases = aliasesEmbutidos(selects);
+  for (const chave of params.keys()) {
+    if (!chave.endsWith(".order")) continue;
+    for (const segmento of chave.slice(0, -".order".length).split("."))
+      if (!IDENT.test(segmento) || !recursoPermitido(segmento, aliases)) return segmento;
+  }
+  return null;
+}
+
 function valorRpc(v) {
   if (Array.isArray(v)) return `{${v.map((x) => String(x)).join(",")}}`;
   if (v !== null && typeof v === "object") return JSON.stringify(v);
@@ -333,6 +417,10 @@ export function decidir(r, cfg) {
       // mesma lista fechada das tabelas, sem filtro de empresa no embutido.
       const estranho = embutidoNaoPermitido(resultado.getAll("select"));
       if (estranho) return recusar(403, `recurso embutido não permitido: ${estranho}`);
+      // <embutido>.order nem chega aqui (parâmetro fora de PARAMS_RPC_RESULTADO);
+      // o valor de order também cita embutido e passa pela mesma lista fechada.
+      const ordem = ordemNaoPermitida(resultado.getAll("order"), resultado.getAll("select"));
+      if (ordem) return recusar(403, `recurso embutido não permitido em order: ${ordem}`);
     }
     const q = new URLSearchParams();
     for (const [k, val] of Object.entries(args))
@@ -363,6 +451,10 @@ export function decidir(r, cfg) {
     if (!cfg.colunasEmpresa.has(tabela)) return recusar(403, `tabela sem company_id: ${tabela}`);
     const estranho = embutidoNaoPermitido(u.searchParams.getAll("select"));
     if (estranho) return recusar(403, `recurso embutido não permitido: ${estranho}`);
+    const ordem =
+      ordemNaoPermitida(u.searchParams.getAll("order"), u.searchParams.getAll("select")) ??
+      chaveOrderNaoPermitida(u.searchParams, u.searchParams.getAll("select"));
+    if (ordem) return recusar(403, `recurso embutido não permitido em order: ${ordem}`);
   }
   const q = new URLSearchParams(u.search);
   if (caminho === "privilegiado") q.append("company_id", `eq.${cfg.empresa}`);
