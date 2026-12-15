@@ -89,7 +89,7 @@ describe("importação das metas das planilhas para o módulo Metas", () => {
       clientesPF: pf.filter((c) => c.id !== "c101"),
       consolidadorDe,
       ciclosExistentes: [
-        { client_id: "c200", cliente_key: "X", inicio: "2026-03-01", fim: "2026-08-01" },
+        { client_id: "c200", cliente_key: "X", inicio: "2026-01-01", fim: "2026-06-01" },
       ],
     });
     expect(p.importar).toEqual([]);
@@ -118,5 +118,98 @@ describe("importação das metas das planilhas para o módulo Metas", () => {
       truncado: true,
     });
     expect(p.importar[0].itens[0].meta_mensal).toBe(107.69);
+  });
+
+  describe("metas existentes por competência", () => {
+    const row = {
+      razao_social: "B",
+      categoria: null,
+      ordem: 1,
+      metas: { Perfil: 10000, "Pro Led": 5000 },
+    };
+    const julDez = {
+      client_id: "c200",
+      cliente_key: "OUTRO NOME",
+      inicio: "2026-07-01",
+      fim: "2026-12-01",
+      itens: [
+        { familia: "PERFIL", vigente_desde: "2026-07-01", meta_mensal: 800 },
+        { familia: "PERFIL", vigente_desde: "2026-09-01", meta_mensal: 1000 },
+        { familia: "DECOR STUDIO", vigente_desde: "2026-07-01", meta_mensal: 300 },
+      ],
+    };
+    const planejar = (ciclos: Parameters<typeof planejarImportacao>[0]["ciclosExistentes"]) =>
+      planejarImportacao({
+        base: base([row], "2026-01-01", "2026-10-01"),
+        modalidade: "realizado",
+        linhas: [linha("B", 1, "confirmada", [200])],
+        clientesPF: pf,
+        consolidadorDe,
+        ciclosExistentes: ciclos,
+      });
+
+    it("importa só jan–jun; jul–out ficam com o ciclo existente e as diferenças vão para decisão", () => {
+      const p = planejar([julDez]);
+      expect(p.pendentes).toEqual([]);
+      expect(p.importar.map((c) => [c.inicio, c.fim])).toEqual([["2026-01-01", "2026-06-01"]]);
+      expect(p.importar[0].itens).toEqual([
+        { familia: "PERFIL", meta_mensal: 1000 },
+        { familia: "PRO LED", meta_mensal: 500 },
+      ]);
+      const jul = p.divergencias
+        .filter((d) => d.competencia === "2026-07-01")
+        .map((d) => [d.familia, d.planilha, d.existente])
+        .sort();
+      expect(jul).toEqual(
+        [
+          ["DECOR STUDIO", null, 300],
+          ["PERFIL", 1000, 800],
+          ["PRO LED", 500, null],
+        ].sort(),
+      );
+      // a partir de setembro a versão vigente de PERFIL é 1000 = planilha: sem diferença
+      expect(
+        p.divergencias.some((d) => d.competencia === "2026-09-01" && d.familia === "PERFIL"),
+      ).toBe(false);
+      expect(new Set(p.divergencias.map((d) => d.competencia))).toEqual(
+        new Set(["2026-07-01", "2026-08-01", "2026-09-01", "2026-10-01"]),
+      );
+    });
+
+    it("meses livres não contíguos ou em semestres diferentes viram ciclos separados", () => {
+      const p = planejar([
+        { client_id: "c200", cliente_key: "B", inicio: "2026-03-01", fim: "2026-04-01", itens: [] },
+      ]);
+      expect(p.importar.map((c) => [c.inicio, c.fim])).toEqual([
+        ["2026-01-01", "2026-02-01"],
+        ["2026-05-01", "2026-06-01"],
+        ["2026-07-01", "2026-10-01"],
+      ]);
+    });
+
+    it("período todo coberto: nada é importado e a linha fica pendente", () => {
+      const p = planejar([
+        { ...julDez, inicio: "2026-01-01", fim: "2026-06-01", itens: [] },
+        julDez,
+      ]);
+      expect(p.importar).toEqual([]);
+      expect(p.pendentes[0].motivo).toMatch(/todos os meses/);
+    });
+
+    it("duas linhas com o mesmo nome para o mesmo cadastro continuam pendentes", () => {
+      const p = planejarImportacao({
+        base: base([
+          { razao_social: "JM", categoria: null, ordem: 1, metas: { Perfil: 600 } },
+          { razao_social: "JM", categoria: null, ordem: 2, metas: { Perfil: 300 } },
+        ]),
+        modalidade: "realizado",
+        linhas: [linha("JM", 1, "confirmada", [200]), linha("JM", 2, "confirmada", [200])],
+        clientesPF: pf,
+        consolidadorDe,
+        ciclosExistentes: [],
+      });
+      expect(p.importar).toEqual([]);
+      expect(p.pendentes).toHaveLength(2);
+    });
   });
 });

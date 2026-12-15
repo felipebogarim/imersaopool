@@ -62,8 +62,9 @@ export function ImportarMetasNewline() {
         <p className="text-muted-foreground">
           A Performance passou a usar só a integração (realizado) e o módulo Metas (metas). Esta
           importação, feita uma única vez, cria ciclos no módulo Metas com as metas das
-          planilhas-base, apenas para clientes identificados pelo código ERP. Ciclos já existentes
-          prevalecem. As metas importadas ficam revisáveis pelo gestor.
+          planilhas-base, apenas para clientes identificados pelo código ERP. Só os meses sem ciclo
+          recebem metas; meses que já têm ciclo prevalecem e as diferenças aparecem para decisão. As
+          metas importadas ficam revisáveis pelo gestor.
         </p>
         <div className="flex gap-2">
           <Button variant="outline" onClick={gerar} disabled={carregando}>
@@ -89,19 +90,58 @@ export function ImportarMetasNewline() {
               <span className="ml-auto text-xs">
                 {p.plano.importar.length} a importar · {p.plano.pendentes.length} pendente(s) ·{" "}
                 {p.plano.semMeta} sem meta
+                {p.plano.divergencias.length > 0 &&
+                  ` · ${p.plano.divergencias.length} diferença(s) com metas existentes`}
               </span>
             </div>
             {p.plano.importar.length > 0 && (
               <details>
                 <summary className="cursor-pointer text-xs">Ciclos a importar</summary>
                 <ul className="mt-1 space-y-0.5 text-xs">
-                  {p.plano.importar.map((c) => (
-                    <li key={c.client_id}>
-                      {c.razao_social}:{" "}
+                  {p.plano.importar.map((c, i) => (
+                    <li key={`${c.client_id}-${c.inicio}-${i}`}>
+                      {c.razao_social} ({mes(c.inicio)} a {mes(c.fim)}):{" "}
                       {c.itens.map((i) => `${i.familia} ${brl(i.meta_mensal)}/mês`).join(" · ")}
                     </li>
                   ))}
                 </ul>
+              </details>
+            )}
+            {p.plano.divergencias.length > 0 && (
+              <details>
+                <summary className="cursor-pointer text-xs text-sky-700">
+                  Diferenças com metas já existentes (não alteradas; para decisão)
+                </summary>
+                <table className="mt-1 w-full text-xs">
+                  <thead className="text-muted-foreground">
+                    <tr className="text-left">
+                      <th className="py-0.5 pr-2 font-normal">Cliente</th>
+                      <th className="pr-2 font-normal">Mês</th>
+                      <th className="pr-2 font-normal">Família</th>
+                      <th className="pr-2 text-right font-normal">Planilha</th>
+                      <th className="pr-2 text-right font-normal">Meta existente</th>
+                      <th className="text-right font-normal">Diferença</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {p.plano.divergencias.map((d, i) => (
+                      <tr key={i} className="border-t">
+                        <td className="py-0.5 pr-2">{d.razao_social}</td>
+                        <td className="pr-2">{mes(d.competencia)}</td>
+                        <td className="pr-2">{d.familia}</td>
+                        <td className="pr-2 text-right">
+                          {d.planilha === null ? "—" : brl(d.planilha)}
+                        </td>
+                        <td className="pr-2 text-right">
+                          {d.existente === null ? "—" : brl(d.existente)}
+                        </td>
+                        <td className="text-right">
+                          {brl((d.planilha ?? 0) - (d.existente ?? 0))}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </details>
             )}
             {p.plano.pendentes.length > 0 && (

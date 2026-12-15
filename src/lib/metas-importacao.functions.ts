@@ -84,6 +84,7 @@ async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
         periodo: null,
         importar: [],
         pendentes: [{ razao_social: "(representante)", motivo }],
+        divergencias: [],
         semMeta: 0,
       },
     });
@@ -100,11 +101,16 @@ async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
       _representative_id: repId,
       _cod_representante: cod,
     })) ?? []) as { id: string; codigo_erp: string | null; categoria?: string | null }[];
+    // Metas existentes por competência: ciclos do representante com os itens de cada um.
     const ciclos = await db
       .from("performance_goal_cycles")
-      .select("client_id, cliente_key, inicio, fim")
+      .select(
+        "client_id, cliente_key, inicio, fim, itens:performance_goal_items(familia, vigente_desde, meta_mensal)",
+      )
       .eq("company_id", empresa)
-      .eq("representative_id", repId);
+      .eq("representative_id", repId)
+      .order("inicio")
+      .limit(5000);
     if (ciclos.error) throw new Error(ciclos.error.message);
     const modalidade = modalidadeDaBase(base);
     const res = montarPerformanceNewline({

@@ -5,7 +5,9 @@
 //     identificado pelo código ERP (preferência ao código do consolidador); nunca por nome;
 //   - ciclo no período da planilha (máximo de 12 meses: os últimos 12), meta mensal = meta do
 //     período ÷ meses (planilha de média: o valor já é mensal);
-//   - cadastro que já tem ciclo sobreposto ao período não é tocado (o ciclo existente prevalece);
+//   - metas existentes são respeitadas por competência: só os meses do período sem ciclo do cadastro
+//     recebem ciclo novo (um por trecho contínuo, sem cruzar semestre); nos meses já cobertos o ciclo
+//     existente prevalece e a diferença entre a planilha e a meta vigente vai para decisão;
 //   - itens gravados como do gestor, com comentário de origem, revisáveis no módulo Metas.
 import { NEWLINE_FAMILIAS, familiaDoUpload, type NewlineFamilia } from "./newline-fat";
 import {
@@ -14,7 +16,7 @@ import {
   type LinhaNewline,
   type Modalidade,
 } from "./newline-performance";
-import { competenciasDoPeriodo, mesISO } from "./performance-newline-periodo";
+import { competenciasDoPeriodo, mesISO, somarMeses } from "./performance-newline-periodo";
 
 export const MAX_MESES_CICLO = 12;
 
@@ -23,6 +25,17 @@ export interface CicloExistente {
   cliente_key: string;
   inicio: string;
   fim: string;
+  /** Itens do ciclo (versões por vigente_desde), para comparar com a planilha. */
+  itens?: readonly { familia: string; vigente_desde: string; meta_mensal: number | null }[];
+}
+
+/** Mês já coberto por ciclo existente em que a planilha diverge da meta vigente. */
+export interface DivergenciaMeta {
+  razao_social: string;
+  competencia: string;
+  familia: NewlineFamilia;
+  planilha: number | null;
+  existente: number | null;
 }
 
 export interface CicloAImportar {
@@ -44,6 +57,7 @@ export interface PlanoImportacao {
   periodo: { inicio: string; fim: string; meses: number; truncado: boolean } | null;
   importar: CicloAImportar[];
   pendentes: PendenciaImportacao[];
+  divergencias: DivergenciaMeta[];
   semMeta: number;
 }
 
@@ -71,6 +85,7 @@ export function planejarImportacao(args: {
       periodo: null,
       importar: [],
       pendentes: [{ razao_social: "(planilha)", motivo: "planilha-base sem período" }],
+      divergencias: [],
       semMeta: 0,
     };
   const todos = competenciasDoPeriodo(base.periodo_inicio, base.periodo_fim);
@@ -92,11 +107,12 @@ export function planejarImportacao(args: {
     if (k) porCodigo.set(k, [...(porCodigo.get(k) ?? []), c]);
   }
   const linhaDe = new Map(args.linhas.map((l) => [`${l.ordem}|${l.razao_social}`, l]));
-  const sobrepoe = (c: CicloExistente) =>
-    mesISO(c.inicio) <= periodo.fim && periodo.inicio <= mesISO(c.fim);
+  const cobre = (c: CicloExistente, mes: string) => mesISO(c.inicio) <= mes && mes <= mesISO(c.fim);
 
   const importar: CicloAImportar[] = [];
   const pendentes: PendenciaImportacao[] = [];
+  const divergencias: DivergenciaMeta[] = [];
+  const linhaDoCiclo = new Map<CicloAImportar, number>();
   let semMeta = 0;
   for (const row of [...base.rows].sort((a, b) => a.ordem - b.ordem)) {
     const pend = (motivo: string) => pendentes.push({ razao_social: row.razao_social, motivo });
@@ -143,34 +159,88 @@ export function planejarImportacao(args: {
       continue;
     }
     const chave = row.razao_social.trim().toUpperCase();
-    if (
-      args.ciclosExistentes.some(
-        (c) => (c.client_id === cliente.id || c.cliente_key === chave) && sobrepoe(c),
-      )
-    ) {
-      pend("já possui ciclo de metas no período (o ciclo existente prevalece)");
+    const doCliente = args.ciclosExistentes.filter(
+      (c) => c.client_id === cliente.id || c.cliente_key === chave,
+    );
+    const livres: string[] = [];
+    for (const mes of usados) {
+      const cobrindo = doCliente.filter((c) => cobre(c, mes));
+      if (!cobrindo.length) {
+        livres.push(mes);
+        continue;
+      }
+      const planilha = new Map(itens.map((i) => [i.familia, i.meta_mensal]));
+      const existente = new Map<NewlineFamilia, number | null>();
+      // Ciclos sobrepostos no mesmo mês: nenhuma meta é tomada como vigente.
+      if (cobrindo.length === 1)
+        for (const f of NEWLINE_FAMILIAS) {
+          const v = (cobrindo[0].itens ?? [])
+            .filter((i) => i.familia === f && mesISO(i.vigente_desde) <= mes)
+            .sort((a, b) => b.vigente_desde.localeCompare(a.vigente_desde))[0];
+          if (v) existente.set(f, v.meta_mensal);
+        }
+      for (const f of NEWLINE_FAMILIAS) {
+        const p = planilha.get(f) ?? null;
+        const e = existente.get(f) ?? null;
+        if (p === null && !e) continue;
+        if (p !== null && e !== null && Math.abs(p - e) < 0.005) continue;
+        divergencias.push({
+          razao_social: row.razao_social.trim(),
+          competencia: mes,
+          familia: f,
+          planilha: p,
+          existente: e,
+        });
+      }
+    }
+    if (!livres.length) {
+      pend("todos os meses do período já têm ciclo de metas (o ciclo existente prevalece)");
       continue;
     }
-    importar.push({
-      razao_social: row.razao_social.trim(),
-      cliente_key: chave,
-      client_id: cliente.id,
-      categoria: cliente.categoria ?? null,
-      inicio: periodo.inicio,
-      fim: periodo.fim,
-      itens,
-    });
+    // Um ciclo por trecho contínuo de meses livres, sem cruzar o semestre (ciclos do Metas são
+    // semestrais).
+    let trecho: string[] = [];
+    const fechar = () => {
+      if (!trecho.length) return;
+      const ciclo: CicloAImportar = {
+        razao_social: row.razao_social.trim(),
+        cliente_key: chave,
+        client_id: cliente.id,
+        categoria: cliente.categoria ?? null,
+        inicio: trecho[0],
+        fim: trecho[trecho.length - 1],
+        itens,
+      };
+      importar.push(ciclo);
+      linhaDoCiclo.set(ciclo, row.ordem);
+      trecho = [];
+    };
+    const semestre = (m: string) => `${m.slice(0, 4)}-${Number(m.slice(5, 7)) <= 6 ? 1 : 2}`;
+    for (const mes of livres) {
+      const ant = trecho[trecho.length - 1];
+      if (ant && (somarMeses(ant, 1) !== mes || semestre(ant) !== semestre(mes))) fechar();
+      trecho.push(mes);
+    }
+    fechar();
   }
   // Dois registros da planilha para o mesmo cadastro: nenhum é importado (decisão do gestor).
-  const contagem = new Map<string, number>();
-  for (const c of importar) contagem.set(c.client_id, (contagem.get(c.client_id) ?? 0) + 1);
+  const linhasDoCadastro = new Map<string, Set<number>>();
+  for (const c of importar)
+    linhasDoCadastro.set(
+      c.client_id,
+      (linhasDoCadastro.get(c.client_id) ?? new Set()).add(linhaDoCiclo.get(c)!),
+    );
+  const avisados = new Set<number>();
   const finais = importar.filter((c) => {
-    if ((contagem.get(c.client_id) ?? 0) === 1) return true;
+    if ((linhasDoCadastro.get(c.client_id)?.size ?? 0) === 1) return true;
+    const ordem = linhaDoCiclo.get(c)!;
+    if (avisados.has(ordem)) return false;
+    avisados.add(ordem);
     pendentes.push({
       razao_social: c.razao_social,
       motivo: "mais de uma linha da planilha para o mesmo cadastro",
     });
     return false;
   });
-  return { periodo, importar: finais, pendentes, semMeta };
+  return { periodo, importar: finais, pendentes, divergencias, semMeta };
 }
