@@ -79,6 +79,9 @@ export function PerformanceNewlinePainel({
   }, [qc, q.dataUpdatedAt]);
   const d = q.data ?? null;
   const exibindoConsultaAnterior = !!d && (q.isError || q.isPlaceholderData);
+  // Troca de período: o resultado do período anterior não é exibido como se fosse do novo (o farol
+  // de outro mês piscava na tela antes do aviso de bloqueio).
+  const outroPeriodo = q.isPlaceholderData;
   const r = d?.resultado;
   const saldo = r ? saldoDaMeta(r.totais.total.meta, r.totais.total.realizado_com_meta) : null;
   const sigiloso = !equipe || !!(r as { sigiloso?: boolean } | undefined)?.sigiloso;
@@ -225,7 +228,7 @@ export function PerformanceNewlinePainel({
           </span>
         </div>
       )}
-      {exibindoConsultaAnterior && d && (
+      {exibindoConsultaAnterior && d && !outroPeriodo && (
         <p role="status" className="rounded-lg border px-4 py-3 text-sm">
           Última consulta conciliada exibida · Newline · {d.periodo.rotulo} · dados atualizados em{" "}
           {dataHora(d.ultimaAtualizacao)}.
@@ -239,13 +242,13 @@ export function PerformanceNewlinePainel({
         </div>
       )}
 
-      {!d && q.isLoading && (
+      {((!d && q.isLoading) || (outroPeriodo && q.isFetching)) && (
         <div className="surface rounded-xl p-10 flex items-center justify-center text-muted-foreground gap-2">
           <Loader2 className="h-4 w-4 animate-spin" /> Calculando a Performance do período…
         </div>
       )}
 
-      {d && r && (
+      {d && r && !outroPeriodo && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
             {!sigiloso && (
