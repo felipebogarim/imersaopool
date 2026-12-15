@@ -242,6 +242,42 @@ describe("política: isolamento da empresa", () => {
       "performance_goal_items",
       "clients",
     ]);
+    expect(embutidos("id,...companies(*),clients(...profiles(*))")).toEqual([
+      "companies",
+      "clients",
+      "profiles",
+    ]);
+  });
+  it("caminho privilegiado: embutido via spread fora da lista é recusado", () => {
+    expect(req({ url: "/rest/v1/clients?select=...companies(*)", cabecalhos: priv }).tipo).toBe(
+      "recusar",
+    );
+    expect(req({ url: "/rest/v1/clients?select=id,companies(*)", cabecalhos: priv }).tipo).toBe(
+      "recusar",
+    );
+    expect(
+      req({ url: "/rest/v1/clients?select=id,empresa:companies!fk(*)", cabecalhos: priv }).tipo,
+    ).toBe("recusar");
+    // Spread de recurso da lista fechada continua permitido.
+    expect(
+      req({
+        url: "/rest/v1/performance_goal_cycles?select=id,...performance_goal_items(id)",
+        cabecalhos: priv,
+      }).tipo,
+    ).toBe("encaminhar");
+  });
+  it("RPC privilegiada: select com embutido fora da lista é recusado", () => {
+    const rpc = (select: string) =>
+      req({
+        metodo: "POST",
+        url: `/rest/v1/rpc/newline_svc_clientes?select=${encodeURIComponent(select)}`,
+        cabecalhos: priv,
+        corpo: corpo({ _company: EMPRESA }),
+      }).tipo;
+    expect(rpc("*,companies(*)")).toBe("recusar");
+    expect(rpc("*,...companies(*)")).toBe("recusar");
+    expect(rpc("id,nome")).toBe("encaminhar");
+    expect(rpc("id,performance_goal_items(id)")).toBe("encaminhar");
   });
 });
 
