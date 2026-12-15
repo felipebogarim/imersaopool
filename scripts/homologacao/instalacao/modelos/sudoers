@@ -1,0 +1,3 @@
+# Autonomia dos agentes na homologação: só implantar um commit já publicado e reiniciar a app.
+poolflux ALL=(root) NOPASSWD: /opt/imersao-homolog/bin/atualizar-app
+poolflux ALL=(root) NOPASSWD: /usr/bin/systemctl restart imersao-homolog-app.service

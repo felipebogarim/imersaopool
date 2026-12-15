@@ -1,0 +1,334 @@
+// Política do proxy da homologação (decisões puras, dados fictícios).
+import { describe, expect, it } from "vitest";
+import { decidir, embutidos } from "./politica.mjs";
+import {
+  EMPRESA,
+  OUTRA,
+  REP_OK,
+  REP_OUTRA,
+  UPLOAD_OK,
+  SEGREDO,
+  TOKEN,
+  PUBLICA,
+  USUARIO,
+  SUB,
+  b64,
+  jwt,
+  JWT_OK,
+} from "./ficticios";
+
+const cfgBase = {
+  empresa: EMPRESA,
+  chavePublica: PUBLICA,
+  tokenBackend: TOKEN,
+  usuariosPermitidos: new Set([USUARIO]),
+  colunasEmpresa: new Set([
+    "representatives",
+    "clients",
+    "performance_goal_cycles",
+    "performance_goal_items",
+    "rep_performance_rows",
+    "rep_performance_uploads",
+    "newline_rep_map",
+    "profiles_empresa",
+  ]),
+  origensPermitidas: new Set(["http://localhost:8095"]),
+};
+const priv = { apikey: TOKEN, authorization: `Bearer ${TOKEN}` };
+const usr = { apikey: PUBLICA, authorization: `Bearer ${JWT_OK}` };
+const req = (
+  o: Partial<{
+    ouvinte: string;
+    metodo: string;
+    url: string;
+    cabecalhos: Record<string, string>;
+    corpo: Buffer | null;
+    remoto: string;
+  }>,
+) =>
+  decidir(
+    {
+      ouvinte: "backend",
+      metodo: "GET",
+      url: "/",
+      cabecalhos: {},
+      corpo: null,
+      remoto: "127.0.0.1",
+      ...o,
+    },
+    cfgBase,
+  );
+const corpo = (o: object) => Buffer.from(JSON.stringify(o));
+
+describe("política: gravações bloqueadas", () => {
+  for (const metodo of ["POST", "PATCH", "PUT", "DELETE"]) {
+    it(`${metodo} em tabela é recusado nos dois caminhos`, () => {
+      expect(
+        req({ metodo, url: "/rest/v1/clients", cabecalhos: priv, corpo: corpo({}) }),
+      ).toMatchObject({ tipo: "recusar", status: 403 });
+      expect(
+        req({
+          ouvinte: "navegador",
+          metodo,
+          url: "/rest/v1/clients",
+          cabecalhos: usr,
+          corpo: corpo({}),
+        }),
+      ).toMatchObject({ tipo: "recusar", status: 403 });
+    });
+  }
+  it("funções de gravação e administrativas ficam fora da lista", () => {
+    for (const fn of [
+      "save_performance_goals",
+      "registrar_decisao_categoria",
+      "newline_solicitar_atualizacao",
+      "newline_svc_create_run",
+      "newline_svc_ingest_itens",
+      "newline_svc_apply_month_rep",
+      "log_security_event",
+      "admin_list_users",
+      "exec_sql_readonly",
+    ]) {
+      expect(
+        req({ metodo: "POST", url: `/rest/v1/rpc/${fn}`, cabecalhos: priv, corpo: corpo({}) }).tipo,
+      ).toBe("recusar");
+      expect(
+        req({
+          ouvinte: "navegador",
+          metodo: "POST",
+          url: `/rest/v1/rpc/${fn}`,
+          cabecalhos: usr,
+          corpo: corpo({}),
+        }).tipo,
+      ).toBe("recusar");
+    }
+  });
+  it("função liberada vira GET (transação somente leitura no PostgREST)", () => {
+    const d = req({
+      metodo: "POST",
+      url: "/rest/v1/rpc/newline_svc_clientes",
+      cabecalhos: priv,
+      corpo: corpo({ _company: EMPRESA }),
+    });
+    expect(d).toMatchObject({ tipo: "encaminhar", metodo: "GET", caminho: "privilegiado" });
+    expect((d as { url: string }).url).toBe(
+      `/rest/v1/rpc/newline_svc_clientes?_company=${EMPRESA}`,
+    );
+  });
+  it("auth administrativa, cadastro, troca de senha e Edge Functions são recusados", () => {
+    expect(
+      req({ ouvinte: "navegador", metodo: "GET", url: "/auth/v1/admin/users", cabecalhos: usr })
+        .tipo,
+    ).toBe("recusar");
+    expect(
+      req({
+        ouvinte: "navegador",
+        metodo: "POST",
+        url: "/auth/v1/signup",
+        cabecalhos: { apikey: PUBLICA },
+      }).tipo,
+    ).toBe("recusar");
+    expect(
+      req({ ouvinte: "navegador", metodo: "PUT", url: "/auth/v1/user", cabecalhos: usr }).tipo,
+    ).toBe("recusar");
+    expect(
+      req({ ouvinte: "navegador", metodo: "POST", url: "/auth/v1/factors", cabecalhos: usr }).tipo,
+    ).toBe("recusar");
+    expect(req({ metodo: "POST", url: "/functions/v1/qualquer", cabecalhos: priv }).tipo).toBe(
+      "recusar",
+    );
+    expect(req({ metodo: "GET", url: "/auth/v1/admin/users", cabecalhos: priv }).tipo).toBe(
+      "recusar",
+    );
+    expect(
+      req({
+        ouvinte: "navegador",
+        metodo: "POST",
+        url: "/storage/v1/object/arquivos/x.pdf",
+        cabecalhos: usr,
+      }).tipo,
+    ).toBe("recusar");
+    expect(
+      req({ ouvinte: "navegador", metodo: "GET", url: "/realtime/v1/websocket", cabecalhos: usr })
+        .tipo,
+    ).toBe("recusar");
+    expect(
+      req({ ouvinte: "navegador", metodo: "POST", url: "/graphql/v1", cabecalhos: usr }).tipo,
+    ).toBe("recusar");
+  });
+  it("Prefer só mantém contagem; schema diferente de public é recusado", () => {
+    const d = req({
+      url: "/rest/v1/clients?select=id",
+      cabecalhos: { ...priv, prefer: "count=exact, tx=commit, return=representation" },
+    });
+    expect((d as { cabecalhos: Record<string, string> }).cabecalhos.prefer).toBe("count=exact");
+    expect(
+      req({ url: "/rest/v1/clients", cabecalhos: { ...priv, "accept-profile": "newline_private" } })
+        .tipo,
+    ).toBe("recusar");
+  });
+});
+
+describe("política: isolamento da empresa", () => {
+  it("injeta o filtro da empresa no caminho privilegiado", () => {
+    const d = req({
+      url: `/rest/v1/clients?select=id&company_id=eq.${OUTRA}`,
+      cabecalhos: priv,
+    }) as { url: string };
+    const q = new URL(d.url, "http://x").searchParams.getAll("company_id");
+    expect(q).toEqual([`eq.${OUTRA}`, `eq.${EMPRESA}`]); // AND: a outra empresa nunca volta
+    const u = req({
+      ouvinte: "navegador",
+      url: "/rest/v1/profiles_empresa?select=*",
+      cabecalhos: usr,
+    }) as { url: string };
+    // caminho do usuário: só RLS (sem filtro injetado, para não esconder linhas globais)
+    expect(u.url).not.toContain("company_id");
+  });
+  it("caminho privilegiado: tabela fora da lista, sem company_id ou embutido estranho é recusado", () => {
+    expect(req({ url: "/rest/v1/user_roles?select=*", cabecalhos: priv }).tipo).toBe("recusar");
+    expect(req({ url: "/rest/v1/newline_config?select=*", cabecalhos: priv }).tipo).toBe("recusar"); // sem company_id na introspecção
+    expect(req({ url: "/rest/v1/clients?select=id,profiles(*)", cabecalhos: priv }).tipo).toBe(
+      "recusar",
+    );
+    expect(
+      req({
+        url: "/rest/v1/performance_goal_cycles?select=id,itens:performance_goal_items!fk(id)",
+        cabecalhos: priv,
+      }).tipo,
+    ).toBe("encaminhar");
+  });
+  it("argumentos de outra empresa são recusados antes de chegar ao banco", () => {
+    expect(
+      req({
+        metodo: "POST",
+        url: "/rest/v1/rpc/newline_svc_clientes",
+        cabecalhos: priv,
+        corpo: corpo({ _company: OUTRA }),
+      }),
+    ).toMatchObject({ tipo: "recusar", status: 403 });
+    expect(
+      req({
+        metodo: "POST",
+        url: "/rest/v1/rpc/newline_svc_totais",
+        cabecalhos: priv,
+        corpo: corpo({ _company: EMPRESA, _inicio: "2026-11-01", _fim: "2026-11-30", _extra: 1 }),
+      }).tipo,
+    ).toBe("recusar");
+    expect(
+      req({
+        ouvinte: "navegador",
+        metodo: "POST",
+        url: "/rest/v1/rpc/has_role",
+        cabecalhos: usr,
+        corpo: corpo({ _user_id: REP_OUTRA, _role: "admin" }),
+      }).tipo,
+    ).toBe("recusar");
+  });
+  it("identificadores viram verificações de escopo feitas pelo proxy", () => {
+    const d = req({
+      metodo: "POST",
+      url: "/rest/v1/rpc/newline_svc_clientes_pf",
+      cabecalhos: priv,
+      corpo: corpo({ _representative_id: REP_OK, _cod_representante: 4939 }),
+    }) as { verificacoes: unknown[] };
+    expect(d.verificacoes).toEqual([
+      { escopo: "representante", valores: [REP_OK] },
+      { escopo: "cod_rep", valores: [4939] },
+    ]);
+  });
+  it("embutidos do select são reconhecidos", () => {
+    expect(embutidos("id,nome,itens:performance_goal_items!fk(id,x),clients(id)")).toEqual([
+      "performance_goal_items",
+      "clients",
+    ]);
+  });
+});
+
+describe("política: separação navegador × backend", () => {
+  it("token técnico é recusado no ouvinte do navegador", () => {
+    expect(req({ ouvinte: "navegador", url: "/rest/v1/clients", cabecalhos: priv }).tipo).toBe(
+      "recusar",
+    );
+    expect(
+      req({
+        ouvinte: "navegador",
+        url: "/rest/v1/clients",
+        cabecalhos: { apikey: PUBLICA, authorization: `Bearer ${TOKEN}` },
+      }).tipo,
+    ).toBe("recusar");
+  });
+  it("sem o token técnico o backend só atende como usuário (nunca privilegiado)", () => {
+    const d = req({ url: "/rest/v1/clients", cabecalhos: usr });
+    expect(d).toMatchObject({ tipo: "encaminhar", caminho: "usuario" });
+    expect(
+      req({
+        url: "/rest/v1/clients",
+        cabecalhos: { apikey: TOKEN, authorization: `Bearer ${JWT_OK}` },
+      }).tipo,
+    ).toBe("recusar");
+  });
+  it("JWT de service_role, usuário fora da lista e acesso anônimo são recusados", () => {
+    expect(
+      req({
+        ouvinte: "navegador",
+        url: "/rest/v1/clients",
+        cabecalhos: { apikey: PUBLICA, authorization: `Bearer ${jwt({ role: "service_role" })}` },
+      }).tipo,
+    ).toBe("recusar");
+    expect(
+      req({
+        ouvinte: "navegador",
+        url: "/rest/v1/clients",
+        cabecalhos: {
+          apikey: PUBLICA,
+          authorization: `Bearer ${jwt({ role: "authenticated", email: "outro@x.test", sub: SUB })}`,
+        },
+      }).tipo,
+    ).toBe("recusar");
+    expect(
+      req({ ouvinte: "navegador", url: "/rest/v1/clients", cabecalhos: { apikey: PUBLICA } }),
+    ).toMatchObject({ tipo: "recusar", status: 401 });
+    expect(
+      req({
+        ouvinte: "navegador",
+        metodo: "POST",
+        url: "/auth/v1/token?grant_type=password",
+        cabecalhos: { apikey: PUBLICA },
+        corpo: corpo({ email: "outro@x.test", password: "x" }),
+      }).tipo,
+    ).toBe("recusar");
+    expect(
+      req({
+        ouvinte: "navegador",
+        metodo: "POST",
+        url: "/auth/v1/token?grant_type=password",
+        cabecalhos: { apikey: PUBLICA },
+        corpo: corpo({ email: USUARIO, password: "x" }),
+      }).tipo,
+    ).toBe("encaminhar");
+  });
+  it("origem do navegador fora da lista é recusada; sessão técnica só local", () => {
+    expect(
+      req({
+        ouvinte: "navegador",
+        url: "/rest/v1/clients",
+        cabecalhos: { ...usr, origin: "https://evil.test" },
+      }).tipo,
+    ).toBe("recusar");
+    expect(
+      req({
+        ouvinte: "navegador",
+        metodo: "OPTIONS",
+        url: "/rest/v1/clients",
+        cabecalhos: { origin: "http://localhost:8095" },
+      }).tipo,
+    ).toBe("preflight");
+    expect(req({ ouvinte: "navegador", url: "/__homolog/sessao", remoto: "10.0.0.5" }).tipo).toBe(
+      "recusar",
+    );
+    expect(req({ ouvinte: "backend", url: "/__homolog/sessao", cabecalhos: {} }).tipo).toBe(
+      "recusar",
+    );
+  });
+});

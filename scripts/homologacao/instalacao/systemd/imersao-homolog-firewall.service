@@ -1,0 +1,12 @@
+[Unit]
+Description=Imersão homologação - porta do backend do proxy só para o usuário da app
+Before=imersao-homolog-proxy.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /opt/imersao-homolog/firewall.nft
+ExecStop=/usr/sbin/nft delete table inet imersao_homolog
+
+[Install]
+WantedBy=multi-user.target
