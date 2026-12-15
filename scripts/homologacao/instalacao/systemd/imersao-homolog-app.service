@@ -1,0 +1,44 @@
+[Unit]
+Description=Imersão homologação - app (sem credencial real, sem acesso externo)
+After=imersao-homolog-proxy.service
+Requires=imersao-homolog-proxy.service
+
+[Service]
+User=imersao-app
+Group=imersao-app
+WorkingDirectory=/srv/imersao-homolog/atual
+EnvironmentFile=/etc/imersao-homolog/app.env
+Environment=PATH=/opt/imersao-homolog/node/bin:/usr/bin:/bin
+Environment=HOME=/srv/imersao-homolog/home
+ExecStart=/opt/imersao-homolog/node/bin/node node_modules/vite/bin/vite.js dev --host 127.0.0.1 --port ${PORTA_APP} --strictPort
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:/var/log/imersao-homolog/app.log
+StandardError=append:/var/log/imersao-homolog/app.log
+# Só localhost: a app não alcança o Supabase nem a internet; tudo passa pelo proxy.
+IPAddressDeny=any
+IPAddressAllow=localhost
+ReadWritePaths=/srv/imersao-homolog
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

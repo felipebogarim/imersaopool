@@ -1,0 +1,317 @@
+// Decisão pura (sem rede) de cada requisição recebida pelo proxy da homologação.
+// Retorna: { tipo: "recusar", status, motivo } | { tipo: "encaminhar", caminho, metodo, url, cabecalhos,
+// corpo, verificacoes } | { tipo: "preflight" } | { tipo: "sessao" }.
+import { timingSafeEqual } from "node:crypto";
+import { AUTH, FUNCOES, PREFER_ACEITOS, STORAGE, TABELAS_PRIVILEGIADAS } from "./regras.mjs";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATA = /^\d{4}-\d{2}-\d{2}$/;
+const IDENT = /^[a-z_][a-z0-9_]*$/;
+const PARAMS_RPC_RESULTADO = new Set(["select", "order", "limit", "offset"]);
+
+const recusar = (status, motivo) => ({ tipo: "recusar", status, motivo });
+
+export function iguaisSeguro(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || !a || !b) return false;
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+/** Payload de um JWT sem verificar assinatura (quem verifica é o Supabase). null se não for JWT. */
+export function payloadJwt(token) {
+  const partes = String(token ?? "").split(".");
+  if (partes.length !== 3) return null;
+  try {
+    return JSON.parse(Buffer.from(partes[1], "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** Nomes dos recursos embutidos em um select do PostgREST (alias:tabela!dica(...)). */
+export function embutidos(select) {
+  const nomes = [];
+  const re = /(?:^|[,(])\s*(?:[a-zA-Z_][\w]*\s*:\s*)?([a-zA-Z_][\w]*)(?:![\w]+)*\s*\(/g;
+  let m;
+  while ((m = re.exec(select ?? ""))) nomes.push(m[1]);
+  return nomes;
+}
+
+function valorRpc(v) {
+  if (Array.isArray(v)) return `{${v.map((x) => String(x)).join(",")}}`;
+  if (v !== null && typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+/** Valida argumentos de uma função contra a especificação e devolve verificações de escopo. */
+function validarArgs(spec, args, ctx) {
+  const verificacoes = [];
+  for (const k of Object.keys(args))
+    if (!(k in spec)) return { erro: `argumento não permitido: ${k}` };
+  for (const [k, tipoBruto] of Object.entries(spec)) {
+    const opcional = tipoBruto.endsWith("?");
+    const tipo = opcional ? tipoBruto.slice(0, -1) : tipoBruto;
+    const v = args[k];
+    if (v === undefined || v === null) {
+      if (opcional) continue;
+      return { erro: `argumento obrigatório ausente: ${k}` };
+    }
+    switch (tipo) {
+      case "empresa":
+        if (v !== ctx.empresa) return { erro: `empresa fora da homologação em ${k}` };
+        break;
+      case "usuario":
+        if (!ctx.sub || v !== ctx.sub) return { erro: `usuário diferente do token em ${k}` };
+        break;
+      case "data":
+        if (typeof v !== "string" || !DATA.test(v)) return { erro: `data inválida em ${k}` };
+        break;
+      case "texto":
+        if (typeof v !== "string" || v.length > 200) return { erro: `texto inválido em ${k}` };
+        break;
+      case "cod_rep":
+        if (!Number.isInteger(Number(v)) || Number(v) <= 0)
+          return { erro: `código inválido em ${k}` };
+        verificacoes.push({ escopo: "cod_rep", valores: [Number(v)] });
+        break;
+      case "representante":
+      case "upload":
+      case "cliente":
+      case "linha":
+        if (typeof v !== "string" || !UUID.test(v))
+          return { erro: `identificador inválido em ${k}` };
+        verificacoes.push({ escopo: tipo, valores: [v.toLowerCase()] });
+        break;
+      case "linhas": {
+        const lista = Array.isArray(v) ? v : null;
+        if (
+          !lista ||
+          lista.length > 500 ||
+          !lista.every((x) => typeof x === "string" && UUID.test(x))
+        )
+          return { erro: `lista inválida em ${k}` };
+        if (lista.length)
+          verificacoes.push({ escopo: "linha", valores: lista.map((x) => x.toLowerCase()) });
+        break;
+      }
+      default:
+        return { erro: `tipo desconhecido ${tipo}` };
+    }
+  }
+  return { verificacoes };
+}
+
+function filtrarCabecalhos(h, { comCorpo }) {
+  const out = {};
+  if (h.accept) out.accept = h.accept;
+  if (h.range) out.range = h.range;
+  if (h["range-unit"]) out["range-unit"] = h["range-unit"];
+  if (h["x-client-info"]) out["x-client-info"] = String(h["x-client-info"]).slice(0, 100);
+  if (comCorpo && h["content-type"]) out["content-type"] = h["content-type"];
+  return out;
+}
+
+function preferPermitido(prefer) {
+  if (!prefer) return { ok: true };
+  const partes = String(prefer)
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const aceitas = partes.filter((p) => PREFER_ACEITOS.test(p));
+  return { ok: true, valor: aceitas.join(", ") || null };
+}
+
+/**
+ * @param {object} r requisição: { ouvinte, metodo, url, cabecalhos (minúsculos), corpo (Buffer|null), remoto }
+ * @param {object} cfg { empresa, chavePublica, tokenBackend, usuariosPermitidos:Set, colunasEmpresa:Set, origensPermitidas:Set }
+ */
+export function decidir(r, cfg) {
+  const metodo = String(r.metodo || "").toUpperCase();
+  let u;
+  try {
+    u = new URL(r.url, "http://proxy.local");
+  } catch {
+    return recusar(400, "URL inválida");
+  }
+  const caminhoUrl = u.pathname;
+  const h = r.cabecalhos ?? {};
+
+  if (r.ouvinte === "navegador" && metodo === "OPTIONS") {
+    return cfg.origensPermitidas.has(h.origin ?? "")
+      ? { tipo: "preflight" }
+      : recusar(403, "origem não permitida");
+  }
+  if (r.ouvinte === "navegador" && caminhoUrl === "/__homolog/sessao") {
+    if (metodo !== "GET") return recusar(405, "método não permitido");
+    if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(r.remoto ?? ""))
+      return recusar(403, "só local");
+    return { tipo: "sessao" };
+  }
+  if (r.ouvinte === "navegador" && h.origin && !cfg.origensPermitidas.has(h.origin))
+    return recusar(403, "origem não permitida");
+
+  // ---- Credencial: separa rigorosamente o caminho privilegiado do caminho do usuário
+  const apikey = h.apikey ?? "";
+  const bearer = /^Bearer\s+(.+)$/i.exec(h.authorization ?? "")?.[1] ?? "";
+  const usaToken = iguaisSeguro(apikey, cfg.tokenBackend) || iguaisSeguro(bearer, cfg.tokenBackend);
+  let caminho;
+  let ctx = { empresa: cfg.empresa, sub: null };
+  if (usaToken) {
+    if (r.ouvinte !== "backend") return recusar(403, "credencial técnica fora do backend");
+    if (
+      !iguaisSeguro(apikey, cfg.tokenBackend) ||
+      (bearer && !iguaisSeguro(bearer, cfg.tokenBackend))
+    )
+      return recusar(403, "credencial técnica inconsistente");
+    caminho = "privilegiado";
+  } else {
+    if (!iguaisSeguro(apikey, cfg.chavePublica))
+      return recusar(401, "chave pública ausente ou diferente");
+    caminho = "usuario";
+    if (bearer && !iguaisSeguro(bearer, cfg.chavePublica)) {
+      const p = payloadJwt(bearer);
+      if (!p) return recusar(401, "token inválido");
+      if (p.role !== "authenticated") return recusar(403, "papel do token não permitido");
+      const email = String(p.email ?? "").toLowerCase();
+      if (!cfg.usuariosPermitidos.has(email)) return recusar(403, "usuário fora da homologação");
+      ctx.sub = String(p.sub ?? "");
+    }
+  }
+  const anonimo = caminho === "usuario" && !ctx.sub;
+
+  // ---- Autenticação (só caminho do usuário)
+  if (caminhoUrl.startsWith("/auth/v1/")) {
+    if (caminho !== "usuario") return recusar(403, "autenticação fora do caminho do usuário");
+    const regra = AUTH.find((a) => a.metodo === metodo && a.caminho.test(caminhoUrl));
+    if (!regra) return recusar(403, "rota de autenticação bloqueada");
+    if (regra.grant) {
+      const grant = u.searchParams.get("grant_type");
+      if (!regra.grant.includes(grant ?? "")) return recusar(403, "tipo de login bloqueado");
+      if (grant === "password") {
+        let email = "";
+        try {
+          email = String(JSON.parse(String(r.corpo ?? "")).email ?? "").toLowerCase();
+        } catch {
+          return recusar(400, "corpo inválido");
+        }
+        if (!cfg.usuariosPermitidos.has(email)) return recusar(403, "usuário fora da homologação");
+      }
+    }
+    return {
+      tipo: "encaminhar",
+      caminho,
+      metodo,
+      url: caminhoUrl + u.search,
+      cabecalhos: {
+        ...filtrarCabecalhos(h, { comCorpo: metodo === "POST" }),
+        authorization: h.authorization,
+      },
+      corpo: metodo === "POST" ? r.corpo : null,
+      verificacoes: [],
+    };
+  }
+
+  if (anonimo) return recusar(401, "sessão obrigatória");
+
+  // ---- Arquivos (só caminho do usuário, RLS de storage)
+  if (caminhoUrl.startsWith("/storage/v1/")) {
+    if (caminho !== "usuario") return recusar(403, "arquivos fora do caminho do usuário");
+    if (!STORAGE.some((s) => s.metodo === metodo && s.caminho.test(caminhoUrl)))
+      return recusar(403, "operação de arquivo bloqueada");
+    return {
+      tipo: "encaminhar",
+      caminho,
+      metodo,
+      url: caminhoUrl + u.search,
+      cabecalhos: {
+        ...filtrarCabecalhos(h, { comCorpo: metodo === "POST" }),
+        authorization: h.authorization,
+      },
+      corpo: metodo === "POST" ? r.corpo : null,
+      verificacoes: [],
+    };
+  }
+
+  if (!caminhoUrl.startsWith("/rest/v1/")) return recusar(403, "serviço bloqueado na homologação");
+  const perfil = h["accept-profile"] ?? h["content-profile"];
+  if (perfil && perfil !== "public") return recusar(403, "schema não permitido");
+  const prefer = preferPermitido(h.prefer);
+  const base = filtrarCabecalhos(h, { comCorpo: false });
+  if (prefer.valor) base.prefer = prefer.valor;
+  if (caminho === "usuario") base.authorization = h.authorization;
+
+  // ---- Funções: lista fechada por caminho, sempre por GET (transação somente leitura no PostgREST)
+  const rpc = /^\/rest\/v1\/rpc\/([a-z_][a-z0-9_]*)$/.exec(caminhoUrl);
+  if (rpc) {
+    const fn = rpc[1];
+    const spec = FUNCOES[caminho === "privilegiado" ? "privilegiado" : "navegador"][fn];
+    if (!spec) return recusar(403, `função bloqueada na homologação: ${fn}`);
+    let args = {};
+    const resultado = new URLSearchParams();
+    if (metodo === "POST") {
+      if (r.corpo?.length) {
+        try {
+          args = JSON.parse(String(r.corpo));
+        } catch {
+          return recusar(400, "corpo inválido");
+        }
+        if (args === null || typeof args !== "object" || Array.isArray(args))
+          return recusar(400, "corpo inválido");
+      }
+      for (const [k, v] of u.searchParams) {
+        if (!PARAMS_RPC_RESULTADO.has(k)) return recusar(403, `parâmetro não permitido: ${k}`);
+        resultado.append(k, v);
+      }
+    } else if (metodo === "GET" || metodo === "HEAD") {
+      for (const [k, v] of u.searchParams) {
+        if (PARAMS_RPC_RESULTADO.has(k)) resultado.append(k, v);
+        else if (k.startsWith("_") && !(k in args))
+          args[k] = v.startsWith("{") ? v.slice(1, -1).split(",").filter(Boolean) : v;
+        else return recusar(403, `parâmetro não permitido: ${k}`);
+      }
+    } else return recusar(405, "método não permitido");
+    const v = validarArgs(spec, args, ctx);
+    if (v.erro) return recusar(403, v.erro);
+    const q = new URLSearchParams();
+    for (const [k, val] of Object.entries(args))
+      if (val !== undefined && val !== null) q.append(k, valorRpc(val));
+    for (const [k, val] of resultado) q.append(k, val);
+    return {
+      tipo: "encaminhar",
+      caminho,
+      metodo: metodo === "HEAD" ? "HEAD" : "GET",
+      url: `/rest/v1/rpc/${fn}${String(q) ? `?${q}` : ""}`,
+      cabecalhos: base,
+      corpo: null,
+      verificacoes: v.verificacoes,
+    };
+  }
+
+  // ---- Tabelas: só leitura, com filtro da empresa injetado
+  const tab = /^\/rest\/v1\/([a-z_][a-z0-9_]*)$/.exec(caminhoUrl);
+  if (!tab) return recusar(403, "rota REST bloqueada");
+  if (metodo !== "GET" && metodo !== "HEAD")
+    return recusar(403, "gravação bloqueada na homologação");
+  const tabela = tab[1];
+  if (!IDENT.test(tabela)) return recusar(400, "tabela inválida");
+  if (caminho === "privilegiado") {
+    if (!TABELAS_PRIVILEGIADAS.has(tabela))
+      return recusar(403, `tabela fora do backend da homologação: ${tabela}`);
+    if (!cfg.colunasEmpresa.has(tabela)) return recusar(403, `tabela sem company_id: ${tabela}`);
+    for (const e of embutidos(u.searchParams.get("select")))
+      if (!TABELAS_PRIVILEGIADAS.has(e))
+        return recusar(403, `recurso embutido não permitido: ${e}`);
+  }
+  const q = new URLSearchParams(u.search);
+  if (cfg.colunasEmpresa.has(tabela)) q.append("company_id", `eq.${cfg.empresa}`);
+  return {
+    tipo: "encaminhar",
+    caminho,
+    metodo,
+    url: `/rest/v1/${tabela}${String(q) ? `?${q}` : ""}`,
+    cabecalhos: base,
+    corpo: null,
+    verificacoes: [],
+  };
+}

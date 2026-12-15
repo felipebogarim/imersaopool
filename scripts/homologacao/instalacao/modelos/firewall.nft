@@ -1,0 +1,9 @@
+# Conexões locais à porta do backend do proxy só do usuário imersao-app (agentes e root são recusados).
+table inet imersao_homolog
+delete table inet imersao_homolog
+table inet imersao_homolog {
+  chain saida {
+    type filter hook output priority 0; policy accept;
+    tcp dport __PORTA_BACKEND__ meta skuid != "imersao-app" reject with tcp reset
+  }
+}
