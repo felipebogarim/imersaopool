@@ -20,7 +20,7 @@ import { linhaDoCliente, type AlvoCliente } from "./performance-newline-metas";
 
 export const PERFORMANCE_BI_KEY = "performance-bi";
 
-async function fetchVersion(repId: string, versionId?: string | null) {
+export async function fetchVersion(repId: string, versionId?: string | null) {
   // Fonte Newline: o BI usa o período escolhido na Performance (mesmos dados do painel).
   if (!versionId || versionId.startsWith("newline-periodo:")) {
     const nl = await versaoNewlineDoBI(repId);
@@ -55,7 +55,7 @@ async function fetchVersion(repId: string, versionId?: string | null) {
   return sorted[0] ?? null;
 }
 
-async function fetchRows(versionId: string): Promise<PerformanceRow[]> {
+export async function fetchRows(versionId: string): Promise<PerformanceRow[]> {
   const nl = linhasDaVersaoNewline(versionId);
   if (nl) return nl;
   // ATENÇÃO: metas/realizado em R$ não existem nesta tabela (privacidade).

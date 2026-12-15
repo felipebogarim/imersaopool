@@ -132,6 +132,7 @@ export function PerformancePageContent() {
   const setRepId = (id: string) =>
     navigate({ to: "/representantes/performance", search: { rep: id || undefined } });
   const [uploadId, setUploadId] = useState<string>("");
+  const [historico, setHistorico] = useState<{ repId: string; id: string } | null>(null);
   const [dlgOpen, setDlgOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [dlgMode, setDlgMode] = useState<"new" | "replace">("new");
@@ -216,16 +217,17 @@ export function PerformancePageContent() {
     },
   });
 
-  const { data: allVersions = [] } = useQuery({
+  const { data: allVersions = [], error: erroVersoes } = useQuery({
     queryKey: ["perf-all-versions", repId],
     enabled: !!repId,
     queryFn: async () => {
-      const { data: list } = await supabase
+      const { data: list, error } = await supabase
         .from("rep_performance_uploads")
         .select("*")
         .eq("representative_id", repId)
         .order("periodo_fim", { ascending: false, nullsFirst: false })
         .order("created_at", { ascending: false });
+      if (error) throw error;
       return sortPerformanceVersions((list ?? []) as any[]);
     },
   });
@@ -241,21 +243,27 @@ export function PerformancePageContent() {
   });
   const isNewline = fonteRep?.fonte === "newline";
 
+  const historicoId = historico?.repId === repId ? historico.id : "";
   const currentUpload = useMemo(
-    () => uploads.find((u: any) => u.id === uploadId) ?? uploads[0] ?? null,
-    [uploads, uploadId],
+    () => historicoId
+      ? allVersions.find((u: any) => u.id === historicoId) ?? null
+      : uploads.find((u: any) => u.id === uploadId) ?? uploads[0] ?? null,
+    [allVersions, historicoId, uploads, uploadId],
   );
   const effectiveUploadId = currentUpload?.id ?? "";
 
-  const { data: dbRows = [] } = useQuery({
+  const { data: dbRows = [], isLoading: loadingRows, error: erroRows } = useQuery({
     queryKey: ["perf-rows", effectiveUploadId],
     enabled: !!effectiveUploadId,
-    queryFn: async () =>
-      (await supabase
+    queryFn: async () => {
+      const { data, error } = await supabase
         .from("rep_performance_rows")
         .select("*")
         .eq("upload_id", effectiveUploadId)
-        .order("ordem")).data ?? [],
+        .order("ordem");
+      if (error) throw error;
+      return data ?? [];
+    },
   });
 
   // Filtra defensivamente linhas de resumo (dados antigos importados antes do parser corrigido)
@@ -948,7 +956,7 @@ export function PerformancePageContent() {
         }
       />
 
-      {repId && uploads.length === 0 && allVersions.length > 0 && (
+      {repId && !isNewline && uploads.length === 0 && allVersions.length > 0 && (
         <div className="px-4 sm:px-8 pt-4">
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm">
@@ -962,6 +970,24 @@ export function PerformancePageContent() {
               <RefreshCw className="h-4 w-4 mr-1" /> Reativar última versão
             </Button>
           </div>
+        </div>
+      )}
+
+      {repId && isNewline && (
+        <div className="px-4 sm:px-8 pt-4">
+          <Label htmlFor="fonte-performance" className="text-xs uppercase tracking-wider text-muted-foreground">Fonte e versão da Performance</Label>
+          <Select value={historicoId || "newline-atual"} onValueChange={(id) => setHistorico(id === "newline-atual" ? null : { repId, id })}>
+            <SelectTrigger id="fonte-performance" className="mt-1 max-w-xl"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="newline-atual">Newline — período selecionado</SelectItem>
+              {allVersions.map((v: any) => (
+                <SelectItem key={v.id} value={v.id}>
+                  {v.periodo_label} — versão de {new Date(v.created_at).toLocaleDateString("pt-BR")}{v.substituida_em ? " (histórica)" : ""}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {erroVersoes && <p role="alert" className="mt-2 text-sm text-destructive">Não foi possível carregar o histórico de versões.</p>}
         </div>
       )}
 
@@ -1101,7 +1127,7 @@ export function PerformancePageContent() {
             </div>
           </div>
         </div>
-      ) : isNewline ? (
+      ) : isNewline && !historicoId ? (
         // Fonte Newline: período livre calculado do faturamento oficial, sem planilha nem versão.
         <div className="p-4 sm:p-8 space-y-6">
           <PerformanceNewlinePainel
@@ -1127,6 +1153,11 @@ export function PerformancePageContent() {
             mostra as versões de planilha): {(erroFonte as Error).message}
           </div>
         )}
+        {isNewline && historicoId && (
+          <div role="status" className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm">
+            Exibindo a versão histórica selecionada, somente para consulta. A categoria apresentada é a registrada nessa versão e não altera a categoria oficial do cliente.
+          </div>
+        )}
         {/* Seletores */}
         <div className="surface rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
@@ -1137,12 +1168,12 @@ export function PerformancePageContent() {
           </div>
           <div>
             <Label className="text-xs uppercase tracking-wider text-muted-foreground">Período (versão)</Label>
-            <Select value={effectiveUploadId} onValueChange={setUploadId} disabled={!uploads.length}>
+            <Select value={effectiveUploadId} onValueChange={setUploadId} disabled={isNewline || !uploads.length}>
               <SelectTrigger>
                 <SelectValue placeholder={uploads.length ? "Selecione um período" : "Nenhuma versão ativa"} />
               </SelectTrigger>
               <SelectContent>
-                {uploads.map((u: any) => (
+                {(isNewline ? allVersions : uploads).map((u: any) => (
                   <SelectItem key={u.id} value={u.id}>
                     {u.periodo_label} — {new Date(u.created_at).toLocaleDateString("pt-BR")}
                   </SelectItem>
@@ -1172,6 +1203,7 @@ export function PerformancePageContent() {
           <BISection
             repId={repId}
             repName={reps.find((r: any) => r.id === repId)?.nome ?? ""}
+            versionId={effectiveUploadId || undefined}
             defaultOpen={!!search.bi && repId === search.rep}
           />
         )}
@@ -1302,7 +1334,7 @@ export function PerformancePageContent() {
                     Razão social
                   </th>
                   <th className="text-left px-3 py-3 sticky left-[240px] top-0 bg-muted z-30 min-w-[110px]">
-                    Categoria
+                    {historicoId ? "Categoria na versão" : "Categoria"}
                   </th>
                   <th
                     className="text-center px-3 py-3 whitespace-nowrap min-w-[100px] bg-muted"
@@ -1327,10 +1359,14 @@ export function PerformancePageContent() {
                         : "Selecione um representante."}
                     </td>
                   </tr>
+                ) : erroRows ? (
+                  <tr><td colSpan={3 + visibleFams.length} className="px-4 py-12 text-center text-destructive">Falha ao carregar os dados da versão selecionada.</td></tr>
+                ) : loadingRows ? (
+                  <tr><td colSpan={3 + visibleFams.length} className="px-4 py-12 text-center text-muted-foreground">Carregando…</td></tr>
                 ) : view.length === 0 ? (
                   <tr>
                     <td colSpan={3 + visibleFams.length} className="px-4 py-12 text-center text-muted-foreground">
-                      Carregando…
+                      Nenhum dado de cliente nesta versão.
                     </td>
                   </tr>
                 ) : filteredView.length === 0 ? (
@@ -1354,7 +1390,7 @@ export function PerformancePageContent() {
                           >
                             <div className="flex items-center gap-1">
                               <span className="truncate flex-1">{r.razao_social}</span>
-                              <DropdownMenu>
+                              {!historicoId && <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                   <Button size="icon" variant="ghost" className="h-7 w-7 shrink-0">
                                     <MoreVertical className="h-4 w-4" />
@@ -1373,7 +1409,7 @@ export function PerformancePageContent() {
                                     <BarChart3 className="h-4 w-4 mr-2" /> BI do cliente
                                   </DropdownMenuItem>
                                 </DropdownMenuContent>
-                              </DropdownMenu>
+                              </DropdownMenu>}
                             </div>
                           </td>
                           <td className="px-3 py-2 sticky left-[240px] bg-background z-10">
@@ -1488,7 +1524,7 @@ export function PerformancePageContent() {
                           )}
                         </td>
                         <td className="px-3 py-2 text-right">
-                          {!isActive && (
+                          {!isNewline && !isActive && (
                             <Button variant="ghost" size="sm" onClick={() => restoreVersion(v)}>
                               <RotateCcw className="h-3.5 w-3.5 mr-1" /> Restaurar
                             </Button>
