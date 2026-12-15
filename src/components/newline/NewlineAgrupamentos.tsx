@@ -1,7 +1,10 @@
 // Aba "Agrupamentos": consolidadores da Newline com mais de um cadastro. A decisão (somar o grupo ou
 // usar só o cadastro individual) vale para as próximas gerações da Performance; os itens originais
 // continuam guardados, então dá para mudar de ideia e gerar de novo.
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { salvarAgrupamentoNewline } from "@/lib/newline-agrupamento.functions";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,6 +41,7 @@ import {
   type Recomendacao,
 } from "@/lib/newline-agrupamento-recomendacao";
 import { brl, mensagemErro, normBusca, rpc, type Overview } from "./newline-admin";
+import { invalidarPerformanceNewline } from "@/lib/performance-newline-cliente";
 
 type Membro = {
   codigo: number;
@@ -79,6 +83,10 @@ const cnpjFmt = (c: string | null) =>
     : (c ?? "—");
 
 export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
+  const queryClient = useQueryClient();
+  const salvarAgrupamento = useServerFn(salvarAgrupamentoNewline);
+  // Agrupamento confirmado vale em todas as telas do período (Performance, BI, Metas, Visão 2).
+  const atualizarDesempenho = () => invalidarPerformanceNewline(queryClient);
   const [cod, setCod] = useState<string>("todos");
   const [somentePendentes, setSomentePendentes] = useState(true);
   const [somenteImpacto, setSomenteImpacto] = useState(false);
@@ -91,23 +99,58 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
   const [lote, setLote] = useState<Lote | null>(null);
   const [aplicandoLote, setAplicandoLote] = useState(false);
 
-  const carregar = useCallback(async () => {
-    setErro(null);
-    try {
-      const d = (await rpc("newline_consolidadores", {
-        _cod_representante: cod === "todos" ? null : Number(cod),
-        _somente_pendentes: somentePendentes,
-      })) as Grupo[];
-      setGrupos(d ?? []);
-    } catch (e) {
-      setErro(mensagemErro(e));
-      setGrupos([]);
-    }
-  }, [cod, somentePendentes]);
+  // A consulta agrega o faturamento: cada combinação de filtros é buscada uma vez por abertura da aba
+  // (cache), uma requisição por vez, e respostas de filtros já trocados são descartadas. "Atualizar" e
+  // as decisões invalidam o cache.
+  const cache = useRef(new Map<string, Grupo[]>());
+  const emCurso = useRef<string | null>(null);
+  const chave = `${cod}|${somentePendentes}`;
+  const chaveAtual = useRef(chave);
+  chaveAtual.current = chave;
+  const carregar = useCallback(
+    async (forcar = false) => {
+      const k = `${cod}|${somentePendentes}`;
+      const guardado = cache.current.get(k);
+      if (guardado && !forcar) {
+        setErro(null);
+        setGrupos(guardado);
+        return;
+      }
+      if (emCurso.current === k) return;
+      emCurso.current = k;
+      setErro(null);
+      try {
+        const d = ((await rpc("newline_consolidadores", {
+          _cod_representante: cod === "todos" ? null : Number(cod),
+          _somente_pendentes: somentePendentes,
+        })) ?? []) as Grupo[];
+        cache.current.set(k, d);
+        if (chaveAtual.current === k) setGrupos(d);
+      } catch (e) {
+        if (chaveAtual.current === k) {
+          const msg = mensagemErro(e);
+          setErro(
+            /statement timeout|canceling statement/i.test(msg)
+              ? "A consulta de agrupamentos excedeu o tempo do banco. Tente novamente em instantes; se persistir, aplique a versão otimizada da consulta (supabase/sql-pendente)."
+              : msg,
+          );
+          setGrupos([]);
+        }
+      } finally {
+        if (emCurso.current === k) emCurso.current = null;
+      }
+    },
+    [cod, somentePendentes],
+  );
+  const recarregar = useCallback(() => {
+    cache.current.clear();
+    void carregar(true);
+  }, [carregar]);
   useEffect(() => {
-    setGrupos(null);
+    setGrupos(cache.current.get(chave) ?? null);
     setSelecionados(new Set());
     void carregar();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chave deriva dos mesmos filtros
   }, [carregar]);
 
   const visiveis = useMemo(() => {
@@ -150,13 +193,7 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
     const falhas: string[] = [];
     for (const g of l.grupos) {
       try {
-        await rpc("newline_set_client_link", {
-          _cod_cliente: g.consolidador,
-          _status: "confirmada",
-          _agrupamento: l.decisao,
-          _client_id: null,
-          _observacao: "decisão em lote",
-        });
+        await salvarAgrupamento({ data: { consolidador: g.consolidador, agrupamento: l.decisao } });
       } catch (e) {
         falhas.push(`${g.consolidador_nome}: ${mensagemErro(e)}`);
       }
@@ -164,28 +201,23 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
     setAplicandoLote(false);
     setSelecionados(new Set());
     const ok = l.grupos.length - falhas.length;
-    if (ok)
-      toast.success(
-        `${ok} grupo(s): ${DECISAO[l.decisao]}. Vale na próxima geração da Performance.`,
-      );
+    if (ok) {
+      void atualizarDesempenho();
+      toast.success(`${ok} grupo(s): ${DECISAO[l.decisao]}. Versões salvas exigem nova geração.`);
+    }
     if (falhas.length) toast.error(`Não aplicado em ${falhas.length}: ${falhas.join("; ")}`);
-    void carregar();
+    recarregar();
   };
 
   const decidir = async (g: Grupo, agrupamento: Grupo["agrupamento"]) => {
     setSalvando(g.consolidador);
     try {
-      await rpc("newline_set_client_link", {
-        _cod_cliente: g.consolidador,
-        _status: agrupamento === "pendente" ? "pendente" : "confirmada",
-        _agrupamento: agrupamento,
-        _client_id: null,
-        _observacao: null,
-      });
+      await salvarAgrupamento({ data: { consolidador: g.consolidador, agrupamento } });
+      void atualizarDesempenho();
       toast.success(
-        `${g.consolidador_nome}: ${DECISAO[agrupamento]}. Vale na próxima geração da Performance (sincronização ou "Gerar versão Newline").`,
+        `${g.consolidador_nome}: ${DECISAO[agrupamento]}. Versões salvas exigem nova geração.`,
       );
-      void carregar();
+      recarregar();
     } catch (e) {
       toast.error(mensagemErro(e));
     } finally {
@@ -233,6 +265,9 @@ export function NewlineAgrupamentos({ ov }: { ov: Overview | null }) {
             />
             Só os que são linha de planilha
           </label>
+          <Button size="sm" variant="outline" onClick={recarregar}>
+            Atualizar
+          </Button>
         </div>
         <p className="text-xs text-muted-foreground">
           A composição exibida é a atual da Newline. Confirme como grupo só quando ela corresponder

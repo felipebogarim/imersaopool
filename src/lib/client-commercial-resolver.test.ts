@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { resolveClientCommercialData } from "./client-commercial-resolver";
 
 describe("client-commercial-resolver", () => {
-  it("considera o relatório mais recente (Janeiro a Agosto / Black) sobre o cadastro anterior (Gold)", async () => {
+  it("período e atingimento do relatório mais recente; categoria oficial do cadastro, sem gravar", async () => {
     // Mock do cliente que tinha "Gold" no cadastro
     const mockClient = {
       id: "client-top-light",
@@ -51,8 +51,8 @@ describe("client-commercial-resolver", () => {
         total_pct: 0.45,
         total_pct_status: "critico",
         familia_pct: {
-          "DECOR NEWLINE": 0.40,
-          "FITAS E FONTES": 1.20,
+          "DECOR NEWLINE": 0.4,
+          "FITAS E FONTES": 1.2,
         },
         metas_status: {
           "DECOR NEWLINE": "critico",
@@ -120,12 +120,15 @@ describe("client-commercial-resolver", () => {
 
     const result = await resolveClientCommercialData("client-top-light", {
       customSupabase: mockSupabase,
+      newline: async () => null,
     });
 
     expect(result.status).toBe("linked");
     if (result.status === "linked") {
-      // Regra estrutural chave: Categoria e Período do relatório mais recente prevalecem
-      expect(result.categoria).toBe("Black");
+      // Período/atingimento do relatório mais recente; a categoria oficial (cadastro) não muda
+      // com a planilha e nunca é gravada durante a navegação.
+      expect(result.categoria).toBe("Gold");
+      expect(mockUpdate).not.toHaveBeenCalled();
       expect(result.periodoLabel).toBe("Janeiro a Agosto 2026");
       expect(result.source).toBe("performance_bi");
       expect(result.versionId).toBe("v-ago");
@@ -147,6 +150,7 @@ describe("client-commercial-resolver", () => {
 
     const result = await resolveClientCommercialData("nao-existe", {
       customSupabase: mockSupabase,
+      newline: async () => null,
     });
 
     expect(result.status).toBe("not_found");
@@ -224,13 +228,66 @@ describe("client-commercial-resolver", () => {
 
     const result = await resolveClientCommercialData("client-all-led", {
       customSupabase: mockSupabase,
+      newline: async () => null,
     });
 
     expect(result.status).toBe("linked");
     if (result.status === "linked") {
-      expect(result.categoria).toBe("Gold");
+      expect(result.categoria).toBe("Silver");
       expect(result.geralPct).toBe(95);
       expect(result.source).toBe("performance_bi");
     }
+  });
+  describe("categoria oficial no caminho Newline", () => {
+    const cadastroRova = (categoria: string | null) => ({
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            single: async () => ({
+              data: {
+                id: "c-rova",
+                razao_social: "ROVA ILUMINACAO LTDA",
+                nome_fantasia: "Rova",
+                categoria,
+                representative_id: "rep-basso",
+                codigo_erp: "5026",
+              },
+            }),
+          }),
+        }),
+      }),
+    });
+    const linhaNl = (categoria: string, categoria_fonte: string) =>
+      (async () => ({
+        dados: { periodo: { rotulo: "nov/26" } },
+        linha: {
+          razao_social: "ROVA ILUMINACAO LTDA",
+          categoria,
+          categoria_fonte,
+          pendente: false,
+          cod_clientes: [5026],
+          total: { atingimento: 1 },
+        },
+        criterio: null,
+        situacao: "vinculado",
+        versao: { id: "nl-periodo" },
+        row: null,
+      })) as never;
+
+    it("ROVA: Black do ERP prevalece sobre Gold do cadastro", async () => {
+      const r = await resolveClientCommercialData("c-rova", {
+        customSupabase: cadastroRova("Gold") as never,
+        newline: linhaNl("Black", "cadastro_erp"),
+      });
+      expect(r.status === "linked" && r.categoria).toBe("Black");
+    });
+
+    it("categoria da planilha nunca vira oficial", async () => {
+      const r = await resolveClientCommercialData("c-rova", {
+        customSupabase: cadastroRova(null) as never,
+        newline: linhaNl("Gold", "planilha"),
+      });
+      expect(r.status === "linked" && r.categoria).toBe(null);
+    });
   });
 });

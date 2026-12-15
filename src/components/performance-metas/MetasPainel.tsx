@@ -24,7 +24,6 @@ import {
   changedFamilies,
   mergeSaved,
   projectedTotalAttainment,
-  realizadoBase,
   buildInitialDrafts,
   copyRepSuggestion,
   displayPercents,
@@ -69,7 +68,9 @@ import { RevisarVinculoDialog } from "./RevisarVinculoDialog";
 import { MetaAtualGaugeCard } from "./MetaAtualGaugeCard";
 import { CategoriaTimelineCard } from "./CategoriaTimelineCard";
 import { situacaoCategoria } from "@/lib/performance-categoria";
+import type { ApuracaoCategoria } from "./CategoriaTimelineCard";
 import { acumuladoNoAno, mediaMensalCompras } from "@/lib/performance-media-cliente";
+import type { MetaDoPeriodo } from "@/lib/performance-newline-metas";
 import { AlertaSituacaoCard } from "./AlertaSituacaoCard";
 import { MetasShareWhatsapp } from "./MetasShareWhatsapp";
 
@@ -103,6 +104,26 @@ export type MetasClienteInfo = {
   totalPct: number | null;
   familiaPct: Record<string, number | null>;
   uploadId?: string | null;
+  /**
+   * Representante Newline: base do motor por período (média mensal do faturamento oficial, metas e
+   * atingimento do período). Prevalece sobre a base da versão gravada, inclusive depois de salvar.
+   */
+  baseNewline?: GoalsState["base"] | null;
+  /** Newline: por que não há atingimento (vínculo pendente, sem meta, falha de consulta). */
+  situacaoNewline?: string | null;
+  /**
+   * Newline: meta, realizado e atingimento do período escolhido na Performance (a meta válida em
+   * cada mês do período). O gauge principal usa estes valores; a meta vigente do ciclo de gestão
+   * aparece à parte. null: sem atingimento no período (pendente, sem meta, ambíguo).
+   */
+  metaPeriodo?: MetaDoPeriodo | null;
+  /**
+   * Faturamento REAL do cliente na janela da próxima revisão oficial de categoria (competências
+   * fechadas), independente do período de análise. undefined/null: indisponível (fluxo Excel).
+   */
+  apuracaoCategoria?: ApuracaoCategoria | null;
+  /** Início da vigência da categoria oficial (histórico formal); null: não registrada. */
+  categoriaVigenteDesde?: string | null;
 };
 
 /** Competência "infinita": hidrata com a última versão gravada de cada portfólio. */
@@ -182,20 +203,41 @@ export function MetasPainel({
     }
   }
 
+  // Newline: atingimento oficial do motor (fonte compartilhada), exibido como na Performance, sem o
+  // limite de plausibilidade que só protege percentuais lidos de planilha.
+  const atingimentoOficial = cliente.baseNewline !== undefined;
+  const ratio = (v: number | null | undefined) =>
+    atingimentoOficial
+      ? typeof v === "number" && Number.isFinite(v) && v >= 0
+        ? v
+        : null
+      : sanitizeRatio(v);
   const atingimento = useMemo(
     () =>
-      Object.fromEntries(
-        METAS_FAMILIES.map((f) => [f, sanitizeRatio(cliente.familiaPct[f])]),
-      ) as Record<string, number | null>,
-    [cliente.familiaPct],
+      Object.fromEntries(METAS_FAMILIES.map((f) => [f, ratio(cliente.familiaPct[f])])) as Record<
+        string,
+        number | null
+      >,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ratio depende só de atingimentoOficial
+    [cliente.familiaPct, atingimentoOficial],
   );
   // Valor vendido real (R$) do backend; sem ele o atingimento é marcado como estimado.
-  const base = useMemo(() => baseFromBackend(goals?.base), [goals?.base]);
+  // null (Newline sem base: pendente ou fora da carteira) = sem dado, nunca a base da versão.
+  const baseEfetiva =
+    cliente.baseNewline === undefined ? goals?.base : (cliente.baseNewline ?? undefined);
+  const fonteNewline = cliente.baseNewline !== undefined;
+  const base = useMemo(
+    () => baseFromBackend(baseEfetiva, undefined, !fonteNewline),
+    [baseEfetiva, fonteNewline],
+  );
   const { data: minimosRes } = useMetasMinimos(dbEnabled && role === "gestor");
   const minimos = minimosRes?.available ? minimosRes.itens : null;
   // Média mensal de compras: FONTE ÚNICA (performance-media-cliente) para timeline, alerta e
   // gauge. Vem da base já carregada com a página; nenhuma consulta posterior a substitui.
-  const mediaCliente = useMemo(() => mediaMensalCompras(goals?.base), [goals?.base]);
+  const mediaCliente = useMemo(
+    () => mediaMensalCompras(baseEfetiva, !fonteNewline),
+    [baseEfetiva, fonteNewline],
+  );
   // Classificação comercial (Silver/Gold/Black) — independe de "Metas Mínimas" e da meta do
   // gestor. Usa a categoria cadastrada do cliente, a mesma do cabeçalho.
   // Fechamento anual (jan–dez): acumulado do ano até o último mês consolidado da base.
@@ -210,14 +252,14 @@ export function MetasPainel({
   const summary = useMemo(() => summarizeDrafts(drafts), [drafts]);
   const percents = useMemo(() => displayPercents(summary.composicao), [summary.composicao]);
   const comparativo = useMemo(
-    () => buildComparativo(drafts, atingimento, vis, base),
-    [drafts, atingimento, vis, base],
+    () => buildComparativo(drafts, atingimento, vis, base, !fonteNewline),
+    [drafts, atingimento, vis, base, fonteNewline],
   );
   const semReferencia = drafts.every((d) => d.referencia == null);
-  const totalOficial = sanitizeRatio(cliente.totalPct);
+  const totalOficial = ratio(cliente.totalPct);
   const totalProjetado = useMemo(
-    () => projectedTotalAttainment(drafts, atingimento, base),
-    [drafts, atingimento, base],
+    () => projectedTotalAttainment(drafts, atingimento, base, !fonteNewline),
+    [drafts, atingimento, base, fonteNewline],
   );
   const totalStatus = statusFromRatio(totalProjetado.ratio);
   const unsaved = useMemo(
@@ -238,8 +280,11 @@ export function MetasPainel({
       ? Math.round((baseMetaTotal * cenarioMM * 1_000_000) / COMPANY_META_BASE_MENSAL)
       : baseMetaTotal;
 
+  // Newline sem cenário ativo: gauge do período (meta válida do período × faturamento do período).
+  // Com cenário 9MM/8MM, a simulação segue sobre a meta atual do ciclo, como antes.
+  const gaugePeriodo = cliente.metaPeriodo && cenarioMM == null ? cliente.metaPeriodo : null;
   // Base do gauge = a mesma média mensal (nunca derivada da meta do gestor).
-  const totalRealizado = mediaCliente.total ?? 0;
+  const totalRealizado = fonteNewline ? mediaCliente.total : (mediaCliente.total ?? 0);
   const displayedAtingimento =
     mediaCliente.total != null && displayedMeta > 0 ? mediaCliente.total / displayedMeta : null;
 
@@ -465,35 +510,78 @@ export function MetasPainel({
         <div ref={headerCardsRef} className="grid gap-3 grid-cols-1 lg:grid-cols-12 items-stretch">
           {/* 1. Dash de resultado geral: Gauge Meta Atual com visão 9MM proporcional */}
           <div className="lg:col-span-4 flex flex-col h-full">
-            <MetaAtualGaugeCard
-              metaAtual={displayedMeta}
-              realizado={totalRealizado}
-              metaComBase={displayedMeta}
-              atingimento={displayedAtingimento}
-              periodo={cliente.periodoLabel ?? "nov/26"}
-              hint="Meta individual do cliente; proporcional ao cenário de 9MM ou 8MM quando ativado"
-              cenarioMM={cenarioMM}
-              onCenarioMM={podeVerVisao9mm ? setCenarioMM : undefined}
-              showCenarios={podeVerVisao9mm}
-            />
+            {gaugePeriodo ? (
+              // Newline: a mesma meta e o mesmo realizado do período da Performance; a meta vigente
+              // do ciclo de gestão fica identificada à parte (não se mistura com a histórica).
+              <MetaAtualGaugeCard
+                titulo="Meta do período"
+                metaAtual={gaugePeriodo.metaMensal}
+                realizado={gaugePeriodo.realizadoMensal}
+                metaComBase={gaugePeriodo.metaMensal}
+                atingimento={gaugePeriodo.atingimento}
+                periodo={gaugePeriodo.rotulo}
+                hint="Meta válida em cada mês do período escolhido na Performance (planilha-base ou ciclo de metas) e faturamento oficial Newline do mesmo período"
+                cenarioMM={cenarioMM}
+                onCenarioMM={podeVerVisao9mm ? setCenarioMM : undefined}
+                showCenarios={podeVerVisao9mm}
+                rodape={
+                  baseMetaTotal > 0
+                    ? `Meta atual do ciclo de gestão: ${fmtBRL(baseMetaTotal)}/mês`
+                    : "Sem meta atual no ciclo de gestão"
+                }
+              />
+            ) : (
+              <MetaAtualGaugeCard
+                metaAtual={displayedMeta}
+                realizado={totalRealizado}
+                metaComBase={displayedMeta}
+                atingimento={displayedAtingimento}
+                periodo={cliente.periodoLabel ?? "nov/26"}
+                hint="Meta individual do cliente; proporcional ao cenário de 9MM ou 8MM quando ativado"
+                cenarioMM={cenarioMM}
+                onCenarioMM={podeVerVisao9mm ? setCenarioMM : undefined}
+                showCenarios={podeVerVisao9mm}
+              />
+            )}
           </div>
 
           {/* 2. Timeline de Categoria: Faixa preenchida, caminho até a próxima categoria, manutenção e upgrade */}
           <div className="lg:col-span-8 flex flex-col h-full">
-            <CategoriaTimelineCard
-              situacao={situacaoCat}
-              mediaCliente={mediaCliente}
-              periodoLabel={cliente.periodoLabel}
-            />
+            {fonteNewline ? (
+              <div className="rounded-lg border p-4">
+                <p className="font-medium">
+                  Categoria oficial: {cliente.categoria ?? "Sem categoria"}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  A categoria financeira exige competências fechadas e conciliadas e confirmação dos
+                  meses de elegibilidade do cliente na carteira.
+                </p>
+              </div>
+            ) : (
+              <CategoriaTimelineCard
+                apuracao={cliente.apuracaoCategoria ?? null}
+                vigenteDesde={cliente.categoriaVigenteDesde ?? null}
+                situacao={situacaoCat}
+                mediaCliente={mediaCliente}
+                periodoLabel={cliente.periodoLabel}
+              />
+            )}
           </div>
         </div>
 
         {/* 3. Destaque separado: Alerta de Situação (degrade, upgrade, consolidação) */}
         <div ref={alertaRef}>
-          <AlertaSituacaoCard situacao={situacaoCat} periodoLabel={cliente.periodoLabel} />
+          {!fonteNewline && (
+            <AlertaSituacaoCard situacao={situacaoCat} periodoLabel={cliente.periodoLabel} />
+          )}
         </div>
       </div>
 
+      {cliente.situacaoNewline && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-100">
+          {cliente.situacaoNewline}
+        </div>
+      )}
       {semReferencia && (
         <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           Categoria “{cliente.categoria ?? "—"}” sem referência padrão. Defina as metas manualmente.

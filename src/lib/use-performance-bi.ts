@@ -14,10 +14,18 @@ import {
   type RepresentativeBIResult,
 } from "./performance-bi-engine";
 import { sortPerformanceVersions } from "./performance-periods";
+import { linhasDaVersaoNewline, versaoNewlineDoBI } from "./performance-newline-cliente";
+import { ehVersaoNewline } from "./performance-newline-adaptador";
+import { linhaDoCliente, type AlvoCliente } from "./performance-newline-metas";
 
 export const PERFORMANCE_BI_KEY = "performance-bi";
 
-async function fetchVersion(repId: string, versionId?: string | null) {
+export async function fetchVersion(repId: string, versionId?: string | null) {
+  // Fonte Newline: o BI usa o período escolhido na Performance (mesmos dados do painel).
+  if (!versionId || versionId.startsWith("newline-periodo:")) {
+    const nl = await versaoNewlineDoBI(repId);
+    if (nl) return nl;
+  }
   if (versionId) {
     const { data, error } = await supabase
       .from("rep_performance_uploads")
@@ -47,7 +55,9 @@ async function fetchVersion(repId: string, versionId?: string | null) {
   return sorted[0] ?? null;
 }
 
-async function fetchRows(versionId: string): Promise<PerformanceRow[]> {
+export async function fetchRows(versionId: string): Promise<PerformanceRow[]> {
+  const nl = linhasDaVersaoNewline(versionId);
+  if (nl) return nl;
   // ATENÇÃO: metas/realizado em R$ não existem nesta tabela (privacidade).
   // O motor trabalha com percentuais e faróis.
   const { data, error } = await supabase
@@ -74,11 +84,34 @@ export function usePerformanceVersion(repId: string, versionId?: string | null) 
 
 /** BI de um cliente, derivado exclusivamente da versão de Performance. */
 /** BI do cliente + observação da linha (versões Newline registram ali o vínculo pendente). */
-export type ClientBIComObservacao = ClientBIResult & { observacao: string | null };
+export type ClientBIComObservacao = ClientBIResult & {
+  observacao: string | null;
+  /** Metas/realizado da linha em pontos relativos (sigilo): o gráfico não mostra R$. */
+  sigiloso?: boolean;
+};
 
-export function useClientBI(repId: string, razaoSocial: string, versionId?: string | null) {
+/**
+ * `alvo`: identificação do cliente (código ERP e códigos do vínculo Newline). Numa versão Newline
+ * por período, a linha é localizada pelos códigos e só depois pela razão social única, a mesma regra
+ * do indicador geral; homônimos sem código que os distinga não viram escolha arbitrária. Versões de
+ * planilha (Excel) seguem pela razão social, como antes.
+ */
+export function useClientBI(
+  repId: string,
+  razaoSocial: string,
+  versionId?: string | null,
+  alvo?: Pick<AlvoCliente, "codigoErp" | "codigos"> | null,
+) {
   return useQuery<ClientBIComObservacao | null>({
-    queryKey: [PERFORMANCE_BI_KEY, "client", repId, razaoSocial, versionId ?? "active"],
+    queryKey: [
+      PERFORMANCE_BI_KEY,
+      "client",
+      repId,
+      razaoSocial,
+      versionId ?? "active",
+      alvo?.codigoErp ?? null,
+      alvo?.codigos ?? null,
+    ],
     refetchInterval: versionId ? false : 30_000,
     enabled: !!repId && !!razaoSocial,
     queryFn: async () => {
@@ -86,17 +119,19 @@ export function useClientBI(repId: string, razaoSocial: string, versionId?: stri
       if (!version) return null;
       const rows = await fetchRows(version.id);
       const target = String(razaoSocial).trim().toUpperCase();
-      const row =
-        rows.find(
-          (r) =>
-            String(r.razao_social ?? "")
-              .trim()
-              .toUpperCase() === target,
-        ) ?? null;
+      const row = ehVersaoNewline(version.id)
+        ? (linhaDoCliente(rows, { ...alvo, razaoSocial })?.linha ?? null)
+        : (rows.find(
+            (r) =>
+              String(r.razao_social ?? "")
+                .trim()
+                .toUpperCase() === target,
+          ) ?? null);
       if (!row) return null;
       return {
         ...calculateClientBI(version, row),
         observacao: (row as { observacao?: string | null }).observacao ?? null,
+        sigiloso: !!row.sigiloso,
       };
     },
   });

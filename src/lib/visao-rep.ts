@@ -259,6 +259,8 @@ export type PerfResumo = {
   farol: { status: FarolStatus; label: string; pct: number }[];
   /** true quando os percentuais vieram do farol (planilha sem atingimento consolidado). */
   estimado: boolean;
+  /** Cliente resolvido, mas sem atingimento geral no período: o motivo (Performance Newline). */
+  semAtingimento?: string | null;
 };
 
 const toPct = (n: number | null | undefined): number | null =>

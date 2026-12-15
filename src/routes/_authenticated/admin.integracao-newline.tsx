@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { NewlineAgrupamentos } from "@/components/newline/NewlineAgrupamentos";
 import { NewlineExecucoes, type Run } from "@/components/newline/NewlineExecucoes";
-import { NewlineFonte } from "@/components/newline/NewlineFonte";
+import { ImportarMetasNewline } from "@/components/newline/ImportarMetasNewline";
 import { NewlineRepresentantes } from "@/components/newline/NewlineRepresentantes";
 import {
   brl,
@@ -134,7 +134,7 @@ function IntegracaoNewlinePage() {
               Representantes{pendentesRep ? ` (${pendentesRep})` : ""}
             </TabsTrigger>
             <TabsTrigger value="agrupamentos">Agrupamentos</TabsTrigger>
-            <TabsTrigger value="fonte">Fonte de dados</TabsTrigger>
+            <TabsTrigger value="metas">Importar metas</TabsTrigger>
           </TabsList>
           <TabsContent value="execucoes">
             <NewlineExecucoes runs={runs} pendente={!!ov?.execucao_pendente} onChange={carregar} />
@@ -145,8 +145,8 @@ function IntegracaoNewlinePage() {
           <TabsContent value="agrupamentos">
             <NewlineAgrupamentos ov={ov} />
           </TabsContent>
-          <TabsContent value="fonte">
-            <NewlineFonte ov={ov} reps={reps} />
+          <TabsContent value="metas">
+            <ImportarMetasNewline />
           </TabsContent>
         </Tabs>
       </div>

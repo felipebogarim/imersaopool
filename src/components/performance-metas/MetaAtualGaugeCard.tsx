@@ -70,9 +70,14 @@ export function CenarioMMToggle({
 }
 
 export type MetaAtualGaugeCardProps = {
-  metaAtual: number;
-  realizado: number;
-  metaComBase: number;
+  /** null: valor restrito (sigilo financeiro); o atingimento continua visível. */
+  metaAtual: number | null;
+  realizado: number | null;
+  metaComBase: number | null;
+  /** Título do card (padrão "Meta atual"). */
+  titulo?: string;
+  /** Linha de referência sob a base (ex.: a meta vigente do ciclo de gestão). */
+  rodape?: string | null;
   atingimento: number | null;
   periodo: string;
   hint?: string;
@@ -87,6 +92,8 @@ export function MetaAtualGaugeCard({
   metaAtual,
   realizado,
   metaComBase,
+  titulo = "Meta atual",
+  rodape = null,
   atingimento,
   periodo,
   hint,
@@ -138,7 +145,7 @@ export function MetaAtualGaugeCard({
       <div>
         <div className="flex items-center justify-between gap-1.5">
           <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            Meta atual
+            {titulo}
           </p>
           <div className="flex items-center gap-1.5">
             {showCenarios &&
@@ -169,7 +176,7 @@ export function MetaAtualGaugeCard({
         </div>
         <div className="mt-1 flex items-baseline gap-2">
           <p className="text-base font-bold tracking-tight text-foreground tabular-nums">
-            {fmtBRL(metaAtual)}
+            {metaAtual == null ? "Valor restrito" : fmtBRL(metaAtual)}
           </p>
           {cenarioMM != null && (
             <span className="rounded bg-amber-500/15 px-1.5 py-0.2 text-[9px] font-semibold text-amber-700 dark:text-amber-300">
@@ -306,13 +313,14 @@ export function MetaAtualGaugeCard({
       </div>
 
       <div className="border-t border-border/50 pt-2 text-[11px] text-muted-foreground flex items-center justify-between">
-        <span className="truncate">Base: {fmtBRL(realizado)}</span>
-        {metaComBase > 0 && (
+        <span className="truncate">Base: {realizado == null ? "—" : fmtBRL(realizado)}</span>
+        {metaComBase != null && metaComBase > 0 && (
           <span className="shrink-0 text-[10px] text-muted-foreground/80">
             de {fmtBRL(metaComBase)}
           </span>
         )}
       </div>
+      {rodape && <p className="pt-1 text-[10px] text-muted-foreground/80">{rodape}</p>}
     </div>
   );
 }

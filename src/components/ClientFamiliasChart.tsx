@@ -41,7 +41,10 @@ type ChartDatum = {
   farol: string;
   fill: string;
   categoria: string | null;
+  /** Meta oficial da família no período (da própria linha); null = sem meta ou valor restrito. */
   meta: number | null;
+  /** Meta padrão da categoria (planejamento, nunca a meta do atingimento). */
+  metaPadrao: number | null;
 };
 
 function PerformanceTooltip({
@@ -60,10 +63,12 @@ function PerformanceTooltip({
       <p className="mt-1">
         Atingimento real: {fmtPct(item.atingimento)} · {item.farol}
       </p>
-      <p>
-        Meta{item.categoria ? ` ${item.categoria}` : ""}:{" "}
-        {item.meta == null ? "—" : fmtCurrency(item.meta)}
-      </p>
+      <p>Meta oficial do período: {item.meta == null ? "—" : fmtCurrency(item.meta)}</p>
+      {item.metaPadrao != null && (
+        <p className="text-xs text-muted-foreground">
+          Padrão {item.categoria} (planejamento): {fmtCurrency(item.metaPadrao)}/mês
+        </p>
+      )}
     </div>
   );
 }
@@ -76,6 +81,8 @@ export function ClientFamiliasChart({
   reportId,
   clientName,
   semPerformance = false,
+  codigoErp = null,
+  codigosNewline = null,
 }: {
   repId: string;
   razaoSocial: string;
@@ -86,9 +93,19 @@ export function ClientFamiliasChart({
   clientName?: string;
   /** O cliente não foi localizado em nenhuma versão de Performance (dados do cadastro/legado). */
   semPerformance?: boolean;
+  /** Newline: código ERP do cadastro e códigos do vínculo da linha resolvida (homônimos). */
+  codigoErp?: string | null;
+  codigosNewline?: number[] | null;
 }) {
   // Fonte única: exatamente os mesmos dados derivados usados pelos cards.
-  const { data: bi = null, isLoading } = useClientBI(repId, razaoSocial, versionId);
+  const {
+    data: bi = null,
+    isLoading,
+    error: erroBI,
+  } = useClientBI(repId, razaoSocial, versionId, {
+    codigoErp,
+    codigos: codigosNewline,
+  });
   const [savingOg, setSavingOg] = useState(false);
   const [savedOg, setSavedOg] = useState(false);
   const autoSavedRef = useRef<string | null>(null);
@@ -104,7 +121,8 @@ export function ClientFamiliasChart({
         farol: f.farol ? FAROL_LABEL[f.farol] : "—",
         fill: FAROL_HEX[f.farol ?? "sem_compra"],
         categoria,
-        meta: getPerformancePortfolioTarget(categoria, f.familia),
+        meta: bi?.sigiloso ? null : (f.meta_linha ?? null),
+        metaPadrao: bi?.sigiloso ? null : getPerformancePortfolioTarget(categoria, f.familia),
       }));
   }, [bi, filterFams]);
 
@@ -112,15 +130,17 @@ export function ClientFamiliasChart({
   const semAtingimento =
     chartData.length > 0 && (bi?.familias ?? []).every((f) => f.atingimento_ratio == null);
   const vinculo = vinculoPendenteDaLinha(bi?.observacao);
-  const motivoVazio = semPerformance
-    ? "Cliente não localizado nas versões de Performance do representante."
-    : !bi
-      ? "Sem dados de Performance para este cliente na versão selecionada."
-      : semAtingimento
-        ? vinculo
-          ? `${MOTIVO_CELULA_TEXTO[vinculo]} na versão Newline ativa: ${MOTIVO_CELULA_DETALHE[vinculo].charAt(0).toLowerCase()}${MOTIVO_CELULA_DETALHE[vinculo].slice(1)}`
-          : "A versão de Performance não informa atingimento por família para este cliente."
-        : null;
+  const motivoVazio = erroBI
+    ? `Falha ao carregar a Performance: ${(erroBI as Error).message}`
+    : semPerformance
+      ? "Cliente não localizado nas versões de Performance do representante."
+      : !bi
+        ? "Sem dados de Performance para este cliente na versão selecionada."
+        : semAtingimento
+          ? vinculo
+            ? `${MOTIVO_CELULA_TEXTO[vinculo]} na versão Newline ativa: ${MOTIVO_CELULA_DETALHE[vinculo].charAt(0).toLowerCase()}${MOTIVO_CELULA_DETALHE[vinculo].slice(1)}`
+            : "A versão de Performance não informa atingimento por família para este cliente."
+          : null;
   const exibir = motivoVazio ? [] : chartData;
 
   // Sincroniza automaticamente o print em alta resolução para ser a imagem do card de WhatsApp

@@ -38,6 +38,7 @@ import {
   NaoPrioridadeChapter,
 } from "@/components/executive-report/ExecutiveChapters";
 import { ClientFamiliasChart } from "@/components/ClientFamiliasChart";
+import { CategoriaClienteExecutivo } from "@/components/executive-report/CategoriaClienteExecutivo";
 import { ActionEditDialog } from "@/components/executive-report/ActionEditDialog";
 import { EnviarEmailDialog } from "@/components/executive-report/EnviarEmailDialog";
 import { EnviarWhatsappDialog } from "@/components/executive-report/EnviarWhatsappDialog";
@@ -53,6 +54,9 @@ import { exportExecutiveReportPdf } from "@/lib/executive-report/pdf";
 import { buildExecutiveReadingFromImmersion } from "@/lib/executive-report/synthesis";
 import { extractTradeName } from "@/lib/executive-report/trade-name";
 import { resolveClientCommercialData } from "@/lib/client-commercial-resolver";
+import { useVersaoDosPeriodos } from "@/lib/performance-newline-selecao";
+import { PeriodoAnaliseNewline } from "@/components/newline/PeriodoAnaliseNewline";
+import { useCategoriaOficial } from "@/components/performance-metas/use-categoria-oficial";
 
 import {
   createExecutiveReport,
@@ -231,8 +235,10 @@ function RelatorioExecutivoPage() {
 
   const parentIsPartner = Boolean((parent?.structured_data as any)?.partner);
 
+  // Trocar o período de análise (aqui ou na Performance) recalcula atingimento e gráfico.
+  const versaoPeriodos = useVersaoDosPeriodos();
   const { data: commercial } = useQuery({
-    queryKey: ["exec-commercial", parentResolvedClientId, parentClientName],
+    queryKey: ["exec-commercial", parentResolvedClientId, parentClientName, versaoPeriodos],
     enabled: !parentIsPartner && Boolean(parentResolvedClientId || parentClientName),
     queryFn: async () => {
       let clientRow: any = null;
@@ -344,11 +350,20 @@ function RelatorioExecutivoPage() {
         geralPct: res.geralPct,
         periodoLabel: res.periodoLabel,
         // versão de Performance em que o cliente foi encontrado (o gráfico lê a mesma)
-        versionId: res.source === "performance_bi" ? (res.versionId ?? null) : null,
+        versionId:
+          res.source === "performance_bi" || res.source === "newline_periodo"
+            ? (res.versionId ?? null)
+            : null,
         source: res.source ?? null,
+        codigoErp: res.codigoErp ?? null,
+        codigosNewline: res.codigosNewline ?? null,
+        pendencia: res.pendencia ?? null,
       };
     },
   });
+
+  // Categoria oficial do histórico formal (quando implantado), independente do período.
+  const categoriaOficial = useCategoriaOficial(commercial?.clientId);
 
   // Leitura executiva = síntese estratégica na íntegra do relatório de imersão.
   const fullReading = useMemo(
@@ -364,7 +379,8 @@ function RelatorioExecutivoPage() {
       ? base.client.attainment || null
       : commercial?.geralPct != null
         ? `${commercial.geralPct.toFixed(1).replace(".", ",")}% · ${commercial.periodoLabel}`
-        : base.client.attainment || null;
+        : // Newline sem atingimento no período: a causa, não um percentual antigo do arquivo.
+          (commercial?.pendencia ?? (base.client.attainment || null));
     // No modelo compacto a leitura vem do próprio arquivo (resumo + tópicos).
     const compact = isCompactLayout(base);
     // Ação rejeitada sai do relatório, junto do bloco de diagnóstico que ficar sem ação.
@@ -401,10 +417,10 @@ function RelatorioExecutivoPage() {
         attainment,
         category: manual.has("category")
           ? base.client.category || null
-          : commercial?.categoria || base.client.category || null,
+          : categoriaOficial || commercial?.categoria || base.client.category || null,
       },
     };
-  }, [data, closed, commercial, fullReading, activeCompanyName, parent]);
+  }, [data, closed, commercial, categoriaOficial, fullReading, activeCompanyName, parent]);
 
   const { data: emailLogs = [] } = useQuery({
     queryKey: ["exec-email-logs", data?.id, historyOpen],
@@ -856,6 +872,9 @@ function RelatorioExecutivoPage() {
             }}
             onDeleteTopic={(i) => setTopicDeleting(i)}
           />
+          {!closed && commercial?.source === "newline_periodo" && (
+            <PeriodoAnaliseNewline repId={commercial.representativeId} className="print:hidden" />
+          )}
           {commercial?.representativeId && commercial?.razaoSocial && (
             <ClientFamiliasChart
               repId={commercial.representativeId}
@@ -863,9 +882,21 @@ function RelatorioExecutivoPage() {
               companyId={null}
               filterFams={[]}
               versionId={commercial.versionId}
-              semPerformance={commercial.source !== "performance_bi"}
+              semPerformance={
+                commercial.source !== "performance_bi" && commercial.source !== "newline_periodo"
+              }
+              codigoErp={commercial.codigoErp}
+              codigosNewline={commercial.codigosNewline}
               reportId={reportId}
               clientName={commercial.nomeFantasia || commercial.razaoSocial || clientName}
+            />
+          )}
+
+          {commercial?.representativeId && commercial?.razaoSocial && (
+            <CategoriaClienteExecutivo
+              repId={commercial.representativeId}
+              razaoSocial={commercial.razaoSocial}
+              versionId={commercial.versionId}
             />
           )}
 

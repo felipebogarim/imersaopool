@@ -142,3 +142,44 @@ describe("invariantes do motor Performance → BI", () => {
     expect(somaFam).toBeCloseTo(1, 10);
   });
 });
+
+describe("BI do representante em versão Newline com clientes não conciliados", () => {
+  it("cliente com vínculo/consolidador pendente fica fora dos indicadores e é contado à parte", () => {
+    const v = makeVersion("nl");
+    const ok = { ...makeRow([1, 1, 1, 1]), razao_social: "CONCILIADO" };
+    const pend: PerformanceRow = {
+      razao_social: "GRUPO PENDENTE",
+      categoria: "A",
+      familia_pct: {},
+      observacao: "Newline: vínculo pendente (grupo_pendente)",
+    };
+    const semVinculo: PerformanceRow = {
+      razao_social: "SEM VINCULO",
+      categoria: "A",
+      familia_pct: {},
+      observacao: "Newline: vínculo pendente (nao_encontrada)",
+    };
+    const so = calculateRepresentativeBI(v, [ok]);
+    const com = calculateRepresentativeBI(v, [ok, pend, semVinculo]);
+    expect(com.indice_geral).toBeCloseTo(so.indice_geral as number, 10);
+    expect(com.atingimento_geral_ratio).toBe(so.atingimento_geral_ratio);
+    expect(com.clientes_pendentes).toBe(2);
+    expect(com.clientes.map((c) => [c.razao_social, c.pendente ?? null, c.indice])).toEqual([
+      ["CONCILIADO", null, so.clientes[0].indice],
+      ["GRUPO PENDENTE", "consolidador_pendente", null],
+      ["SEM VINCULO", "cliente_sem_vinculo", null],
+    ]);
+    expect(com.erros.some((e) => e.includes("PENDENTE"))).toBe(false);
+  });
+
+  it("planilha manual sem observação Newline mantém o cálculo de antes", () => {
+    const v = makeVersion("m");
+    const rows = [
+      makeRow([0.5, null, 1, 1]),
+      { ...makeRow([null, null, null, null]), razao_social: "SEM DADOS" },
+    ];
+    const r = calculateRepresentativeBI(v, rows);
+    expect(r.clientes_pendentes).toBe(0);
+    expect(r.clientes).toHaveLength(2);
+  });
+});

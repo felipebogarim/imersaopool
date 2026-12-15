@@ -44,6 +44,14 @@ import {
 } from "@/lib/performance-metas.functions";
 import type { GoalReviewStatus } from "@/lib/performance-metas-persistence";
 import { RepMetasPerformanceChart, RepSuggestionHistory } from "./RepMetasClientVisuals";
+import { useRepPortalData } from "@/components/rep-portal/RepPortalChrome";
+import { PeriodoAnaliseNewline } from "@/components/newline/PeriodoAnaliseNewline";
+import { atingimentoNewlineParaPortal } from "@/lib/performance-newline-metas";
+import {
+  linhaNewlineDaCarteira,
+  situacaoNewlineDaCarteira,
+  useNewlineDosReps,
+} from "./use-metas-newline";
 
 type Sugestao = { valor: number | null; justificativa: string };
 type Sugestoes = Record<CanonicalFamily, Sugestao>;
@@ -65,7 +73,34 @@ export function RepMetasCliente({ rowId }: { rowId: string }) {
     queryKey: ["rep-metas", rowId],
     queryFn: () => getFn({ data: { rowId } }),
   });
-  const view = data?.available ? data.view : null;
+  const viewBase = data?.available ? data.view : null;
+  // Representante Newline: atingimento do motor oficial no período escolhido (o servidor devolve
+  // ao representante só percentuais, sem R$). Excel: a versão da planilha, como antes.
+  const repId = useRepPortalData().data?.rep.id ?? null;
+  const { data: nlMap } = useNewlineDosReps(repId ? [repId] : []);
+  const nl = repId ? nlMap?.get(repId) : undefined;
+  const situacaoNewline =
+    viewBase && nl ? situacaoNewlineDaCarteira(nl, viewBase.cliente ?? "") : null;
+  const view = useMemo((): RepGoalsView | null => {
+    if (!viewBase || !nl) return viewBase;
+    if ("erro" in nl)
+      return {
+        ...viewBase,
+        atingimento: {},
+        performance_period: { label: "Performance Newline indisponível", inicio: null, fim: null },
+      };
+    const r = linhaNewlineDaCarteira(nl, viewBase.cliente ?? "");
+    const d = nl.dados[0];
+    return {
+      ...viewBase,
+      atingimento: atingimentoNewlineParaPortal(r?.linha ?? null),
+      performance_period: {
+        label: d?.periodo.rotulo ?? nl.rotulo,
+        inicio: d?.competencias[0] ?? null,
+        fim: d?.competencias[d.competencias.length - 1] ?? null,
+      },
+    };
+  }, [viewBase, nl]);
   const [salvo, setSalvo] = useState<Sugestoes>(() => fromView(null));
   const [edit, setEdit] = useState<Sugestoes>(() => fromView(null));
   const [saving, setSaving] = useState(false);
@@ -76,10 +111,10 @@ export function RepMetasCliente({ rowId }: { rowId: string }) {
   const [selected, setSelected] = useState<CanonicalFamily>(METAS_FAMILIES[0]);
 
   useEffect(() => {
-    if (!view) return;
-    setSalvo(fromView(view));
-    setEdit(fromView(view));
-  }, [view]);
+    if (!viewBase) return;
+    setSalvo(fromView(viewBase));
+    setEdit(fromView(viewBase));
+  }, [viewBase]);
 
   const alterados = useMemo(
     () =>
@@ -164,11 +199,17 @@ export function RepMetasCliente({ rowId }: { rowId: string }) {
           <div className="overflow-hidden rounded-xl border bg-background shadow-sm">
             <div className="border-b px-5 py-4">
               <h2 className="text-lg font-semibold">{view.cliente || "Cliente"}</h2>
+              <PeriodoAnaliseNewline repId={repId} className="mt-3" />
+              {situacaoNewline && (
+                <p className="mt-2 text-xs text-muted-foreground">{situacaoNewline}</p>
+              )}
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 <PeriodCard
                   label="Período de performance avaliado"
-                  value={performancePeriodLabel(view.performance_period)}
-                  detail="Período usado no cálculo dos resultados e atingimentos"
+                  value={view.situacaoNewline ? "Indisponível no portal" : performancePeriodLabel(view.performance_period)}
+                  detail={view.situacaoNewline
+                    ? view.situacaoNewline
+                    : "Período usado no cálculo dos resultados e atingimentos"}
                 />
                 <PeriodCard
                   label="Vigência das metas"

@@ -1,0 +1,6 @@
+# Autonomia dos agentes na homologação: implantar um commit já publicado, reiniciar a app e
+# validar a instalação. validar é o script fixo root-owned (lê os segredos só para conferir
+# que não vazaram, sem imprimi-los) e vai sem argumentos: "" proíbe qualquer argumento.
+poolflux ALL=(root) NOPASSWD: /opt/imersao-homolog/bin/atualizar-app
+poolflux ALL=(root) NOPASSWD: /usr/bin/systemctl restart imersao-homolog-app.service
+poolflux ALL=(root) NOPASSWD: /opt/imersao-homolog/bin/validar ""

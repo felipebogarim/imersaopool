@@ -392,3 +392,43 @@ describe("consultas administrativas do worker", () => {
     expect(inseridas).toEqual([]);
   });
 });
+
+describe("certificação de recorte pelo gateway", () => {
+  const item = {
+    filial: 1,
+    numero_nota: 100,
+    serie_nota: "1",
+    item_seq: 1,
+    cod_representante: 4939,
+    competencia: "2026-10-01",
+    cod_cliente: 55,
+    familia: "PERFIL",
+    valor_mercadoria: 10.5,
+    valor_total: null,
+    tipo_doc: 1,
+    tipo_pedido: 1,
+    entrega_futura: null,
+  };
+  const args = {
+    _company: NEWLINE_COMPANY_ID,
+    _cod_representante: 4939,
+    _competencia: "2026-10-01",
+    _sha256: "a".repeat(64),
+    _extraido_em: "2026-12-15T12:00:00.000-03:00",
+    _itens: [item],
+  };
+  it("aceita o manifesto completo, inclusive vazio", () => {
+    expect(validarChamada({ fn: "newline_svc_certificar_recorte", args }).ok).toBe(true);
+    expect(
+      validarChamada({ fn: "newline_svc_certificar_recorte", args: { ...args, _itens: [] } }).ok,
+    ).toBe(true);
+  });
+  it("recusa hash inválido, campo extra e outra empresa", () => {
+    for (const a of [
+      { ...args, _sha256: "x" },
+      { ...args, _itens: [{ ...item, extra: 1 }] },
+      { ...args, _company: "00000000-0000-0000-0000-000000000000" },
+    ])
+      expect(validarChamada({ fn: "newline_svc_certificar_recorte", args: a }).ok).toBe(false);
+  });
+});

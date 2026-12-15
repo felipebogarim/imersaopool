@@ -63,7 +63,11 @@ const tedious = import("tedious");
 export class NewlineSql {
   private conn: TConnection | null = null;
   private erroConexao: Error | null = null;
-  constructor(private cfg: SqlConfig, private leituraConfirmada = false) {}
+  /** leituraConfirmada: READ COMMITTED (certificação); padrão READ UNCOMMITTED (sincronização). */
+  constructor(
+    private cfg: SqlConfig,
+    private leituraConfirmada = false,
+  ) {}
 
   /** Executa com reconexão e novas tentativas (o servidor da Newline reseta conexões esporadicamente). */
   async comRetentativa<T>(oQue: string, fn: () => Promise<T>, tentativas = 4): Promise<T> {

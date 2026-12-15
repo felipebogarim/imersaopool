@@ -48,30 +48,35 @@ export function RevisarVinculoDialog({
 }) {
   const [escolhido, setEscolhido] = useState<string | null>(confirmedClientId);
   const [saving, setSaving] = useState(false);
-  const { data: candidatos = [], isLoading } = useQuery({
-    queryKey: ["performance-metas", "vinculo", repId, razaoSocial],
+  const { data: candidatos = [], isLoading, isError } = useQuery({
+    queryKey: ["performance-metas", "vinculo", repId, rowId, razaoSocial],
     enabled: open && !!repId,
     queryFn: async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("clients")
-        .select("id, razao_social, nome_fantasia, categoria")
+        .select("id, razao_social, nome_fantasia, categoria, codigo_erp")
         .eq("representative_id", repId as string)
         .limit(1000);
+      if (error) throw error;
       return (data ?? []).filter((c) => matchPerformanceRow(razaoSocial, c));
     },
   });
 
-  // Sem confirmação prévia, um único candidato já vem selecionado.
   useEffect(() => {
-    if (!escolhido && candidatos.length === 1) setEscolhido(candidatos[0].id);
-  }, [candidatos, escolhido]);
+    if (open) setEscolhido(confirmedClientId);
+  }, [open, rowId, confirmedClientId]);
+
+  const candidato = candidatos.find((c) => c.id === escolhido);
+  const podeConfirmar = enabled && !saving && !isError && !!candidato
+    && escolhido !== confirmedClientId;
 
   async function confirmar() {
-    if (!escolhido) return;
+    if (!podeConfirmar || !candidato) return;
     setSaving(true);
     try {
-      const res = await confirmMetasLink({ data: { rowId, clientId: escolhido } });
-      if (res.available) onConfirmed(res.state);
+      const res = await confirmMetasLink({ data: { rowId, clientId: candidato.id } });
+      if (!res.available) throw new Error("A confirmação do vínculo está indisponível.");
+      onConfirmed(res.state);
       toast.success("Vínculo confirmado.");
       onOpenChange(false);
     } catch (e) {
@@ -89,8 +94,8 @@ export function RevisarVinculoDialog({
             <Link2 className="h-4 w-4" /> Revisar vínculo
           </DialogTitle>
           <DialogDescription>
-            A linha de Performance é ligada ao cadastro pelo nome (razão social), como na
-            importação. Confirmar o vínculo é opcional e não altera o cadastro de clientes.
+            Confira o código ERP e o ID antes de confirmar. A operação vincula o ciclo de referência
+            e os ciclos posteriores da mesma linha.
           </DialogDescription>
         </DialogHeader>
 
@@ -113,6 +118,10 @@ export function RevisarVinculoDialog({
               <p className="text-xs text-muted-foreground">Representante não identificado.</p>
             ) : isLoading ? (
               <Loader2 className="h-4 w-4 animate-spin text-primary" />
+            ) : isError ? (
+              <p role="alert" className="text-xs text-destructive">
+                Não foi possível consultar os cadastros da carteira.
+              </p>
             ) : candidatos.length === 0 ? (
               <p className="text-xs text-amber-700 dark:text-amber-400">
                 Nenhum cadastro compatível encontrado na carteira deste representante.
@@ -120,34 +129,43 @@ export function RevisarVinculoDialog({
             ) : (
               <ul className="space-y-1.5">
                 {candidatos.map((c) => (
-                  <li
-                    key={c.id}
-                    onClick={() => enabled && setEscolhido(c.id)}
-                    className={cn(
-                      "flex items-center justify-between gap-2 rounded-md border px-3 py-2",
-                      enabled && "cursor-pointer hover:bg-muted/50",
-                      escolhido === c.id ? "border-primary bg-primary/5" : "border-border",
-                    )}
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5 truncate">
-                      {confirmedClientId === c.id && (
-                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      disabled={!enabled || saving}
+                      aria-pressed={escolhido === c.id}
+                      onClick={() => setEscolhido(c.id)}
+                      className={cn(
+                        "flex w-full items-start justify-between gap-2 rounded-md border px-3 py-2 text-left",
+                        "enabled:cursor-pointer enabled:hover:bg-muted/50",
+                        escolhido === c.id ? "border-primary bg-primary/5" : "border-border",
                       )}
-                      {c.razao_social}
-                      {c.nome_fantasia ? (
-                        <span className="text-muted-foreground"> · {c.nome_fantasia}</span>
-                      ) : null}
-                    </span>
-                    <Badge
-                      variant="outline"
-                      className={
-                        categoria && c.categoria && c.categoria !== categoria
-                          ? "border-amber-500/40 text-amber-700 dark:text-amber-400"
-                          : ""
-                      }
                     >
-                      {c.categoria ?? "—"}
-                    </Badge>
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-1.5">
+                          {confirmedClientId === c.id && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          )}
+                          {c.razao_social}
+                          {c.nome_fantasia && (
+                            <span className="text-muted-foreground"> · {c.nome_fantasia}</span>
+                          )}
+                        </span>
+                        <span className="block break-all text-xs text-muted-foreground">
+                          ERP {c.codigo_erp || "—"} · ID {c.id}
+                        </span>
+                      </span>
+                      <Badge
+                        variant="outline"
+                        className={
+                          categoria && c.categoria && c.categoria !== categoria
+                            ? "border-amber-500/40 text-amber-700 dark:text-amber-400"
+                            : ""
+                        }
+                      >
+                        {c.categoria ?? "—"}
+                      </Badge>
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -166,7 +184,7 @@ export function RevisarVinculoDialog({
           </Button>
           <Button
             onClick={confirmar}
-            disabled={!enabled || !escolhido || saving || escolhido === confirmedClientId}
+            disabled={!podeConfirmar}
             title={enabled ? undefined : "Disponível após a aplicação da migration"}
           >
             {saving && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />}

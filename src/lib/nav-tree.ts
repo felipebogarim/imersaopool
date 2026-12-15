@@ -36,7 +36,6 @@ export const NAV_TREE: NavGroup[] = [
       },
       { key: "performance.bi-clientes", label: "BI Clientes", to: "/performance/bi-clientes" },
       { key: "performance.metas", label: "METAS", to: "/performance/metas" },
-      { key: "performance.newline", label: "Performance Newline", to: "/performance/newline" },
     ],
   },
   {
@@ -158,7 +157,7 @@ export const NAV_TREE: NavGroup[] = [
     key: "em-revisao",
     label: "Em revisão",
     children: [
-      { key: "price.equivalencias", label: "Pricing · Equivalências", to: "/price/equivalencias" },
+      { key: "price.equivalencias", label: "Price - equivalência", to: "/price/equivalencias" },
       {
         key: "price.validacao",
         label: "Pricing · Validação de Comparáveis",

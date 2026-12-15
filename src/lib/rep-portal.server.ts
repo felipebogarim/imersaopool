@@ -9,6 +9,7 @@ import {
   type ActionStatus,
 } from "@/lib/action-tracking";
 import { listActionsForRep, notifySubmission, sendSystemEmail } from "@/lib/action-tracking.server";
+import { representantesNewline } from "@/lib/newline-fonte.server";
 import { needsRepFirstAccess } from "@/lib/rep-first-access";
 import { METAS_FAMILIES } from "@/lib/performance-metas";
 import { buildRepMetasAccessUrl } from "@/lib/rep-metas-access";
@@ -542,6 +543,9 @@ export async function loadRepMetasDetailExtras(
   cliente: string;
   categoria: string | null;
   familia_pct: Record<string, unknown> | null;
+  fonteNewline: boolean;
+  atingimentoNewline: RepGoalsView["atingimento"] | null;
+  situacaoNewline: string | null;
   performance_period: {
     label: string | null;
     inicio: string | null;
@@ -552,7 +556,7 @@ export async function loadRepMetasDetailExtras(
   const { data: row, error } = await admin
     .from("rep_performance_rows")
     .select(
-      "razao_social, categoria, familia_pct, rep_performance_uploads!inner(representative_id, periodo_label, periodo_inicio, periodo_fim)",
+      "company_id, upload_id, razao_social, categoria, familia_pct, rep_performance_uploads!inner(representative_id, periodo_label, periodo_inicio, periodo_fim)",
     )
     .eq("id", rowId)
     .eq("rep_performance_uploads.representative_id", repId)
@@ -575,10 +579,32 @@ export async function loadRepMetasDetailExtras(
     suggestionHistory = groupRepSuggestionHistory(history ?? []);
   }
 
+  const fonteNewline = (await representantesNewline([repId])).has(repId);
+  let atingimentoNewline: RepGoalsView["atingimento"] | null = null;
+  let situacaoNewline: string | null = null;
+  if (fonteNewline) {
+    try {
+      if (!upload?.periodo_inicio || !upload?.periodo_fim) throw new Error("Período indisponível.");
+      const { indicesNewlineDoUpload } = await import("./newline-consumidor.server");
+      const { clientes } = await indicesNewlineDoUpload(
+        row.company_id, repId, row.upload_id, upload.periodo_inicio, upload.periodo_fim,
+      );
+      const cliente = clientes.get(rowId);
+      if (!cliente) throw new Error("Vínculo Newline indisponível para este cliente.");
+      atingimentoNewline = Object.fromEntries(Object.entries(cliente.familias)
+        .filter(([, ratio]) => ratio !== null).map(([familia, ratio]) => [familia, { ratio, fonte: "realizado" }]));
+    } catch (e) {
+      situacaoNewline = e instanceof Error && /^(Aguardando certificação|Divergente|Indisponível) ·/.test(e.message)
+        ? e.message : "Consulta oficial Newline indisponível para este cliente.";
+    }
+  }
   return {
+    fonteNewline,
+    atingimentoNewline,
+    situacaoNewline,
     cliente: String(row.razao_social ?? "").trim(),
     categoria: row.categoria ?? null,
-    familia_pct: (row.familia_pct as Record<string, unknown>) ?? null,
+    familia_pct: fonteNewline ? null : (row.familia_pct as Record<string, unknown>) ?? null,
     performance_period: {
       label: upload?.periodo_label ?? null,
       inicio: upload?.periodo_inicio ?? null,
@@ -679,6 +705,7 @@ export async function loadRepMetasBi(rep: PortalRep): Promise<{
   totalClientes: number;
 }> {
   const rows = await listRepMetasRows(rep.id);
+  const fonteNewline = (await representantesNewline([rep.id])).has(rep.id);
   const targets = rows.filter((r) => r.hasGoals);
   const facts: RepMetasBiBackendFact[] = [];
 
@@ -692,7 +719,7 @@ export async function loadRepMetasBi(rep: PortalRep): Promise<{
           _representative_id: rep.id,
         });
         if (error) throw new Error("Não foi possível consolidar as metas da carteira.");
-        return { row, view: repView(data as GoalsState, row.categoria) };
+        return { row, view: repView(data as GoalsState, row.categoria, null, fonteNewline) };
       }),
     );
     for (const { row, view } of states) {

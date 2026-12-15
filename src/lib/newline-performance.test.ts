@@ -329,3 +329,53 @@ describe("aptidaoVersaoNewline", () => {
     ).toBe("apto_com_ressalvas");
   });
 });
+
+it("atribui os quatro códigos ROVA à linha consolidada mesmo com uma filial anterior", () => {
+  const membros = [
+    [4832, "VILA DAS LAMPADAS LTDA"],
+    [5026, "ROVA ILUMINACAO LTDA"],
+    [6001, "ROVA ILUMINACAO LTDA"],
+    [6003, "RV SOLUCOES EM ILUMINACAO LTDA"],
+  ] as const;
+  const linhas = [
+    { ordem: 1, razao_social: membros[0][1], categoria: null, metas: { PERFIL: 50 } },
+    { ordem: 2, razao_social: membros[1][1], categoria: null, metas: { PERFIL: 30 } },
+  ];
+  const r = montarPerformanceNewline({
+    base: { ...base, rows: linhas },
+    competencias: [comp[0]],
+    clientesPF: membros.map(([codigo, razao_social]) => ({
+      id: String(codigo), codigo_erp: String(codigo), razao_social, nome_fantasia: null,
+    })),
+    clientesNL: membros.map(([codigo, razao]) => ({
+      codigo, razao, fantasia: null, consolidador: 5026, consolidador_nome: membros[1][1],
+      status: "A", categoria: null,
+    })),
+    decisoes: [{ cod_cliente: 5026, status: "confirmada", agrupamento: "grupo_confirmado" }],
+    agregados: membros.map(([cod_cliente]) => ({ cod_cliente, competencia: comp[0], familia: "PERFIL", valor: 10 })),
+  });
+  expect(r.linhas).toHaveLength(2);
+  expect(r.linhas[0].vinculo.status).toBe("conflito");
+  expect(r.linhas[1]).toMatchObject({
+    vinculo: { status: "grupo_confirmado", cod_clientes: [4832, 5026, 6001, 6003] },
+    realizado: { PERFIL: 40 }, metas: { PERFIL: 30 },
+  });
+  expect(r.diagnostico.total_atribuido).toBe(40);
+});
+
+it("usa o vínculo explícito pela identidade PoolFlux e não reaproveita código ambíguo", () => {
+  const r = montarPerformanceNewline({
+    base: { ...base, rows: [{ ordem: 1, razao_social: "CADASTRO VALIDADO", categoria: null, metas: {} }] },
+    competencias: [comp[0]],
+    clientesPF: [{ id: "cliente", codigo_erp: null, razao_social: "CADASTRO VALIDADO", nome_fantasia: null }],
+    clientesNL: nl,
+    decisoes: [
+      { cod_cliente: 1, client_id: "cliente", status: "confirmada", agrupamento: "pendente" },
+      { cod_cliente: 3, status: "ambigua", agrupamento: "pendente" },
+    ],
+    agregados: [1, 3].map((cod_cliente) => ({ cod_cliente, competencia: comp[0], familia: "PERFIL", valor: 10 })),
+  });
+  expect(r.linhas).toHaveLength(1);
+  expect(r.linhas[0].vinculo.cod_clientes).toEqual([1]);
+  expect(r.diagnostico.codigos_pendentes).toEqual([3]);
+});

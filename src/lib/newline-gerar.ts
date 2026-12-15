@@ -102,9 +102,10 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
   if (!base.rows?.length)
     throw new Error("Upload-base sem linhas de clientes: não há metas para comparar com a Newline");
   if (a.competenciaMensal) {
-    const metas = await rpc("newline_svc_monthly_goals", {
-      _upload_id: a.baseUploadId, _competencia: a.competenciaMensal,
-    }) as Record<string, Record<string, number>>;
+    const metas = (await rpc("newline_svc_monthly_goals", {
+      _upload_id: a.baseUploadId,
+      _competencia: a.competenciaMensal,
+    })) as Record<string, Record<string, number>>;
     const inicio = new Date(`${a.competenciaMensal}T00:00:00.000Z`);
     inicio.setUTCMonth(inicio.getUTCMonth() + 1, 0);
     base = {
@@ -114,16 +115,23 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
       rows: base.rows.map((row) => {
         const valores = metas[String(row.ordem)] ?? {};
         return {
-          ...row, metas: valores, total_meta: Object.keys(valores).length
-            ? Object.values(valores).reduce((soma, meta) => soma + meta, 0) : null,
-          realizado: {}, media: {}, familia_pct: null,
+          ...row,
+          metas: valores,
+          total_meta: Object.keys(valores).length
+            ? Object.values(valores).reduce((soma, meta) => soma + meta, 0)
+            : null,
+          realizado: {},
+          media: {},
+          familia_pct: null,
         };
       }),
     };
   }
-  const semValores = !a.competenciaMensal && base.rows.every(
-    (r) => !Object.keys(r.realizado ?? {}).length && !Object.keys(r.media ?? {}).length,
-  );
+  const semValores =
+    !a.competenciaMensal &&
+    base.rows.every(
+      (r) => !Object.keys(r.realizado ?? {}).length && !Object.keys(r.media ?? {}).length,
+    );
   if (semValores) {
     const linhas = a.linhasDaBase
       ? await a.linhasDaBase(a.baseUploadId)
@@ -137,6 +145,7 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
     }));
   }
   const regra = a.regraEntregaFutura ?? "faturamento";
+  if (!base.periodo_inicio || !base.periodo_fim) throw new Error("Planilha-base sem período");
   const competencias = competenciasEntre(base.periodo_inicio, base.periodo_fim);
 
   const [agregados, clientesNL, clientesPF, decisoes] = await Promise.all([
@@ -163,7 +172,8 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
     decisoes: decisoes ?? [],
   };
   let res = montarPerformanceNewline({
-    ...entrada, modalidade: a.competenciaMensal ? "realizado" : undefined,
+    ...entrada,
+    modalidade: a.competenciaMensal ? "realizado" : undefined,
   });
   let comparacao = compararComBase(base, res);
   let criterioModalidade = "valores da planilha";
@@ -212,7 +222,13 @@ export async function gerarUploadNewline(rpc: Rpc, a: GerarArgs) {
       gerado_por: a.geradoPor ?? null,
       ativar: a.ativar ?? false,
       diagnostico: a.competenciaMensal
-        ? { ...res.diagnostico, competencia_mensal: a.competenciaMensal, clientes_sem_meta_vigente: res.linhas.filter((linha) => !Object.keys(linha.metas).length).length }
+        ? {
+            ...res.diagnostico,
+            competencia_mensal: a.competenciaMensal,
+            clientes_sem_meta_vigente: res.linhas.filter(
+              (linha) => !Object.keys(linha.metas).length,
+            ).length,
+          }
         : res.diagnostico,
       comparacao: resumoComparacao,
       rows: res.linhas,

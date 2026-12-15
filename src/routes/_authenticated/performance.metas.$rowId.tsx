@@ -1,12 +1,22 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/AppShell";
+import { PeriodoAnaliseNewline } from "@/components/newline/PeriodoAnaliseNewline";
+import { CategoriaDecisaoPainel } from "@/components/performance-metas/CategoriaDecisaoPainel";
+import { categoriaOficialFn, clienteOficialDaLinhaFn } from "@/lib/categoria-oficial.functions";
 import { MetasPainel, type MetasClienteInfo } from "@/components/performance-metas/MetasPainel";
 import { useMetasViewer } from "@/components/performance-metas/use-metas-viewer";
 import { getMetasGoals } from "@/lib/performance-metas.functions";
+import { baseMetasDaLinha, metaDoPeriodo } from "@/lib/performance-newline-metas";
+import {
+  linhaNewlineDaCarteira,
+  situacaoNewlineDaCarteira,
+  useApuracaoCategoria,
+  useNewlineDosReps,
+} from "@/components/performance-metas/use-metas-newline";
 
 export const Route = createFileRoute("/_authenticated/performance/metas/$rowId")({
   head: () => ({ meta: [{ title: "Metas do cliente — PoolFlux" }] }),
@@ -56,6 +66,79 @@ function MetasClientePage() {
     },
   });
 
+  // Representante Newline: indicadores e base do motor por período (o período escolhido na
+  // Performance), no lugar dos valores da versão gravada. Excel: nada muda.
+  const { data: newline, isLoading: loadingNewline } = useNewlineDosReps(
+    cliente?.repId ? [cliente.repId] : [],
+  );
+  // Faixa de categoria: faturamento real da janela da revisão oficial, não do período de análise.
+  const { data: apuracaoCategoria } = useApuracaoCategoria(
+    cliente?.repId ?? null,
+    cliente?.razaoSocial ?? null,
+  );
+  // Categoria oficial e vigência pelo cadastro do consolidador da linha (códigos Newline do vínculo,
+  // nunca o nome). Sem linha Newline (Excel): a categoria da versão, sem vigência registrada.
+  const nlRep = cliente?.repId ? newline?.get(cliente.repId) : undefined;
+  const codigosLinha =
+    (cliente && linhaNewlineDaCarteira(nlRep, cliente.razaoSocial)?.linha?.cod_clientes) || [];
+  const { data: oficial } = useQuery({
+    queryKey: ["categoria-oficial", "metas", codigosLinha.join(",")],
+    enabled: codigosLinha.length > 0,
+    queryFn: async () => {
+      const c = await clienteOficialDaLinhaFn({ data: { codigos: codigosLinha } });
+      return c ? categoriaOficialFn({ data: { clientId: c.clientIdOficial } }) : null;
+    },
+  });
+  const clienteEfetivo = useMemo((): MetasClienteInfo | null => {
+    if (!cliente) return null;
+    const nl = cliente.repId ? newline?.get(cliente.repId) : undefined;
+    if (!nl) return { ...cliente, apuracaoCategoria: apuracaoCategoria ?? null };
+    const r = linhaNewlineDaCarteira(nl, cliente.razaoSocial);
+    const situacaoNewline = situacaoNewlineDaCarteira(nl, cliente.razaoSocial);
+    if (!r)
+      return {
+        ...cliente,
+        apuracaoCategoria: apuracaoCategoria ?? null,
+        baseNewline: null,
+        metaPeriodo: null,
+        situacaoNewline,
+        totalPct: null,
+        familiaPct: {},
+      };
+    const l = r.linha && !r.linha.pendente ? r.linha : null;
+    const comps = r.dados.competencias;
+    const ult = comps[comps.length - 1];
+    const familiaPct: Record<string, number | null> = {};
+    if (l) for (const [f, c] of Object.entries(l.familias)) familiaPct[f] = c.atingimento;
+    return {
+      ...cliente,
+      apuracaoCategoria: apuracaoCategoria ?? null,
+      // Categoria oficial registrada (a da planilha-base), não muda com o período de análise.
+      categoria: cliente.categoria ?? r.linha?.categoria ?? null,
+      periodoLabel: r.dados.periodo.rotulo,
+      periodoInicio: comps[0] ?? cliente.periodoInicio,
+      periodoFim: ult
+        ? new Date(Date.UTC(+ult.slice(0, 4), +ult.slice(5, 7), 0)).toISOString().slice(0, 10)
+        : cliente.periodoFim,
+      totalPct: l ? l.total.atingimento : null,
+      familiaPct,
+      baseNewline: l ? baseMetasDaLinha(r.dados.resultado, l) : null,
+      metaPeriodo: metaDoPeriodo(r.dados.resultado, l, r.dados.periodo.rotulo),
+      situacaoNewline,
+    };
+  }, [cliente, newline, apuracaoCategoria]);
+  const clienteComCategoria = useMemo((): MetasClienteInfo | null => {
+    const c = clienteEfetivo ?? cliente ?? null;
+    if (!c || !oficial) return c;
+    // Com histórico implantado, a categoria oficial vem dele; vigência só com decisão formal.
+    return {
+      ...c,
+      categoria:
+        oficial.historico === "disponivel" ? (oficial.categoria ?? c.categoria) : c.categoria,
+      categoriaVigenteDesde: oficial.vigenteDesde,
+    };
+  }, [clienteEfetivo, cliente, oficial]);
+
   const isGestor = viewer.role === "gestor";
   // Metas gravadas (gestão). Funções ausentes no banco → { available: false } (tela avisa).
   const { data: persisted, isLoading: loadingGoals } = useQuery({
@@ -88,8 +171,12 @@ function MetasClientePage() {
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Voltar para a carteira
         </Link>
+        {!forbidden && <PeriodoAnaliseNewline repId={cliente?.repId} />}
 
-        {isLoading || viewer.loading || (isGestor && loadingGoals) ? (
+        {isLoading ||
+        viewer.loading ||
+        (isGestor && loadingGoals) ||
+        (!!cliente?.repId && loadingNewline) ? (
           <div className="flex justify-center py-16">
             <Loader2 className="h-6 w-6 animate-spin text-primary" />
           </div>
@@ -103,12 +190,15 @@ function MetasClientePage() {
           <MetasPainel
             rowId={rowId}
             persisted={persisted ?? { available: false }}
-            cliente={cliente}
+            cliente={clienteComCategoria ?? cliente}
             role={role}
             canPreview={isGestor}
             previewRep={previewRep}
             onPreviewChange={setPreviewRep}
           />
+        )}
+        {isGestor && !previewRep && oficial?.clientIdOficial && (
+          <CategoriaDecisaoPainel clientId={oficial.clientIdOficial} />
         )}
       </div>
     </div>

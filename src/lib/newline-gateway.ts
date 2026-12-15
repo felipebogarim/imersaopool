@@ -135,6 +135,49 @@ export const CHAMADAS_WORKER = {
     })
     .strict(),
   newline_svc_totais: z.object({ _company: empresa, _inicio: data, _fim: data }).strict(),
+  // Atualização protegida (botão da Performance): uma carteira × mês por chamada, tudo ou nada.
+  newline_svc_apply_month_rep: z
+    .object({
+      _run: uuid,
+      _company: empresa,
+      _inicio: data,
+      _fim: data,
+      _cod_representante: inteiro,
+      _itens: z.array(fatItem).max(30000),
+    })
+    .strict(),
+  // Certificação histórica de um recorte representante × competência fechada: o banco compara item a
+  // item e só grava a evidência se não houver diferença (newline_svc_certificar_recorte).
+  newline_svc_certificar_recorte: z
+    .object({
+      _company: empresa,
+      _cod_representante: inteiro,
+      _competencia: data,
+      _sha256: z.string().regex(/^[0-9a-f]{64}$/),
+      _extraido_em: z.string().datetime({ offset: true }),
+      _itens: z
+        .array(
+          z
+            .object({
+              filial: inteiro,
+              numero_nota: z.number().int(),
+              serie_nota: z.string().max(10),
+              item_seq: inteiro,
+              cod_representante: inteiro,
+              competencia: data,
+              cod_cliente: inteiro.nullable(),
+              familia: z.string().max(40).nullable(),
+              valor_mercadoria: z.number(),
+              valor_total: z.number().nullable(),
+              tipo_doc: z.number().int(),
+              tipo_pedido: z.number().int(),
+              entrega_futura: z.enum(["simples_faturamento", "remessa"]).nullable(),
+            })
+            .strict(),
+        )
+        .max(30000),
+    })
+    .strict(),
   newline_svc_auto_map_reps: z.object({ _company: empresa }).strict(),
   newline_svc_reps_newline: z.object({ _company: empresa }).strict(),
   newline_svc_finish_run: z

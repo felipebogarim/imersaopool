@@ -6,6 +6,19 @@ import {
 } from "./performance-bi-engine";
 import { sanitizeRatio } from "./performance-metrics";
 import { sortPerformanceVersions } from "./performance-periods";
+import type { AlvoCliente } from "./performance-newline-metas";
+import type { ClienteNewline } from "./performance-newline-cliente";
+
+type BuscaNewline = (repId: string, alvo: AlvoCliente) => Promise<ClienteNewline | null>;
+const buscaNewlinePadrao: BuscaNewline = async (repId, alvo) =>
+  (await import("./performance-newline-cliente")).clienteNewlineNoPeriodo(repId, alvo);
+
+/** Representante pelo código ERP do cadastro no vínculo de representante aprovado (ou null). */
+type RepresentanteDoCodigo = (clientId: string) => Promise<string | null>;
+const representantePadrao: RepresentanteDoCodigo = async (clientId) => {
+  const { representanteDoClienteFn } = await import("./performance-newline.functions");
+  return (await representanteDoClienteFn({ data: { clientId } }))?.representativeId ?? null;
+};
 
 export interface ResolvedClientCommercialData {
   status: "linked" | "not_found";
@@ -21,8 +34,16 @@ export interface ResolvedClientCommercialData {
     pct: number;
     status: string;
   }>;
-  source: "performance_bi" | "legacy_bi" | "client_record";
+  source: "performance_bi" | "legacy_bi" | "client_record" | "newline_periodo";
   versionId?: string | null;
+  /** Sem atingimento geral: o motivo (vínculo pendente, sem meta, falha de consulta…). */
+  pendencia?: string | null;
+  /**
+   * Newline: identificação da linha resolvida (código ERP do cadastro e códigos do vínculo). O
+   * gráfico por família localiza a mesma linha por eles, não só pela razão social (homônimos).
+   */
+  codigoErp?: string | null;
+  codigosNewline?: number[] | null;
 }
 
 export function normalizeCommercialName(text?: string | null): string {
@@ -46,16 +67,15 @@ export function stripCorporateSuffixes(text?: string | null): string {
 
 export function matchPerformanceRow(
   rowRazaoSocial: string | null | undefined,
-  clientInfo: { razao_social?: string | null; nome_fantasia?: string | null }
+  clientInfo: { razao_social?: string | null; nome_fantasia?: string | null },
 ): boolean {
   if (!rowRazaoSocial) return false;
   const normRow = normalizeCommercialName(rowRazaoSocial);
   if (!normRow) return false;
 
-  const namesToTest = [
-    clientInfo.razao_social,
-    clientInfo.nome_fantasia,
-  ].filter(Boolean) as string[];
+  const namesToTest = [clientInfo.razao_social, clientInfo.nome_fantasia].filter(
+    Boolean,
+  ) as string[];
 
   for (const name of namesToTest) {
     const normName = normalizeCommercialName(name);
@@ -82,15 +102,19 @@ export function matchPerformanceRow(
 }
 
 /**
- * Resolve os dados comerciais e de atingimento de um cliente sempre
- * a partir do relatório mais recente do sistema (motor Performance → BI).
- * A categoria e atingimento do relatório mais recente sempre prevalecem.
+ * Resolve os dados comerciais e de atingimento de um cliente a partir do relatório mais recente
+ * do sistema (motor Performance → BI). O atingimento é o do período; a categoria é a OFICIAL do
+ * cadastro (classificação registrada, não muda com o período nem com o atingimento).
  */
 export async function resolveClientCommercialData(
   clientId: string,
   options?: {
     forcedRepresentativeId?: string | null;
     customSupabase?: typeof supabase;
+    /** Performance Newline por período (padrão: o mesmo motor do painel e do BI). */
+    newline?: BuscaNewline;
+    /** Cadastro sem representative_id: representante pelo cod_representante (vínculo aprovado). */
+    representanteDoCodigo?: RepresentanteDoCodigo;
   },
 ): Promise<ResolvedClientCommercialData | { status: "not_found" }> {
   const sb = options?.customSupabase || supabase;
@@ -98,7 +122,7 @@ export async function resolveClientCommercialData(
   // 1. Busca cadastro canônico do cliente
   const { data: clientInfo } = await sb
     .from("clients")
-    .select("id, razao_social, nome_fantasia, categoria, representative_id")
+    .select("id, razao_social, nome_fantasia, categoria, representative_id, codigo_erp")
     .eq("id", clientId)
     .single();
 
@@ -106,7 +130,85 @@ export async function resolveClientCommercialData(
     return { status: "not_found" };
   }
 
-  const targetRepId = options?.forcedRepresentativeId || clientInfo.representative_id;
+  // Cadastros importados do ERP não têm representative_id: o representante vem do código ERP do
+  // cadastro no vínculo de representante aprovado na integração. Sem ele o cliente caía na busca
+  // por nome nas versões de planilha, fora do consolidador Newline. Falha na consulta é mostrada.
+  let targetRepId = options?.forcedRepresentativeId || clientInfo.representative_id;
+  if (!targetRepId) {
+    try {
+      targetRepId = await (options?.representanteDoCodigo ?? representantePadrao)(clientInfo.id);
+    } catch (e) {
+      return {
+        status: "linked",
+        clientId: clientInfo.id,
+        razaoSocial: clientInfo.razao_social,
+        nomeFantasia: clientInfo.nome_fantasia,
+        representativeId: null,
+        categoria: clientInfo.categoria,
+        geralPct: null,
+        periodoLabel: "",
+        familias: [],
+        source: "client_record",
+        pendencia: `Falha ao identificar o representante do cliente: ${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
+  }
+
+  // Representante com fonte Newline: o cliente é resolvido no período escolhido na Performance,
+  // pelo vínculo comercial (código ERP no agrupamento confirmado) e com as mesmas regras do gráfico
+  // por família. Versões/snapshots gravados não entram (podem ser anteriores às decisões de vínculo).
+  if (targetRepId) {
+    const nl = await (options?.newline ?? buscaNewlinePadrao)(targetRepId, {
+      codigoErp: (clientInfo as { codigo_erp?: string | null }).codigo_erp ?? null,
+      razaoSocial: clientInfo.razao_social,
+      nomeFantasia: clientInfo.nome_fantasia,
+    }).catch((e: unknown) => ({ erro: e instanceof Error ? e.message : String(e) }));
+    if (nl && "erro" in nl)
+      return {
+        status: "linked",
+        clientId: clientInfo.id,
+        razaoSocial: clientInfo.razao_social,
+        nomeFantasia: clientInfo.nome_fantasia,
+        representativeId: targetRepId,
+        categoria: clientInfo.categoria,
+        geralPct: null,
+        periodoLabel: "",
+        familias: [],
+        source: "newline_periodo",
+        pendencia: `Falha ao consultar a Performance Newline: ${nl.erro}`,
+      };
+    if (nl) {
+      const bi = nl.row ? calculateClientBI(nl.versao, nl.row) : null;
+      const ating = nl.linha && !nl.linha.pendente ? nl.linha.total.atingimento : null;
+      return {
+        status: "linked",
+        clientId: clientInfo.id,
+        // O nome da linha Newline: o gráfico por família procura exatamente esta linha.
+        razaoSocial: nl.linha?.razao_social ?? clientInfo.razao_social,
+        nomeFantasia: clientInfo.nome_fantasia,
+        representativeId: targetRepId,
+        // Categoria oficial: ERP do consolidador, depois cadastro PoolFlux. A da planilha nunca vale.
+        categoria:
+          (nl.linha?.categoria_fonte === "cadastro_erp" ? nl.linha.categoria : null) ??
+          clientInfo.categoria ??
+          null,
+        geralPct: ating === null ? null : ating * 100,
+        periodoLabel: nl.dados.periodo.rotulo,
+        familias: (bi?.familias ?? [])
+          .filter((f) => f.atingimento_ratio != null)
+          .map((f) => ({
+            familia: f.familia,
+            pct: (f.atingimento_ratio as number) * 100,
+            status: f.farol ?? "normal",
+          })),
+        source: "newline_periodo",
+        versionId: nl.versao.id,
+        codigoErp: (clientInfo as { codigo_erp?: string | null }).codigo_erp ?? null,
+        codigosNewline: nl.linha ? [...nl.linha.cod_clientes] : null,
+        pendencia: ating === null && nl.situacao.tipo !== "ok" ? nl.situacao.texto : null,
+      };
+    }
+  }
 
   let targetVersion: PerformanceVersion | null = null;
   let targetRow: PerformanceRow | null = null;
@@ -130,11 +232,13 @@ export async function resolveClientCommercialData(
       for (const ver of sorted) {
         const { data: rows } = await sb
           .from("rep_performance_rows")
-          .select("id, razao_social, categoria, ordem, familia_pct, metas_status, total_pct, total_pct_status")
+          .select(
+            "id, razao_social, categoria, ordem, familia_pct, metas_status, total_pct, total_pct_status",
+          )
           .eq("upload_id", ver.id);
 
-        const found = (rows ?? []).find(
-          (r: any) => matchPerformanceRow(r.razao_social, clientInfo),
+        const found = (rows ?? []).find((r: any) =>
+          matchPerformanceRow(r.razao_social, clientInfo),
         );
 
         if (found) {
@@ -216,26 +320,10 @@ export async function resolveClientCommercialData(
   // 4. Se encontrou linha em Performance BI (fonte de verdade primária)
   if (targetVersion && targetRow) {
     const bi = calculateClientBI(targetVersion, targetRow);
-    const resolvedCategoria = targetRow.categoria || clientInfo.categoria || null;
-
-    // Sincroniza em background a categoria do cliente se estiver desatualizada no cadastro
-    const catVal = targetRow.categoria;
-    if (
-      catVal &&
-      ["Black", "Gold", "Silver"].includes(catVal) &&
-      catVal !== clientInfo.categoria
-    ) {
-      void (async () => {
-        try {
-          await (sb as any)
-            .from("clients")
-            .update({ categoria: catVal })
-            .eq("id", clientInfo.id);
-        } catch (err) {
-          console.warn("[resolveClientCommercialData] Falha ao sincronizar categoria do cliente:", err);
-        }
-      })();
-    }
+    // Categoria OFICIAL = a registrada no cadastro; a da planilha só preenche cadastro vazio.
+    // Nunca grava a categoria durante a navegação (a mudança é uma decisão formal com vigência).
+    // Categoria cadastrada; a da linha da planilha nunca substitui o cadastro.
+    const resolvedCategoria = clientInfo.categoria || null;
 
     let geralPct: number | null = null;
     if (targetRow.total_pct != null) {
@@ -257,7 +345,8 @@ export async function resolveClientCommercialData(
       clientId: clientInfo.id,
       razaoSocial: targetRow.razao_social || clientInfo.razao_social,
       nomeFantasia: clientInfo.nome_fantasia,
-      representativeId: targetVersion.representative_id || targetRepId || clientInfo.representative_id,
+      representativeId:
+        targetVersion.representative_id || targetRepId || clientInfo.representative_id,
       categoria: resolvedCategoria,
       geralPct,
       periodoLabel: targetVersion.periodo_label || "Período recente",
@@ -281,7 +370,7 @@ export async function resolveClientCommercialData(
   const biPayload = biUpload?.data as any;
 
   if (biPayload) {
-    const resolvedCategoria = biPayload?.categoria || clientInfo.categoria || null;
+    const resolvedCategoria = clientInfo.categoria || null;
     const familias = Array.isArray(biPayload?.familias)
       ? biPayload.familias.map((item: any) => ({
           familia: String(item.familia ?? ""),

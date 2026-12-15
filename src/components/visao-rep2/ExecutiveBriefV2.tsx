@@ -32,6 +32,8 @@ export function BriefHeaderV2({
   periodo,
   categoria,
   mode = "rep",
+  motivoSemAtingimento = null,
+  carregandoComercial = false,
 }: {
   nome: string;
   regiao?: string | null;
@@ -42,6 +44,9 @@ export function BriefHeaderV2({
   periodo?: string | null;
   categoria?: string | null;
   mode?: "rep" | "imersao";
+  /** Vínculo resolvido sem atingimento no período: mostra a causa em vez de "Aguardando vínculo". */
+  motivoSemAtingimento?: string | null;
+  carregandoComercial?: boolean;
 }) {
   const label = mode === "imersao" ? "Visão Imersão" : "Visão Rep";
 
@@ -89,9 +94,20 @@ export function BriefHeaderV2({
           )}
         </div>
         <div className="mt-1 flex items-baseline justify-between gap-2">
-          <GaugeAtingimento valor={atingimentoPct} label="Atingimento ponderado geral" placeholder={atingimentoPct === null ? "Aguardando vínculo" : undefined} />
-          {periodo ? <span className="text-xs font-semibold tabular-nums">{periodo}</span> : <span className="text-xs font-semibold tabular-nums">1º Semestre 2026</span>}
+          {carregandoComercial ? (
+            <p className="text-sm text-muted-foreground" role="status">
+              Carregando dados comerciais…
+            </p>
+          ) : (
+            <GaugeAtingimento valor={atingimentoPct} label="Atingimento ponderado geral" placeholder={atingimentoPct === null ? (motivoSemAtingimento ? "Sem atingimento" : "Aguardando vínculo") : undefined} />
+          )}
+          {!carregandoComercial && (periodo || mode === "rep") && (
+            <span className="text-xs font-semibold tabular-nums">{periodo || "1º Semestre 2026"}</span>
+          )}
         </div>
+        {!carregandoComercial && atingimentoPct === null && motivoSemAtingimento ? (
+          <p className="mt-1 text-[11px] leading-4 text-muted-foreground">{motivoSemAtingimento}</p>
+        ) : null}
       </div>
     </header>
   );
@@ -450,6 +466,7 @@ export function ExecutiveBriefV2({
   visao,
   categoria,
   skipHeader = false,
+  carregandoComercial = false,
 }: {
   brief: BriefingExecutivo;
   nome: string;
@@ -465,6 +482,7 @@ export function ExecutiveBriefV2({
   visao?: VisaoRep2;
   categoria?: string | null;
   skipHeader?: boolean;
+  carregandoComercial?: boolean;
 }) {
   const perspectivas = useMemo(() => {
     if (perspectivasProp) return perspectivasProp;
@@ -486,7 +504,14 @@ export function ExecutiveBriefV2({
           dataEntrevista={dataEntrevista}
           dataRelatorio={dataRelatorio}
           marcas={visao?.representative_context.represented_brands || brief.contexto.marcas}
-          atingimentoPct={perf?.geralPct ?? visao?.performance_connection?.geral_pct ?? null}
+          // Com o cliente resolvido sem atingimento, o valor gravado no relatório não substitui a causa.
+          atingimentoPct={
+            perf?.semAtingimento
+              ? null
+              : (perf?.geralPct ?? visao?.performance_connection?.geral_pct ?? null)
+          }
+          carregandoComercial={carregandoComercial}
+          motivoSemAtingimento={perf?.semAtingimento ?? null}
           periodo={perf?.periodoLabel ?? null}
           categoria={categoria}
           mode={mode}

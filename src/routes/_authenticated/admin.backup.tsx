@@ -415,7 +415,7 @@ function PoolBackupPage() {
     const totalBytes = jobs.filter((j) => j.status === "ok").reduce((s, j) => s + (j.tamanho_bytes ?? 0), 0);
     const totalGb = totalBytes / (1024 ** 3);
     return {
-      geral: audit?.status ?? "pendente",
+      geral: audit?.status ?? ("pendente" as const),
       lastJson: lastOk("json"),
       lastComp: lastOk("completo"),
       lastArq: lastOk("arquivos"),

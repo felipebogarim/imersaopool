@@ -1,0 +1,126 @@
+// Aba "Importar metas": importação única das metas das planilhas-base para o módulo Metas (fim do
+// modelo de planilhas). Prévia sem gravação; a importação exige confirmação e recalcula no servidor.
+import { useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import { Loader2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  aplicarImportacaoMetasFn,
+  previaImportacaoMetasFn,
+} from "@/lib/metas-importacao.functions";
+
+const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const mes = (d: string) => `${d.slice(5, 7)}/${d.slice(0, 4)}`;
+
+export function ImportarMetasNewline() {
+  const previaFn = useServerFn(previaImportacaoMetasFn);
+  const aplicarFn = useServerFn(aplicarImportacaoMetasFn);
+  const [previa, setPrevia] = useState<Awaited<ReturnType<typeof previaFn>> | null>(null);
+  const [carregando, setCarregando] = useState(false);
+
+  async function gerar() {
+    setCarregando(true);
+    try {
+      setPrevia(await previaFn());
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Falha ao gerar a prévia");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  async function importar() {
+    if (!previa) return;
+    const total = previa.planos.reduce((s, p) => s + p.plano.importar.length, 0);
+    if (!window.confirm(`Importar ${total} ciclo(s) de metas para o módulo Metas?`)) return;
+    setCarregando(true);
+    try {
+      const r = await aplicarFn({ data: { assinatura: previa.assinatura } });
+      if (r.falhas.length)
+        toast.warning(`${r.ciclos} ciclo(s) importados; ${r.falhas.length} falha(s)`);
+      else toast.success(`${r.ciclos} ciclo(s) e ${r.itens} meta(s) importados`);
+      setPrevia(await previaFn());
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Falha ao importar");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
+  const total = previa?.planos.reduce((s, p) => s + p.plano.importar.length, 0) ?? 0;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">
+          Importar metas das planilhas para o módulo Metas
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4 text-sm">
+        <p className="text-muted-foreground">
+          A Performance passou a usar só a integração (realizado) e o módulo Metas (metas). Esta
+          importação, feita uma única vez, cria ciclos no módulo Metas com as metas das
+          planilhas-base, apenas para clientes identificados pelo código ERP. Ciclos já existentes
+          prevalecem. As metas importadas ficam revisáveis pelo gestor.
+        </p>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={gerar} disabled={carregando}>
+            {carregando && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
+            Gerar prévia
+          </Button>
+          <Button onClick={importar} disabled={carregando || !previa || !total}>
+            Importar {total ? `${total} ciclo(s)` : ""}
+          </Button>
+        </div>
+        {previa?.planos.map((p) => (
+          <div key={p.representativeId} className="rounded-lg border p-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong>{p.nome}</strong>
+              <Badge variant="outline">código {p.codRepresentante}</Badge>
+              {p.planilha && <Badge variant="secondary">{p.planilha}</Badge>}
+              {p.plano.periodo && (
+                <span className="text-xs text-muted-foreground">
+                  ciclo {mes(p.plano.periodo.inicio)} a {mes(p.plano.periodo.fim)}
+                  {p.plano.periodo.truncado ? " (últimos 12 meses da planilha)" : ""}
+                </span>
+              )}
+              <span className="ml-auto text-xs">
+                {p.plano.importar.length} a importar · {p.plano.pendentes.length} pendente(s) ·{" "}
+                {p.plano.semMeta} sem meta
+              </span>
+            </div>
+            {p.plano.importar.length > 0 && (
+              <details>
+                <summary className="cursor-pointer text-xs">Ciclos a importar</summary>
+                <ul className="mt-1 space-y-0.5 text-xs">
+                  {p.plano.importar.map((c) => (
+                    <li key={c.client_id}>
+                      {c.razao_social}:{" "}
+                      {c.itens.map((i) => `${i.familia} ${brl(i.meta_mensal)}/mês`).join(" · ")}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {p.plano.pendentes.length > 0 && (
+              <details>
+                <summary className="cursor-pointer text-xs text-amber-700">
+                  Pendências (não importadas)
+                </summary>
+                <ul className="mt-1 space-y-0.5 text-xs">
+                  {p.plano.pendentes.map((x, i) => (
+                    <li key={i}>
+                      {x.razao_social}: {x.motivo}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
+}

@@ -4,6 +4,10 @@
 // cada código de cliente entra em no máximo uma linha; pendências ficam identificadas.
 import { NEWLINE_FAMILIAS, familiaDoUpload, normTexto, type NewlineFamilia } from "./newline-fat";
 
+import { centavosNewline, somarCentavos } from "./newline-valores";
+import { statusFromRatio } from "./performance-farol";
+import { categoriaErpDosCodigos, resolverCategoriaOficial } from "./categoria-oficial-fonte";
+
 export type Modalidade = "realizado" | "media";
 
 export interface BaseRow {
@@ -44,6 +48,7 @@ export interface ClienteNL {
 export type Agrupamento = "grupo_confirmado" | "individual_confirmado" | "pendente";
 export interface LinkDecisao {
   cod_cliente: number;
+  client_id?: string | null;
   status: "confirmada" | "provavel" | "ambigua" | "pendente" | "sem_cadastro";
   agrupamento: Agrupamento;
 }
@@ -72,7 +77,14 @@ export const VINCULO_CONFIAVEL: ReadonlySet<StatusVinculo> = new Set([
 
 export interface LinhaNewline {
   razao_social: string;
+  /**
+   * Categoria da linha: a OFICIAL (cadastro ERP do consolidador ou cadastro PoolFlux) quando o
+   * vínculo é confiável; sem vínculo confiável, a da planilha, marcada em `categoria_fonte`.
+   */
   categoria: string | null;
+  categoria_fonte?: "cadastro_erp" | "cadastro_poolflux" | "planilha" | "nao_informada";
+  /** Categoria trazida pela planilha-base (nunca oficial; só para comparação). */
+  categoria_planilha?: string | null;
   ordem: number;
   metas: Record<string, number>;
   total_meta: number | null;
@@ -131,7 +143,7 @@ export function montarPerformanceNewline(args: {
   const membros = new Map<number, number[]>();
   for (const c of args.clientesNL) {
     const l = membros.get(c.consolidador) ?? [];
-    l.push(c.codigo);
+    if (!l.includes(c.codigo)) l.push(c.codigo);
     membros.set(c.consolidador, l);
   }
   const consoPorNome = new Map<string, Set<number>>();
@@ -157,6 +169,20 @@ export function montarPerformanceNewline(args: {
     }
   }
   const decisao = new Map((args.decisoes ?? []).map((d) => [d.cod_cliente, d]));
+  const pfPorId = new Map(args.clientesPF.map((c) => [c.id, c]));
+  const explicitosPorNome = new Map<string, Set<number>>();
+  for (const d of decisao.values()) {
+    if (d.status !== "confirmada" || !d.client_id) continue;
+    const cliente = pfPorId.get(d.client_id);
+    if (!cliente) continue;
+    pfPorCodigo.set(d.cod_cliente, cliente);
+    for (const nome of [normTexto(cliente.razao_social), normTexto(cliente.nome_fantasia)]) {
+      if (!nome) continue;
+      const codigos = explicitosPorNome.get(nome) ?? new Set<number>();
+      codigos.add(d.cod_cliente);
+      explicitosPorNome.set(nome, codigos);
+    }
+  }
 
   // valores por código
   const porCodigo = new Map<number, { fam: Map<string, Map<string, number>>; semFam: number }>();
@@ -166,9 +192,10 @@ export function montarPerformanceNewline(args: {
   const familiasFora = new Set<string>();
   for (const a of args.agregados) {
     if (!meses.has(a.competencia)) continue;
-    totalNL += a.valor;
+    const valor = centavosNewline(a.valor);
+    totalNL = somarCentavos(totalNL, valor);
     if (a.cod_cliente === null) {
-      semCliente += a.valor;
+      semCliente = somarCentavos(semCliente, valor);
       continue;
     }
     const e = porCodigo.get(a.cod_cliente) ?? { fam: new Map(), semFam: 0 };
@@ -176,22 +203,25 @@ export function montarPerformanceNewline(args: {
     const fu = a.familia ? familiaDoUpload(base.familias, a.familia) : null;
     if (!a.familia || !fu) {
       if (a.familia && !fu) familiasFora.add(a.familia);
-      e.semFam += a.valor;
-      semFamilia += a.valor;
+      e.semFam = somarCentavos(e.semFam, valor);
+      semFamilia = somarCentavos(semFamilia, valor);
       continue;
     }
     const m = e.fam.get(fu) ?? new Map();
-    m.set(a.competencia, (m.get(a.competencia) ?? 0) + a.valor);
+    m.set(a.competencia, somarCentavos(m.get(a.competencia) ?? 0, valor));
     e.fam.set(fu, m);
   }
 
   const usados = new Set<number>();
-  const reservadosPendentes = new Set<number>();
+  const reservadosPendentes = new Set<number>(
+    [...decisao.values()].filter((d) => d.status === "ambigua").map((d) => d.cod_cliente),
+  );
 
   function vincular(nome: string): LinhaNewline["vinculo"] {
     const n = normTexto(nome);
     const grupos = [...(consoPorNome.get(n) ?? [])];
-    const cands = [...(pfPorNome.get(n) ?? [])];
+    const explicitos = explicitosPorNome.get(n);
+    const cands = [...(explicitos ?? pfPorNome.get(n) ?? [])];
     // Só um "ambigua" explícito bloqueia o código. "pendente" é o estado padrão da tabela de vínculos
     // (inclusive quando o administrador reabre a decisão de um grupo no código do consolidador) e não
     // pode tirar a linha do fluxo de agrupamento nem liberar os códigos reservados do grupo.
@@ -214,6 +244,14 @@ export function montarPerformanceNewline(args: {
       const cs = grupos[0];
       const ms = [...(membros.get(cs) ?? [])].sort((a, b) => a - b);
       const ag = decisao.get(cs)?.agrupamento ?? "pendente";
+      if (ag === "grupo_confirmado" && ms.some((m) => decisao.get(m)?.status === "ambigua")) {
+        ms.forEach((m) => reservadosPendentes.add(m));
+        return {
+          status: "ambigua",
+          cod_clientes: [],
+          motivo: `grupo ${cs} contém vínculo ambíguo`,
+        };
+      }
       if (ag === "grupo_confirmado")
         return {
           status: "grupo_confirmado",
@@ -237,7 +275,9 @@ export function montarPerformanceNewline(args: {
       return {
         status: "confirmada",
         cod_clientes: cands,
-        motivo: "nome → cadastro PoolFlux com código ERP único",
+        motivo: explicitos
+          ? "vínculo de cliente confirmado no PoolFlux"
+          : "nome → cadastro PoolFlux com código ERP único",
       };
     if (cands.length > 1)
       return {
@@ -265,34 +305,62 @@ export function montarPerformanceNewline(args: {
     for (const c of cods) {
       const e = porCodigo.get(c);
       if (!e) continue;
-      semFam += e.semFam;
+      semFam = somarCentavos(semFam, e.semFam);
       for (const [f, m] of e.fam) {
         for (const [comp, v] of m) {
           mensal[f] = mensal[f] ?? {};
-          mensal[f][comp] = arred((mensal[f][comp] ?? 0) + v);
-          realizado[f] = (realizado[f] ?? 0) + v;
+          mensal[f][comp] = somarCentavos(mensal[f][comp] ?? 0, v);
+          realizado[f] = somarCentavos(realizado[f] ?? 0, v);
         }
       }
     }
     for (const f of Object.keys(realizado)) {
-      media[f] = arred(realizado[f] / competencias.length);
-      realizado[f] = arred(realizado[f]);
+      media[f] = realizado[f] / (100 * competencias.length);
+      realizado[f] /= 100;
+      for (const comp of Object.keys(mensal[f])) mensal[f][comp] /= 100;
     }
-    return { realizado, media, mensal, semFam: arred(semFam) };
+    return { realizado, media, mensal, semFam: semFam / 100 };
   }
 
   const linhas: LinhaNewline[] = [];
   const baseOrdenada = [...base.rows].sort((a, b) => a.ordem - b.ordem);
-  for (const r of baseOrdenada) {
-    let v = vincular(r.razao_social);
-    if (v.cod_clientes.some((c) => usados.has(c))) {
-      v = {
+  const propostas = baseOrdenada.map((row) => ({ row, vinculo: vincular(row.razao_social) }));
+  const ocupacoesGrupo = new Map<number, number>();
+  for (const { vinculo } of propostas) {
+    if (vinculo.status !== "grupo_confirmado") continue;
+    for (const codigo of vinculo.cod_clientes)
+      ocupacoesGrupo.set(codigo, (ocupacoesGrupo.get(codigo) ?? 0) + 1);
+  }
+  for (const [codigo, qtd] of ocupacoesGrupo) {
+    if (qtd > 1) reservadosPendentes.add(codigo);
+  }
+  // O grupo canônico tem prioridade sobre uma filial que apareça antes na planilha.
+  for (const proposta of propostas) {
+    const v = proposta.vinculo;
+    if (v.status !== "grupo_confirmado") continue;
+    if (v.cod_clientes.some((c) => reservadosPendentes.has(c))) {
+      v.cod_clientes.forEach((c) => reservadosPendentes.add(c));
+      proposta.vinculo = {
         status: "conflito",
         cod_clientes: [],
-        motivo: "código já usado em outra linha deste upload",
+        motivo: "grupo confirmado em mais de uma linha",
       };
+    } else {
+      v.cod_clientes.forEach((c) => usados.add(c));
     }
-    v.cod_clientes.forEach((c) => usados.add(c));
+  }
+  for (const { row: r, vinculo } of propostas) {
+    let v = vinculo;
+    if (v.status !== "grupo_confirmado") {
+      if (v.cod_clientes.some((c) => usados.has(c) || reservadosPendentes.has(c))) {
+        v = {
+          status: "conflito",
+          cod_clientes: [],
+          motivo: "código atribuído a outra linha ou reservado para decisão de agrupamento",
+        };
+      }
+      v.cod_clientes.forEach((c) => usados.add(c));
+    }
     const confiavel = VINCULO_CONFIAVEL.has(v.status);
     const val = confiavel
       ? valores(v.cod_clientes)
@@ -306,9 +374,22 @@ export function montarPerformanceNewline(args: {
         }
       }
     }
+    const oficial = confiavel
+      ? resolverCategoriaOficial({
+          erp: categoriaErpDosCodigos(args.clientesNL, v.cod_clientes),
+          cadastro: v.cod_clientes.map((c) => pfPorCodigo.get(c)?.categoria).find(Boolean) ?? null,
+        })
+      : null;
     linhas.push({
       razao_social: r.razao_social,
-      categoria: r.categoria,
+      categoria: oficial?.categoria ?? r.categoria,
+      categoria_fonte:
+        oficial?.categoria && oficial.fonte !== "historico" && oficial.fonte !== "nao_informada"
+          ? oficial.fonte
+          : r.categoria
+            ? "planilha"
+            : "nao_informada",
+      categoria_planilha: r.categoria,
       ordem: r.ordem,
       metas: r.metas ?? {},
       total_meta: r.total_meta ?? null,
@@ -333,7 +414,20 @@ export function montarPerformanceNewline(args: {
     const cad = nl.get(c);
     linhas.push({
       razao_social: pf?.razao_social || cad?.razao || `CLIENTE NEWLINE ${c}`,
-      categoria: pf?.categoria ?? cad?.categoria ?? null,
+      ...(() => {
+        const o = resolverCategoriaOficial({
+          erp: categoriaErpDosCodigos(args.clientesNL, [c]),
+          cadastro: pf?.categoria ?? null,
+        });
+        return {
+          categoria: o.categoria,
+          categoria_fonte:
+            o.fonte === "cadastro_erp" || o.fonte === "cadastro_poolflux"
+              ? o.fonte
+              : ("nao_informada" as const),
+          categoria_planilha: null,
+        };
+      })(),
       ordem: ++ordem,
       metas: {},
       total_meta: null,
@@ -353,7 +447,9 @@ export function montarPerformanceNewline(args: {
   for (const l of linhas)
     for (const c of l.vinculo.cod_clientes) {
       const e = porCodigo.get(c);
-      if (e) for (const m of e.fam.values()) for (const v of m.values()) atribuido += v;
+      if (e)
+        for (const m of e.fam.values())
+          for (const v of m.values()) atribuido = somarCentavos(atribuido, v);
     }
   const pendentes = [...reservadosPendentes]
     .filter((c) => !usados.has(c) && porCodigo.has(c))
@@ -361,7 +457,7 @@ export function montarPerformanceNewline(args: {
   let totPend = 0;
   for (const c of pendentes) {
     const e = porCodigo.get(c)!;
-    for (const m of e.fam.values()) for (const v of m.values()) totPend += v;
+    for (const m of e.fam.values()) for (const v of m.values()) totPend = somarCentavos(totPend, v);
   }
   const porStatus: Record<string, number> = {};
   for (const l of linhas) porStatus[l.vinculo.status] = (porStatus[l.vinculo.status] ?? 0) + 1;
@@ -372,11 +468,11 @@ export function montarPerformanceNewline(args: {
     familias: base.familias,
     linhas,
     diagnostico: {
-      total_newline: arred(totalNL),
-      total_atribuido: arred(atribuido),
-      total_sem_familia: arred(semFamilia),
-      total_sem_cliente: arred(semCliente),
-      total_codigos_pendentes: arred(totPend),
+      total_newline: totalNL / 100,
+      total_atribuido: atribuido / 100,
+      total_sem_familia: semFamilia / 100,
+      total_sem_cliente: semCliente / 100,
+      total_codigos_pendentes: totPend / 100,
       codigos_pendentes: pendentes,
       familias_fora_do_upload: [...familiasFora],
       linhas_por_status: porStatus,
@@ -386,13 +482,9 @@ export function montarPerformanceNewline(args: {
 
 /** Compara, célula a célula, o upload-base (planilha) com o resultado Newline. */
 /** Faixa do farol para um atingimento (mesmos limites de performance_private.farol_from_ratio). */
+/** Faixa do farol: a regra única de performance-farol (sem cópia local das faixas). */
 export function faixaFarol(ratio: number): string {
-  if (ratio <= 0) return "sem_compra";
-  if (ratio < 0.5) return "abaixo_meta";
-  if (ratio < 0.7) return "pode_melhorar";
-  if (ratio < 0.9) return "proximo";
-  if (ratio <= 1) return "otimo";
-  return "excelente";
+  return statusFromRatio(ratio) ?? "sem_compra";
 }
 
 /**

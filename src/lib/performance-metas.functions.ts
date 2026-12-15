@@ -29,6 +29,7 @@ import {
   type RepGoalsView,
 } from "@/lib/performance-metas-persistence";
 import type { MetasBiBackendRow, RepMetasBiBackendFact } from "@/lib/performance-metas-bi";
+import { emLotes, top10PorTorneio, type RankLinha } from "@/lib/performance-metas-lotes";
 import {
   aiFillForMissing,
   bulkRowStatus,
@@ -99,15 +100,23 @@ export const getMetasBi = createServerFn({ method: "POST" })
       context,
     }): Promise<{ available: false } | { available: true; rows: MetasBiBackendRow[] }> => {
       if (data.rowIds.length === 0) return { available: true, rows: [] };
-      const { data: rows, error } = await (context.supabase as unknown as RpcClient).rpc(
-        "get_performance_goals_bi",
-        { _row_ids: data.rowIds },
-      );
-      if (error) {
-        if (NOT_MIGRATED.has(error.code ?? "")) return { available: false };
-        throw new Error(error.message);
+      // Lotes de até 200 IDs: a carteira inteira estoura o limite de IDs (500) do
+      // proxy da homologação e a URL GET da RPC. Cada linha volta independente das
+      // demais (os painéis casam por row_id e agregam), então concatenar os lotes
+      // na ordem dos IDs preserva o resultado da chamada única.
+      const rows: MetasBiBackendRow[] = [];
+      for (const lote of emLotes(data.rowIds)) {
+        const { data: parte, error } = await (context.supabase as unknown as RpcClient).rpc(
+          "get_performance_goals_bi",
+          { _row_ids: lote },
+        );
+        if (error) {
+          if (NOT_MIGRATED.has(error.code ?? "")) return { available: false };
+          throw new Error(error.message);
+        }
+        rows.push(...((parte ?? []) as MetasBiBackendRow[]));
       }
-      return { available: true, rows: (rows ?? []) as MetasBiBackendRow[] };
+      return { available: true, rows };
     },
   );
 
@@ -194,6 +203,23 @@ async function runAiAnalysis(client: RpcClient, data: { rowId: string; force?: b
     throw new Error(error.message);
   }
   const ctx = raw as AiContext;
+  // A RPC anterior valida o acesso à linha. O contexto Newline legado não certifica
+  // competência, carteira nem os comparáveis do mesmo período.
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const linha = await supabaseAdmin.from("rep_performance_rows")
+    .select("rep_performance_uploads!inner(representative_id)")
+    .eq("id", data.rowId)
+    .single();
+  if (linha.error || !linha.data?.rep_performance_uploads?.representative_id)
+    throw new Error("Não foi possível confirmar a fonte da análise.");
+  const repId = linha.data.rep_performance_uploads.representative_id;
+  const { representantesNewline } = await import("@/lib/newline-fonte.server");
+  const fonteNewline = (await representantesNewline([repId])).has(repId);
+  if (fonteNewline) {
+    ctx.cliente = { ...ctx.cliente, realizado_rs: null, media_historica_rs: null };
+    ctx.historico = undefined;
+    ctx.comparaveis = undefined;
+  }
 
   // Consulta se já há sugestão anterior registrada
   const currentGoals = await callRpc(client, "get_performance_goals", { _row_id: data.rowId });
@@ -352,19 +378,19 @@ export const getMetasTop10RowIds = createServerFn({ method: "POST" })
       const repTop10: string[] = [];
 
       try {
-        const { data: ranks } = await admin.rpc("rep_goal_revenue_ranks", {
-          _representative_id: repId,
-          _row_ids: repRowIds,
+        // Lotes de até 200 IDs (limite do proxy da homologação) sem concatenar
+        // ranks relativos a cada lote: torneio entre os melhores de cada lote,
+        // com chamada final sobre os candidatos (ver performance-metas-lotes).
+        // Erro em qualquer lote descarta os ranks inteiros, como na chamada única.
+        const top = await top10PorTorneio(repRowIds, limit, async (lote) => {
+          const { data: ranks, error } = await admin.rpc("rep_goal_revenue_ranks", {
+            _representative_id: repId,
+            _row_ids: lote,
+          });
+          if (error || !Array.isArray(ranks)) return null;
+          return ranks as RankLinha[];
         });
-
-        if (ranks && Array.isArray(ranks)) {
-          const sortedRanks = [...ranks].sort((a, b) => (a.top10_rank ?? 0) - (b.top10_rank ?? 0));
-          for (const r of sortedRanks) {
-            if (repTop10.length < limit && !repTop10.includes(r.row_id)) {
-              repTop10.push(r.row_id);
-            }
-          }
-        }
+        if (top) repTop10.push(...top);
       } catch {
         // Fallback gracioso para a ordem da planilha
       }
@@ -495,10 +521,10 @@ async function repCall(
     reviewForCycle(cycleId),
     loadRepMetasDetailExtras(rep.id, String(args._row_id), cycleId),
   ]);
-  const baseView = repView(res.state, extras.categoria, extras.familia_pct);
+  const baseView = repView(res.state, extras.categoria, extras.familia_pct, extras.fonteNewline);
   return {
     available: true,
-    view: { ...baseView, review, ...extras },
+    view: { ...baseView, review, ...extras, atingimento: extras.atingimentoNewline ?? baseView.atingimento },
   };
 }
 

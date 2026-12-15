@@ -2,6 +2,7 @@
 // (mesmas fontes de dados, mesmos filtros), com acesso ao painel individual.
 // Somente leitura — usa percentuais e faróis já publicados, nunca valores em R$.
 
+import { PeriodoCarteiraNewline } from "@/components/newline/PeriodoCarteiraNewline";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "@tanstack/react-router";
@@ -210,10 +211,25 @@ export function MetasCarteiraList({
     [filtered],
   );
   const repsElegiveis = useMemo(() => new Set(elegiveis.map((c) => c.repId)).size, [elegiveis]);
+  // Representantes Newline na tela: só eles leem o período (planilhas seguem com as versões).
+  const repsNewline = useMemo(
+    () => [
+      ...new Set(
+        rows.filter((r) => r.fonte === "newline" && r.repId).map((r) => r.repId as string),
+      ),
+    ],
+    [rows],
+  );
   const repFiltrado =
     repFilter !== "all" ? (visibleReps.find((r) => r.id === repFilter) ?? null) : null;
   return (
     <div className="space-y-4 sm:space-y-6">
+      {repsNewline.length > 0 && (
+        <PeriodoCarteiraNewline
+          repIds={repsNewline}
+          className="rounded-xl border border-border bg-card px-4 py-3"
+        />
+      )}
       {gestao && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3">
           <p className="text-sm">
@@ -555,9 +571,29 @@ export function MetasCarteiraList({
         </div>
       </div>
       <p className="text-[11px] text-muted-foreground">
-        {filtered.length} cliente(s) · Performance exibida a partir da versão mais recente de cada
-        representante.
+        {filtered.length} cliente(s) · {rotuloFontes(filtered)}
       </p>
     </div>
   );
+}
+
+/** Origem dos indicadores exibidos: período Newline (por representante) e/ou versões de planilha. */
+function rotuloFontes(
+  rows: readonly { fonte: "newline" | "planilha"; repName: string; periodoLabel: string | null }[],
+) {
+  const newline = new Map<string, string>();
+  let planilha = false;
+  for (const r of rows) {
+    if (r.fonte === "newline") newline.set(r.repName, r.periodoLabel ?? "—");
+    else planilha = true;
+  }
+  const partes: string[] = [];
+  if (newline.size)
+    partes.push(
+      `Newline: faturamento oficial no período escolhido na Performance (${[...newline]
+        .map(([rep, p]) => `${rep}: ${p}`)
+        .join("; ")})`,
+    );
+  if (planilha) partes.push("Excel: versão mais recente de cada representante");
+  return partes.join(" · ") + ".";
 }

@@ -100,7 +100,7 @@ function shareAiWhats(repName: string, question: string, answer: string) {
 }
 
 
-export function BISection({ repId, repName, defaultOpen = false }: { repId: string; repName: string; defaultOpen?: boolean }) {
+export function BISection({ repId, repName, versionId, defaultOpen = false }: { repId: string; repName: string; versionId?: string | null; defaultOpen?: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
   const [busy, setBusy] = useState(false);
   const [metric, setMetric] = useState<Metric>("participation");
@@ -119,7 +119,7 @@ export function BISection({ repId, repName, defaultOpen = false }: { repId: stri
   // FONTE ÚNICA: versão ativa de Performance → motor central → BI.
   // Nenhum Excel/JSON antigo de BI participa deste cálculo.
   // ==========================================================================
-  const { data: perf = null, isLoading } = useRepresentativeBI(repId);
+  const { data: perf = null, isLoading, error } = useRepresentativeBI(repId, versionId);
   const recalc = useRecalcBI();
   const version = perf?.version ?? null;
   const repBI = perf?.bi ?? null;
@@ -273,6 +273,14 @@ export function BISection({ repId, repName, defaultOpen = false }: { repId: stri
               Performance: {version.periodo_label}
             </span>
           )}
+          {!!repBI?.clientes_pendentes && (
+            <span
+              className="text-xs text-amber-700 dark:text-amber-400"
+              title="Clientes da versão Newline com vínculo ou consolidador pendente: não entram nos indicadores até a decisão."
+            >
+              {repBI.clientes_pendentes} cliente(s) fora dos indicadores (vínculo pendente)
+            </span>
+          )}
           <Button size="sm" variant="outline" onClick={onRecalc} disabled={busy}>
             <RefreshCw className="h-3.5 w-3.5 mr-1" />
             Atualizar BI
@@ -285,6 +293,8 @@ export function BISection({ repId, repName, defaultOpen = false }: { repId: stri
         <div className="p-4 space-y-6">
           {isLoading ? (
             <div className="text-sm text-muted-foreground">Carregando…</div>
+          ) : error ? (
+            <div className="text-sm text-destructive">Não foi possível carregar os indicadores: {(error as Error).message}</div>
           ) : !d ? (
             <div className="text-sm text-muted-foreground">
               Nenhuma versão de Performance ativa para este representante. Importe uma planilha de

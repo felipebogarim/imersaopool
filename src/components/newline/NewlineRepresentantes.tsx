@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 // Aba "Representantes": vínculo dos códigos de representação da Newline com os representantes do
 // PoolFlux. Vínculos automáticos só existem quando inequívocos; o resto é escolhido e confirmado aqui.
 // Carteiras internas, atendimento direto e funcionários ficam separados e não recebem pessoa.
@@ -32,6 +33,7 @@ import {
   type RepPoolFlux,
   type TipoCodigo,
 } from "./newline-admin";
+import { invalidarPerformanceNewline } from "@/lib/performance-newline-cliente";
 
 export function NewlineRepresentantes(props: {
   ov: Overview | null;
@@ -154,6 +156,7 @@ function Linha(props: {
   onChange: () => void;
 }) {
   const { r, reps, usados, onChange } = props;
+  const queryClient = useQueryClient();
   const [escolha, setEscolha] = useState<string>("");
   const [ocupado, setOcupado] = useState(false);
   const tipo = (r.tipo ?? "representante") as TipoCodigo;
@@ -164,6 +167,7 @@ function Linha(props: {
     setOcupado(true);
     try {
       await rpc(fn, args);
+      invalidarPerformanceNewline(queryClient);
       toast.success(ok);
       setEscolha("");
       onChange();

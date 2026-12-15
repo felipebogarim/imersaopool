@@ -20,17 +20,11 @@ import {
   LIMIAR_PORTFOLIO_ABAIXO,
   applyMetasBiFilters,
   buildMetasBiFacts,
-  currentMonthKey,
   dimensionOptions,
   matrixMetasBi,
-  monthKey,
-  monthShortLabel,
-  periodLabel,
   resumoPortfolioRep,
   scaleMetasBiFactsToMonthlyTarget,
-  semesterMonths,
   totalMetasBi,
-  yearMonths,
   type MetasBiAggregate,
   type MetasBiDimension,
   type MetasBiFilters,
@@ -39,7 +33,11 @@ import {
 import { getMetasBi } from "@/lib/performance-metas.functions";
 import { CenarioMMToggle, fmtCenarioMM } from "./MetaAtualGaugeCard";
 import { useMetasCarteira } from "./use-metas-carteira";
+import { aplicarNewlineNoBiMetas, useNewlineDosReps } from "./use-metas-newline";
 import { AtingCell, MetasMatrix, MultiFilter, type MatrixMetric } from "./MetasBiTables";
+import { competenciasDoPeriodo, rotuloPeriodo } from "@/lib/performance-newline-periodo";
+import { usePeriodoDaCarteira } from "@/lib/performance-newline-selecao";
+import { PeriodoCarteiraNewline } from "@/components/newline/PeriodoCarteiraNewline";
 
 const FILTER_DIMS: MetasBiDimension[] = ["representante", "regiao", "uf", "categoria"];
 
@@ -66,29 +64,37 @@ export function MetasRepPanel() {
   const [metric, setMetric] = useState<MatrixMetric>("atingimento");
   const [aberto, setAberto] = useState<string | null>(null);
 
-  const thisYear = new Date().getFullYear();
-  const [mode, setMode] = useState<"mes" | "semestre" | "ano">("mes");
-  const [year, setYear] = useState(thisYear);
-  const [months, setMonths] = useState<string[]>(() => [currentMonthKey()]);
-  const [semester, setSemester] = useState<1 | 2>(() => (new Date().getMonth() < 6 ? 1 : 2));
+  // Período compartilhado da carteira (mesmo seletor e lógica da Performance).
+  const periodo = usePeriodoDaCarteira();
   const periodMonths = useMemo(
-    () =>
-      mode === "ano"
-        ? yearMonths(year)
-        : mode === "semestre"
-          ? semesterMonths(year, semester)
-          : months,
-    [mode, year, months, semester],
+    () => competenciasDoPeriodo(periodo.inicio, periodo.fim),
+    [periodo.inicio, periodo.fim],
   );
 
   // Cenário de meta total da empresa (mesma regra do BI Metas); null = metas reais.
   const [cenarioMM, setCenarioMM] = useState<number | null>(null);
+  // Representantes Newline: realizado do motor por período nos meses escolhidos (não da versão).
+  const newlineRepIds = useMemo(
+    () => rows.map((r) => r.repId).filter((r): r is string => !!r),
+    [rows],
+  );
+  const { data: newlineMeses } = useNewlineDosReps(newlineRepIds, periodMonths);
+  const backend = useMemo(
+    () =>
+      aplicarNewlineNoBiMetas(
+        bi?.available ? bi.rows : [],
+        rows,
+        newlineMeses,
+        periodMonths.length,
+      ),
+    [bi, rows, newlineMeses, periodMonths.length],
+  );
   const allFacts = useMemo(() => {
-    const raw = buildMetasBiFacts(rows, bi?.available ? bi.rows : [], periodMonths);
+    const raw = buildMetasBiFacts(rows, backend, periodMonths);
     return cenarioMM == null
       ? raw
       : scaleMetasBiFactsToMonthlyTarget(raw, cenarioMM * 1_000_000, periodMonths.length);
-  }, [rows, bi, periodMonths, cenarioMM]);
+  }, [rows, backend, periodMonths, cenarioMM]);
   const facts = useMemo(() => applyMetasBiFilters(allFacts, filters), [allFacts, filters]);
   const total = useMemo(() => totalMetasBi(facts), [facts]);
   const matrix = useMemo(() => matrixMetasBi(facts, "representante", sort), [facts, sort]);
@@ -137,55 +143,7 @@ export function MetasRepPanel() {
         ))}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <CenarioMMToggle value={cenarioMM} onChange={setCenarioMM} />
-          <div className="flex rounded-md border border-border p-0.5">
-            {(
-              [
-                ["mes", "Mês"],
-                ["semestre", "Semestre"],
-                ["ano", "Ano"],
-              ] as const
-            ).map(([m, l]) => (
-              <button
-                key={m}
-                onClick={() => setMode(m)}
-                className={cn(
-                  "rounded px-2.5 py-1 text-xs",
-                  mode === m
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {l}
-              </button>
-            ))}
-          </div>
-          <InlineSelect
-            value={String(year)}
-            onChange={(v) => {
-              const y = Number(v);
-              setYear(y);
-              setMonths((ms) => ms.map((m) => monthKey(y, Number(m.slice(5, 7)))));
-            }}
-            options={[thisYear - 1, thisYear, thisYear + 1].map((y) => [String(y), String(y)])}
-          />
-          {mode === "semestre" && (
-            <InlineSelect
-              value={String(semester)}
-              onChange={(v) => setSemester(v === "2" ? 2 : 1)}
-              options={[
-                ["1", "1º semestre"],
-                ["2", "2º semestre"],
-              ]}
-            />
-          )}
-          {mode === "mes" && (
-            <MultiFilter
-              label={months.length === 1 ? monthShortLabel(months[0]) : "Meses"}
-              options={yearMonths(year).map((key) => ({ key, label: monthShortLabel(key) }))}
-              value={months}
-              onChange={(v) => setMonths(v.length ? [...v].sort() : [currentMonthKey()])}
-            />
-          )}
+          <PeriodoCarteiraNewline repIds={newlineRepIds} nota={null} />
         </div>
       </div>
 
@@ -201,8 +159,8 @@ export function MetasRepPanel() {
           valor={fmtBRL(total.metaAtual)}
           sub={
             cenarioMM != null
-              ? `Cenário ${fmtCenarioMM(cenarioMM)}MM/mês · ${periodLabel(periodMonths, year)}`
-              : periodLabel(periodMonths, year)
+              ? `Cenário ${fmtCenarioMM(cenarioMM)}MM/mês · ${rotuloPeriodo(periodo)}`
+              : rotuloPeriodo(periodo)
           }
         />
         <Kpi

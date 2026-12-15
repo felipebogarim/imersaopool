@@ -132,6 +132,12 @@ describe("performance-metas-persistence", () => {
     expect(json).not.toMatch(/"origem"/);
   });
 
+  it("mantém as metas do Portal sem reconstruir o atingimento Newline de um snapshot", () => {
+    const v = repView(state, "Gold", { PERFIL: 0.75 }, true);
+    expect(v.atingimento).toEqual({});
+    expect(v.items).toEqual(repView(state, "Gold").items);
+  });
+
   it("visão do representante: sem metas gravadas pela gestão, usa meta padrão da categoria", () => {
     const emptyState: GoalsState = {
       cycle: null,
