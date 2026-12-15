@@ -148,7 +148,8 @@ describe("metas mínimas em massa", () => {
       { familia: "DECOR STUDIO", meta_mensal: 1000, origem: "gestor", comentario_gestor: "ok" },
       { familia: "PRO LAMP", meta_mensal: null, origem: "gestor" },
     ]);
-    expect(s).toEqual({ revisadas: 2, emMassa: 1 });
+    // IA salva sem revisão do gestor não é revisada (a Performance não a usa)
+    expect(s).toEqual({ revisadas: 1, emMassa: 1, aguardandoAceite: 1 });
     expect(comentarioRevisado(MARCA_MINIMO_MASSA)).toBe("");
     expect(comentarioRevisado("ajuste")).toBe("ajuste");
   });
@@ -171,7 +172,7 @@ describe("metas mínimas em massa", () => {
           vigente_desde: "2027-01-01",
         },
       ]),
-    ).toEqual({ revisadas: 1, emMassa: 0 });
+    ).toEqual({ revisadas: 1, emMassa: 0, aguardandoAceite: 0 });
   });
 });
 

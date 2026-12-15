@@ -118,9 +118,15 @@ export const ehMetaMinimaMassa = (i: Pick<ItemMeta, "origem" | "comentario_gesto
 export const comentarioRevisado = (c: string) => (c.trim() === MARCA_MINIMO_MASSA ? "" : c);
 
 /** Situação de revisão por portfólio (última versão de cada um). */
+/**
+ * Revisada = meta gravada pelo gestor (`origem: "gestor"`), a mesma regra que torna a meta oficial
+ * na Performance. Meta mínima em massa conta à parte; valor de IA, do representante ou padrão
+ * gravado sem revisão do gestor fica em `aguardandoAceite` (a Performance não o usa).
+ */
 export function statusRevisao(items: readonly ItemMeta[]): {
   revisadas: number;
   emMassa: number;
+  aguardandoAceite: number;
 } {
   const ultima = new Map<string, ItemMeta>();
   for (const i of items) {
@@ -129,12 +135,14 @@ export function statusRevisao(items: readonly ItemMeta[]): {
   }
   let revisadas = 0;
   let emMassa = 0;
+  let aguardandoAceite = 0;
   for (const i of ultima.values()) {
     if (i.meta_mensal == null) continue;
     if (ehMetaMinimaMassa(i)) emMassa += 1;
-    else revisadas += 1;
+    else if (i.origem === "gestor") revisadas += 1;
+    else aguardandoAceite += 1;
   }
-  return { revisadas, emMassa };
+  return { revisadas, emMassa, aguardandoAceite };
 }
 
 const categoriaDe = (c: string | null | undefined) => {
@@ -209,8 +217,8 @@ type CicloRevisao = { inicio: string; fim: string; items: readonly ItemMeta[] };
 export function statusRevisaoCliente(
   ciclos: readonly CicloRevisao[],
   today = new Date(),
-): { revisadas: number; emMassa: number } {
-  if (!ciclos.length) return { revisadas: 0, emMassa: 0 };
+): { revisadas: number; emMassa: number; aguardandoAceite: number } {
+  if (!ciclos.length) return { revisadas: 0, emMassa: 0, aguardandoAceite: 0 };
   const mesAtual = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
   const emVigor = ciclos.filter((c) => c.fim >= mesAtual);
   const usados = emVigor.length

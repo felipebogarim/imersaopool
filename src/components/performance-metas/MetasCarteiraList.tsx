@@ -489,14 +489,22 @@ export function MetasCarteiraList({
                             : "") +
                           (row.revisadoCompleto
                             ? "Metas de todas as categorias revisadas e salvas pelo gestor (7/7)"
-                            : row.metasEmMassaCount > 0
-                              ? `${row.metasEmMassaCount} meta(s) mínima(s) aplicada(s) em massa, aguardando revisão` +
+                            : row.metasSemAceiteCount > 0
+                              ? `${row.metasSemAceiteCount} meta(s) com valor de IA, do representante ou padrão ainda sem revisão do gestor (não entram no atingimento)` +
+                                (row.metasEmMassaCount > 0
+                                  ? ` · ${row.metasEmMassaCount} mínima(s) em massa`
+                                  : "") +
                                 (row.metasSalvasCount > 0
                                   ? ` · ${row.metasSalvasCount} revisada(s) pelo gestor`
                                   : "")
-                              : row.metasSalvasCount > 0
-                                ? `${row.metasSalvasCount} de 7 categorias revisadas pelo gestor`
-                                : "Nenhuma meta revisada pelo gestor")
+                              : row.metasEmMassaCount > 0
+                                ? `${row.metasEmMassaCount} meta(s) mínima(s) aplicada(s) em massa, aguardando revisão` +
+                                  (row.metasSalvasCount > 0
+                                    ? ` · ${row.metasSalvasCount} revisada(s) pelo gestor`
+                                    : "")
+                                : row.metasSalvasCount > 0
+                                  ? `${row.metasSalvasCount} de 7 categorias revisadas pelo gestor`
+                                  : "Nenhuma meta revisada pelo gestor")
                         }
                       >
                         <span className="inline-flex items-center justify-center gap-1">
@@ -510,7 +518,7 @@ export function MetasCarteiraList({
                             <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 mx-auto">
                               <CheckCircle2 className="h-3.5 w-3.5" />
                             </span>
-                          ) : row.metasEmMassaCount > 0 ? (
+                          ) : row.metasEmMassaCount + row.metasSemAceiteCount > 0 ? (
                             <span className="inline-flex items-center justify-center h-5 min-w-5 rounded-full bg-sky-500/15 px-1 text-[9px] font-extrabold tracking-tight text-sky-600 dark:text-sky-400 mx-auto">
                               IA
                             </span>
@@ -528,8 +536,18 @@ export function MetasCarteiraList({
                           "px-2 sm:px-4 py-2.5 text-center font-bold border-r border-border/50 tabular-nums whitespace-nowrap",
                           totalStatus && FAROL_CELL_CLASS[totalStatus],
                         )}
+                        title={row.situacao ?? undefined}
                       >
-                        {fmtPct(row.totalPct)}
+                        {row.totalPct == null && row.situacao ? (
+                          <span
+                            className="cursor-help text-muted-foreground underline decoration-dotted"
+                            aria-label={row.situacao}
+                          >
+                            —
+                          </span>
+                        ) : (
+                          fmtPct(row.totalPct)
+                        )}
                       </td>
                       {METAS_FAMILIES.map((f) => {
                         const ratio = sanitizeRatio(row.familiaPct[f]);

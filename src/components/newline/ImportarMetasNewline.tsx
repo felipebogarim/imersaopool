@@ -32,6 +32,31 @@ export function ImportarMetasNewline() {
     }
   }
 
+  async function vincular() {
+    if (!previa) return;
+    const nv = previa.planos.reduce((s, p) => s + p.vinculos.vincular.length, 0);
+    if (
+      !window.confirm(
+        `Vincular ${nv} ciclo(s) existente(s) ao cadastro? Metas, períodos e ciclos não são alterados e nenhum ciclo é importado.`,
+      )
+    )
+      return;
+    setCarregando(true);
+    try {
+      const r = await aplicarFn({ data: { assinatura: previa.assinatura, somenteVinculos: true } });
+      if (r.falhas.length)
+        toast.warning(
+          `${r.vinculados} ciclo(s) vinculado(s); ${r.falhas.length} falha(s): ${r.falhas.slice(0, 3).join(" | ")}`,
+        );
+      else toast.success(`${r.vinculados} ciclo(s) vinculado(s) ao cadastro`);
+      setPrevia(await previaFn());
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Falha ao vincular");
+    } finally {
+      setCarregando(false);
+    }
+  }
+
   async function importar() {
     if (!previa) return;
     const total = previa.planos.reduce((s, p) => s + p.plano.importar.length, 0);
@@ -82,6 +107,13 @@ export function ImportarMetasNewline() {
           <Button variant="outline" onClick={gerar} disabled={carregando}>
             {carregando && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
             Gerar prévia
+          </Button>
+          <Button
+            variant="outline"
+            onClick={vincular}
+            disabled={carregando || !previa || !totalVinculos}
+          >
+            Só vincular {totalVinculos ? `${totalVinculos} ciclo(s)` : "ciclos"}
           </Button>
           <Button onClick={importar} disabled={carregando || !previa || !(total + totalVinculos)}>
             Importar {total ? `${total} ciclo(s)` : ""}

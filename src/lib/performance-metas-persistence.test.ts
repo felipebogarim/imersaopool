@@ -1,3 +1,4 @@
+import { MARCA_MINIMO_MASSA } from "./performance-metas-bulk";
 import { describe, expect, it } from "vitest";
 import { buildInitialDrafts, buildSavePayload, setMetaOficial } from "./performance-metas";
 import {
@@ -196,6 +197,58 @@ describe("performance-metas-persistence", () => {
       expect.objectContaining({ familia: "PERFIL", meta_mensal: 1300, origem: "gestor" }),
     ]);
     expect(args).not.toHaveProperty("sugestoes_ia");
+  });
+
+  it("salvar no painel = revisão do gestor: IA ou representante adotados viram meta do gestor", () => {
+    const base = hydrateDrafts(buildInitialDrafts("Gold"), state);
+    const payload = {
+      perfil: "gestor" as const,
+      metas: [
+        {
+          familia: "PERFIL",
+          meta_oficial: 900,
+          comentario_gestor: "",
+          origem: "ia",
+          referencia: null,
+        },
+        {
+          familia: "PRO LED",
+          meta_oficial: 800,
+          comentario_gestor: "cliente em expansão",
+          origem: "representante",
+          referencia: null,
+        },
+        {
+          familia: "PRO LAMP",
+          meta_oficial: 500,
+          comentario_gestor: "",
+          origem: "padrao",
+          referencia: 500,
+        },
+        {
+          familia: "DECOR STUDIO",
+          meta_oficial: 700,
+          comentario_gestor: MARCA_MINIMO_MASSA,
+          origem: "ia",
+          referencia: null,
+        },
+      ],
+    } as Extract<ReturnType<typeof buildSavePayload>, { perfil: "gestor" }>;
+    expect(base.length).toBe(7);
+    const m = gestorRpcArgs(payload).metas;
+    expect(m.map((x) => x.origem)).toEqual(["gestor", "gestor", "padrao", "gestor"]);
+    expect(m[0].comentario_gestor).toBe("Valor adotado da sugestão da IA pelo gestor.");
+    expect(m[1].comentario_gestor).toBe(
+      "cliente em expansão Valor adotado da sugestão do representante pelo gestor.",
+    );
+    expect(m[2].comentario_gestor).toBe("");
+    expect(m[3].comentario_gestor).toBe("Valor adotado da sugestão da IA pelo gestor.");
+    // salvar de novo não repete a nota
+    const again = gestorRpcArgs({
+      ...payload,
+      metas: [{ ...payload.metas[0], comentario_gestor: m[0].comentario_gestor }],
+    }).metas[0];
+    expect(again.comentario_gestor).toBe("Valor adotado da sugestão da IA pelo gestor.");
   });
 
   it("competências: semestre vigente + próximo semestre, padrão no início do próximo", () => {

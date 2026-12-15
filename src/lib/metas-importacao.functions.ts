@@ -239,7 +239,13 @@ export const previaImportacaoMetasFn = createServerFn({ method: "POST" })
 
 export const aplicarImportacaoMetasFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(z.object({ assinatura: z.string().min(2) }))
+  .inputValidator(
+    z.object({
+      assinatura: z.string().min(2),
+      /** Só vincula os ciclos existentes ao cadastro; não cria ciclos nem metas. */
+      somenteVinculos: z.boolean().optional(),
+    }),
+  )
   .handler(async ({ data, context }) => {
     const ctx = context as unknown as Ctx;
     await assertAdmin(ctx);
@@ -278,7 +284,7 @@ export const aplicarImportacaoMetasFn = createServerFn({ method: "POST" })
         else vinculados++;
       }
     }
-    for (const p of planos) {
+    for (const p of data.somenteVinculos ? [] : planos) {
       for (const c of p.plano.importar) {
         const ins = await db
           .from("performance_goal_cycles")

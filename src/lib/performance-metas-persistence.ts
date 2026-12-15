@@ -239,17 +239,35 @@ export function hydrateDrafts(
   });
 }
 
-/** Argumentos da RPC da gestão a partir do payload do gestor. */
+/** Nota interna registrada quando o gestor adota a sugestão da IA ou do representante. */
+export const NOTA_ADOCAO: Partial<Record<MetaOrigem, string>> = {
+  ia: "Valor adotado da sugestão da IA pelo gestor.",
+  representante: "Valor adotado da sugestão do representante pelo gestor.",
+};
+
+/**
+ * Argumentos da RPC da gestão a partir do payload do gestor. Salvar no painel é a revisão do
+ * gestor: o valor salvo (digitado, ou adotado da sugestão da IA ou do representante) passa a ser a
+ * meta do gestor (`origem: "gestor"`), a referência oficial do atingimento; a procedência do valor
+ * fica registrada no comentário interno. A marca de "meta mínima em massa" sai. A meta padrão da
+ * categoria restaurada continua `padrao` (não é revisão).
+ */
 export function gestorRpcArgs(payload: Extract<SavePayload, { perfil: "gestor" }>) {
   return {
-    metas: payload.metas.map((m) => ({
-      familia: m.familia,
-      meta_mensal: m.meta_oficial,
-      origem: m.origem,
-      // Salvar no painel = revisão do gestor: a marca de "meta mínima em massa" sai.
-      comentario_gestor: comentarioRevisado(m.comentario_gestor),
-      referencia: m.referencia,
-    })),
+    metas: payload.metas.map((m) => {
+      const comentario = comentarioRevisado(m.comentario_gestor).trim();
+      const nota = NOTA_ADOCAO[m.origem];
+      return {
+        familia: m.familia,
+        meta_mensal: m.meta_oficial,
+        origem: m.origem === "padrao" ? ("padrao" as const) : ("gestor" as const),
+        comentario_gestor:
+          nota && !comentario.includes(nota)
+            ? [comentario, nota].filter(Boolean).join(" ")
+            : comentario,
+        referencia: m.referencia,
+      };
+    }),
   };
 }
 

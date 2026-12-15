@@ -127,9 +127,10 @@ export function situacaoDoCliente(
     return {
       tipo: "sem_meta",
       texto:
-        linha.total.realizado > 0
+        (linha.total.realizado > 0
           ? `Sem meta válida em todos os meses de ${rotuloPeriodo}`
-          : `Sem meta e sem faturamento em ${rotuloPeriodo}`,
+          : `Sem meta e sem faturamento em ${rotuloPeriodo}`) +
+        " (o atingimento do período exige meta oficial do gestor em cada mês; consulte os meses com meta)",
     };
   if (linha.total.realizado <= 0)
     return { tipo: "sem_faturamento", texto: `Sem faturamento em ${rotuloPeriodo}` };
