@@ -57,6 +57,14 @@ describe("carteira da integração (sem planilha)", () => {
     expect(b.familias).toContain("PERFIL");
   });
 
+  it("ciclo com e sem cadastro vinculado do mesmo cliente vira uma linha só", () => {
+    const b = baseDaCarteira(
+      [ciclo, { ...ciclo, client_id: null, cliente_key: "ACME  LTDA ", razao_social: null }],
+      pf,
+    );
+    expect(b.rows.map((r) => r.razao_social)).toEqual(["ACME LTDA"]);
+  });
+
   it("realizado da integração e meta do ciclo por identidade; quem faturou sem ciclo entra sem meta", () => {
     const base = baseDaCarteira([ciclo], pf);
     const res = montarPerformanceNewline({

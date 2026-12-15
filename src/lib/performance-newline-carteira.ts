@@ -2,7 +2,7 @@
 // (uma linha por cadastro do ciclo) e os demais clientes entram pelo faturamento da integração
 // (montarPerformanceNewline acrescenta quem faturou sem linha). As metas são resolvidas pelos ciclos,
 // por identidade (cadastro → código ERP → consolidador), nunca por planilha.
-import { NEWLINE_FAMILIAS } from "./newline-fat";
+import { NEWLINE_FAMILIAS, normTexto } from "./newline-fat";
 import type { BaseUpload } from "./newline-performance";
 
 export interface CicloDaCarteira {
@@ -19,14 +19,20 @@ export function baseDaCarteira(
   clientesPF: readonly { id: string; razao_social: string | null }[],
 ): BaseUpload {
   const nomeDoCadastro = new Map(clientesPF.map((c) => [c.id, c.razao_social]));
+  // Uma linha por nome (a mesma normalização do vínculo por nome). Renovações do mesmo cadastro e
+  // ciclos do mesmo cliente com e sem cadastro vinculado viram uma linha só: a linha é vinculada
+  // pelo nome, então duas linhas iguais disputavam o mesmo código ("código atribuído a outra
+  // linha", "grupo confirmado em mais de uma linha") e o cliente saía dos indicadores.
   const linhas = new Map<string, string>();
   for (const c of ciclos) {
-    // Mesmo cadastro em vários ciclos (renovações): uma linha só.
-    const k = c.client_id ? `id:${c.client_id}` : `nome:${c.cliente_key.trim().toUpperCase()}`;
-    if (linhas.has(k)) continue;
-    const nome =
-      (c.client_id ? nomeDoCadastro.get(c.client_id) : null) ?? c.razao_social ?? c.cliente_key;
-    linhas.set(k, nome.trim());
+    const nome = (
+      (c.client_id ? nomeDoCadastro.get(c.client_id) : null) ??
+      c.razao_social ??
+      c.cliente_key
+    ).trim();
+    const k = normTexto(nome);
+    if (!k || linhas.has(k)) continue;
+    linhas.set(k, nome);
   }
   const nomes = [...linhas.values()].sort((a, b) => a.localeCompare(b, "pt-BR"));
   return {
