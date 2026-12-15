@@ -3,6 +3,8 @@
 // explicativo. Não libera nada: só explica o motivo e sugere um período.
 import {
   competenciasDoPeriodo,
+  competenciasSelecionadas,
+  periodoDosMeses,
   rotuloPeriodo,
   somarMeses,
   type Periodo,
@@ -66,7 +68,8 @@ export function rotuloFaixa(f: FaixaBloqueada, mesAtual: string): string {
 /**
  * Período que já pode ser consultado: o trecho mais recente do período sem nenhum mês bloqueado
  * (até o mês em andamento, que entra como prévia). Se o único mês bloqueado de um período mensal
- * for o mês em andamento, sugere o mês anterior. Não libera nada: só aponta o que já está certificado.
+ * for o mês em andamento, sugere o mês anterior. Em meses escolhidos ou nos últimos 12 meses, sugere
+ * os meses do período que já estão liberados. Não libera nada: só aponta o que já está certificado.
  */
 export function periodoSugerido(
   periodo: Periodo,
@@ -81,6 +84,12 @@ export function periodoSugerido(
   ) {
     const anterior = somarMeses(mesAtual, -1);
     return { tipo: "mes", inicio: anterior, fim: anterior };
+  }
+  if (periodo.tipo === "meses" || periodo.tipo === "ultimos12") {
+    const bloq = new Set(bloqueadas.map((b) => b.mes));
+    const sel = competenciasSelecionadas(periodo).filter((c) => c <= mesAtual);
+    const livres = sel.filter((c) => !bloq.has(c));
+    return livres.length && livres.length < sel.length ? periodoDosMeses(livres) : null;
   }
   const fim = periodo.fim < mesAtual ? periodo.fim : mesAtual;
   if (fim < periodo.inicio) return null;

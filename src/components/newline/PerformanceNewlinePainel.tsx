@@ -1,6 +1,6 @@
 import { saldoDaMeta } from "@/lib/newline-valores";
-// Performance de representante com fonte Newline: período livre (mês, trimestre, semestre, ano ou
-// intervalo) calculado do faturamento oficial já sincronizado, sem planilha nem escolha de versão.
+// Performance de representante com fonte Newline: período livre (mês, meses escolhidos, últimos 12
+// meses fechados ou intervalo) calculado do faturamento oficial já sincronizado, sem planilha nem escolha de versão.
 // O mesmo período alimenta o BI e as exportações (performance-newline-cliente / -adaptador).
 import { useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -125,6 +125,7 @@ export function PerformanceNewlinePainel({
         <PeriodoNewlineFiltro
           periodo={periodo}
           mesAtual={mesAtual}
+          repId={repId}
           onChange={(p) => definirPeriodo(repId, p)}
         />
         {!sigiloso && (

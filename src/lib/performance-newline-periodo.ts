@@ -19,7 +19,29 @@ import {
 import { somaNewline } from "./newline-valores";
 import { atingimentoDe } from "./indicadores-comerciais";
 
-export type TipoPeriodo = "mes" | "trimestre" | "semestre" | "ano" | "personalizado";
+/**
+ * "meses": meses escolhidos um a um (não precisam ser seguidos); "ultimos12": os 12 meses fechados
+ * antes do mês em andamento. Trimestre, semestre e ano seguem aceitos em links antigos e na apuração
+ * de categoria, mas não aparecem mais no filtro.
+ */
+export type TipoPeriodo =
+  | "mes"
+  | "meses"
+  | "ultimos12"
+  | "trimestre"
+  | "semestre"
+  | "ano"
+  | "personalizado";
+
+export const TIPOS_PERIODO: readonly TipoPeriodo[] = [
+  "mes",
+  "meses",
+  "ultimos12",
+  "trimestre",
+  "semestre",
+  "ano",
+  "personalizado",
+];
 
 export interface Periodo {
   tipo: TipoPeriodo;
@@ -27,6 +49,8 @@ export interface Periodo {
   inicio: string;
   /** Último mês (AAAA-MM-01). */
   fim: string;
+  /** Só no tipo "meses": os meses escolhidos (AAAA-MM-01), em ordem. */
+  meses?: string[];
 }
 
 export const MAX_MESES_PERIODO = 12;
@@ -68,11 +92,31 @@ export function competenciasDoPeriodo(inicio: string, fim: string): string[] {
   return out;
 }
 
+/** Meses do período: os escolhidos (tipo "meses") ou todos de inicio a fim. */
+export function competenciasSelecionadas(p: Periodo): string[] {
+  if (p.tipo === "meses" && p.meses?.length) return [...new Set(p.meses.map(mesISO))].sort();
+  return competenciasDoPeriodo(p.inicio, p.fim);
+}
+
+/** Período com os meses escolhidos (um só mês vira período mensal). */
+export function periodoDosMeses(meses: readonly string[]): Periodo | null {
+  const ms = [...new Set(meses.map(mesISO))].sort();
+  if (!ms.length) return null;
+  if (ms.length === 1) return { tipo: "mes", inicio: ms[0], fim: ms[0] };
+  return { tipo: "meses", inicio: ms[0], fim: ms[ms.length - 1], meses: ms };
+}
+
+/** Os 12 meses fechados antes do mês em andamento. */
+export function ultimos12Fechados(mesAtual: string): Periodo {
+  const fim = somarMeses(mesISO(mesAtual), -1);
+  return { tipo: "ultimos12", inicio: somarMeses(fim, -11), fim };
+}
+
+/** Tipos de calendário fixo (um mês, trimestre, semestre ou ano). */
+export type TipoFixo = "mes" | "trimestre" | "semestre" | "ano";
+
 /** Período do tipo pedido que contém a competência de referência. */
-export function periodoQueContem(
-  tipo: Exclude<TipoPeriodo, "personalizado">,
-  ref: string,
-): Periodo {
+export function periodoQueContem(tipo: TipoFixo, ref: string): Periodo {
   const c = mesISO(ref);
   const ano = c.slice(0, 4);
   const m = Number(c.slice(5, 7));
@@ -85,11 +129,7 @@ export function periodoQueContem(
 }
 
 /** Opções (mais recente primeiro) de um tipo de período entre duas competências. */
-export function opcoesPeriodo(
-  tipo: Exclude<TipoPeriodo, "personalizado">,
-  primeira: string,
-  ultima: string,
-): Periodo[] {
+export function opcoesPeriodo(tipo: TipoFixo, primeira: string, ultima: string): Periodo[] {
   const out: Periodo[] = [];
   const vistos = new Set<string>();
   for (let c = mesISO(ultima); c >= mesISO(primeira); c = somarMeses(c, -1)) {
@@ -101,11 +141,39 @@ export function opcoesPeriodo(
   return out;
 }
 
+/** Meses escolhidos agrupados em trechos seguidos: "Março a Maio, Novembro 2026". */
+function rotuloDosMeses(meses: string[]): string {
+  const trechos: { inicio: string; fim: string }[] = [];
+  for (const m of meses) {
+    const ult = trechos[trechos.length - 1];
+    if (ult && somarMeses(ult.fim, 1) === m) ult.fim = m;
+    else trechos.push({ inicio: m, fim: m });
+  }
+  const porAno = new Map<string, string[]>();
+  for (const t of trechos) {
+    const ano = t.fim.slice(0, 4);
+    const ni = MESES[Number(t.inicio.slice(5, 7)) - 1];
+    const nf = MESES[Number(t.fim.slice(5, 7)) - 1];
+    const texto =
+      t.inicio === t.fim
+        ? nf
+        : t.inicio.slice(0, 4) === ano
+          ? `${ni} a ${nf}`
+          : `${ni} ${t.inicio.slice(0, 4)} a ${nf}`;
+    porAno.set(ano, [...(porAno.get(ano) ?? []), texto]);
+  }
+  return [...porAno].map(([ano, ts]) => `${ts.join(", ")} ${ano}`).join(" · ");
+}
+
 export function rotuloPeriodo(p: Periodo): string {
   const ano = p.inicio.slice(0, 4);
   const mi = Number(p.inicio.slice(5, 7));
   const mf = Number(p.fim.slice(5, 7));
   switch (p.tipo) {
+    case "meses":
+      return rotuloDosMeses(competenciasSelecionadas(p));
+    case "ultimos12":
+      return `Últimos 12 meses (${rotuloPeriodo({ tipo: "personalizado", inicio: p.inicio, fim: p.fim })})`;
     case "mes":
       return `${MESES[mi - 1]} ${ano}`;
     case "trimestre":
@@ -129,8 +197,8 @@ export function rotuloPeriodo(p: Periodo): string {
  * Devolve as competências efetivas.
  */
 export function competenciasEfetivas(p: Periodo, ultimaDisponivel: string): string[] {
-  const fim = mesISO(p.fim) > mesISO(ultimaDisponivel) ? mesISO(ultimaDisponivel) : mesISO(p.fim);
-  const comps = competenciasDoPeriodo(p.inicio, fim);
+  const ult = mesISO(ultimaDisponivel);
+  const comps = competenciasSelecionadas(p).filter((c) => c <= ult);
   if (!comps.length) throw new Error("Período sem competências disponíveis");
   if (comps.length > MAX_MESES_PERIODO)
     throw new Error(`Período máximo de ${MAX_MESES_PERIODO} meses por consulta`);

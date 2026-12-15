@@ -1,5 +1,5 @@
-// Seletor de período de análise financeira (mês, trimestre, semestre, ano ou intervalo) para as
-// telas de um representante Newline: o mesmo período compartilhado da Performance (sessão + URL),
+// Seletor de período de análise financeira (mês, meses escolhidos, últimos 12 meses ou intervalo)
+// para as telas de um representante Newline: o mesmo período compartilhado da Performance (sessão + URL),
 // então painel, Metas, BI, Visão Imersão 2 e Relatório Executivo mostram o mesmo recorte. Não
 // aparece para representantes Excel (seguem com as versões de planilha). O período escolhido não
 // altera a categoria oficial do cliente.
@@ -30,6 +30,7 @@ export function PeriodoAnaliseNewline({
         <PeriodoNewlineFiltro
           periodo={periodo}
           mesAtual={mesAtualISO()}
+          repId={repId}
           onChange={(p) => definirPeriodo(repId, p)}
         />
       </div>

@@ -35,7 +35,7 @@ import { CenarioMMToggle, fmtCenarioMM } from "./MetaAtualGaugeCard";
 import { useMetasCarteira } from "./use-metas-carteira";
 import { aplicarNewlineNoBiMetas, useNewlineDosReps } from "./use-metas-newline";
 import { AtingCell, MetasMatrix, MultiFilter, type MatrixMetric } from "./MetasBiTables";
-import { competenciasDoPeriodo, rotuloPeriodo } from "@/lib/performance-newline-periodo";
+import { competenciasSelecionadas, rotuloPeriodo } from "@/lib/performance-newline-periodo";
 import { usePeriodoDaCarteira } from "@/lib/performance-newline-selecao";
 import { PeriodoCarteiraNewline } from "@/components/newline/PeriodoCarteiraNewline";
 
@@ -66,10 +66,7 @@ export function MetasRepPanel() {
 
   // Período compartilhado da carteira (mesmo seletor e lógica da Performance).
   const periodo = usePeriodoDaCarteira();
-  const periodMonths = useMemo(
-    () => competenciasDoPeriodo(periodo.inicio, periodo.fim),
-    [periodo.inicio, periodo.fim],
-  );
+  const periodMonths = useMemo(() => competenciasSelecionadas(periodo), [periodo]);
 
   // Cenário de meta total da empresa (mesma regra do BI Metas); null = metas reais.
   const [cenarioMM, setCenarioMM] = useState<number | null>(null);

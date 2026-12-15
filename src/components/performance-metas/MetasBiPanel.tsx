@@ -51,7 +51,7 @@ import {
   type MetasBiSort,
 } from "@/lib/performance-metas-bi";
 import { getMetasBi } from "@/lib/performance-metas.functions";
-import { competenciasDoPeriodo, rotuloPeriodo } from "@/lib/performance-newline-periodo";
+import { competenciasSelecionadas, rotuloPeriodo } from "@/lib/performance-newline-periodo";
 import { usePeriodoDaCarteira } from "@/lib/performance-newline-selecao";
 import { PeriodoCarteiraNewline } from "@/components/newline/PeriodoCarteiraNewline";
 import { useMetasCarteira } from "./use-metas-carteira";
@@ -105,10 +105,7 @@ export function MetasBiPanel() {
   // Período compartilhado da carteira (mesmo seletor e lógica da Performance): soma das metas
   // mensais e faturamento oficial das mesmas competências.
   const periodo = usePeriodoDaCarteira();
-  const periodMonths = useMemo(
-    () => competenciasDoPeriodo(periodo.inicio, periodo.fim),
-    [periodo.inicio, periodo.fim],
-  );
+  const periodMonths = useMemo(() => competenciasSelecionadas(periodo), [periodo]);
 
   // Cenário de meta total da empresa (8, 8,5 ou 9MM/mês); null = metas reais.
   // Reescala os fatos antes de qualquer agregação: KPIs, gráficos, tabelas e matriz refletem.

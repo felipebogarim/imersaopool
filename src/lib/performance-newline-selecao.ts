@@ -3,7 +3,13 @@
 // exportações. Fica na sessão do navegador, por representante; um link com `?periodo=` (gravado na
 // URL da Performance ao escolher o período) leva o mesmo contexto para outra aba ou pessoa.
 import { useSyncExternalStore } from "react";
-import { periodoQueContem, type Periodo } from "./performance-newline-periodo";
+import {
+  MAX_MESES_PERIODO,
+  periodoDosMeses,
+  periodoQueContem,
+  TIPOS_PERIODO,
+  type Periodo,
+} from "./performance-newline-periodo";
 
 const ouvintes = new Set<() => void>();
 /** Muda a cada período escolhido (qualquer representante): chave de consultas que leem vários. */
@@ -15,27 +21,44 @@ export function mesAtualISO(hoje: Date = new Date()): string {
   return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}-01`;
 }
 
+const MES_01 = /^\d{4}-(0[1-9]|1[0-2])-01$/;
+
 function valido(p: unknown): p is Periodo {
   const x = p as Periodo | null;
+  if (!x || !TIPOS_PERIODO.includes(x.tipo) || !MES_01.test(x.inicio) || !MES_01.test(x.fim))
+    return false;
+  if (x.tipo !== "meses") return true;
   return (
-    !!x &&
-    ["mes", "trimestre", "semestre", "ano", "personalizado"].includes(x.tipo) &&
-    /^\d{4}-\d{2}-01$/.test(x.inicio) &&
-    /^\d{4}-\d{2}-01$/.test(x.fim)
+    Array.isArray(x.meses) &&
+    x.meses.length > 1 &&
+    x.meses.length <= MAX_MESES_PERIODO &&
+    x.meses.every((m) => MES_01.test(m))
   );
 }
 
-/** Parâmetro de URL: `tipo:AAAA-MM:AAAA-MM` (ex.: `personalizado:2026-01:2026-10`). */
+/**
+ * Parâmetro de URL: `tipo:AAAA-MM:AAAA-MM` (ex.: `personalizado:2026-01:2026-10`) ou, para meses
+ * escolhidos, `meses:AAAA-MM,AAAA-MM,...`.
+ */
 export const PARAM_PERIODO = "periodo";
 
 export function periodoParaParam(p: Periodo): string {
+  if (p.tipo === "meses" && p.meses?.length)
+    return `meses:${p.meses.map((m) => m.slice(0, 7)).join(",")}`;
   return `${p.tipo}:${p.inicio.slice(0, 7)}:${p.fim.slice(0, 7)}`;
 }
 
 export function periodoDoParam(v: string | null | undefined): Periodo | null {
-  const m = /^(mes|trimestre|semestre|ano|personalizado):(\d{4}-\d{2}):(\d{4}-\d{2})$/.exec(
-    String(v ?? "").trim(),
-  );
+  const texto = String(v ?? "").trim();
+  const lista = /^meses:(\d{4}-\d{2}(?:,\d{4}-\d{2})*)$/.exec(texto);
+  if (lista) {
+    const p = periodoDosMeses(lista[1].split(",").map((m) => `${m}-01`));
+    return p && valido(p) ? p : null;
+  }
+  const m =
+    /^(mes|ultimos12|trimestre|semestre|ano|personalizado):(\d{4}-\d{2}):(\d{4}-\d{2})$/.exec(
+      texto,
+    );
   if (!m) return null;
   const p = { tipo: m[1], inicio: `${m[2]}-01`, fim: `${m[3]}-01` } as Periodo;
   return valido(p) && p.inicio <= p.fim ? p : null;
@@ -84,7 +107,7 @@ export function lerPeriodo(repId: string): Periodo {
 
 export function definirPeriodo(repId: string, p: Periodo) {
   const atual = lerPeriodo(repId);
-  if (atual.tipo === p.tipo && atual.inicio === p.inicio && atual.fim === p.fim) return;
+  if (periodoParaParam(atual) === periodoParaParam(p)) return;
   memoria.set(repId, p);
   escreverNaUrl(p);
   try {

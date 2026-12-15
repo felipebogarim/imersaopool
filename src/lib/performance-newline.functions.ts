@@ -65,18 +65,20 @@ export const performanceNewlinePeriodoFn = createServerFn({ method: "POST" })
   .inputValidator(
     z.object({
       representativeId: z.string().uuid(),
-      tipo: z.enum(["mes", "trimestre", "semestre", "ano", "personalizado"]),
+      tipo: z.enum(["mes", "meses", "ultimos12", "trimestre", "semestre", "ano", "personalizado"]),
       inicio: mes,
       fim: mes,
+      meses: z.array(mes).min(1).max(12).optional(),
     }),
   )
   .handler(({ data, context }) => periodoNewlineNoServidor(context as unknown as Ctx, data));
 
 export type EntradaPeriodoNewline = {
   representativeId: string;
-  tipo: "mes" | "trimestre" | "semestre" | "ano" | "personalizado";
+  tipo: "mes" | "meses" | "ultimos12" | "trimestre" | "semestre" | "ano" | "personalizado";
   inicio: string;
   fim: string;
+  meses?: string[];
 };
 
 /**
@@ -93,6 +95,67 @@ export async function periodoNewlineNoServidor(ctx: Ctx, data: EntradaPeriodoNew
     return lerPerformanceNewlinePeriodo(db, empresa, nivel, data);
   }
 }
+
+export type EstadoMesNewline =
+  | "conciliado"
+  | "aguardando_certificacao"
+  | "divergente"
+  | "indisponivel"
+  | "previa";
+
+/**
+ * Estado de certificação de cada mês para o representante (mesma regra do portão da Performance):
+ * o filtro mostra quais meses já têm atingimento liberado. O mês em andamento é "previa".
+ * Representante sem código Newline: lista vazia.
+ */
+export const estadosMesesNewlineFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      representativeId: z.string().uuid(),
+      competencias: z
+        .array(z.string().regex(/^\d{4}-\d{2}-01$/))
+        .min(1)
+        .max(48),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const db = supabaseAdmin as Db;
+    const { empresa } = await acessoAoRepresentante(
+      context as unknown as Ctx,
+      db,
+      data.representativeId,
+    );
+    const map = await db
+      .from("newline_rep_map")
+      .select("cod_representante")
+      .eq("representative_id", data.representativeId)
+      .eq("ativo", true)
+      .maybeSingle();
+    if (map.error) throw new Error(map.error.message);
+    if (!map.data) return [] as { competencia: string; estado: EstadoMesNewline }[];
+    const hoje = new Date();
+    const mesAtual = `${hoje.getUTCFullYear()}-${String(hoje.getUTCMonth() + 1).padStart(2, "0")}-01`;
+    const fechadas = data.competencias.filter((c) => c < mesAtual);
+    const { estadosDeCertificacao } = await import("./categoria-certificacao");
+    const estados = await estadosDeCertificacao(
+      db,
+      empresa,
+      Number(map.data.cod_representante),
+      fechadas,
+    );
+    const porMes = new Map<string, EstadoMesNewline>(estados.map((e) => [e.competencia, e.estado]));
+    return data.competencias
+      .filter((c) => c <= mesAtual)
+      .map((competencia) => ({
+        competencia,
+        estado:
+          competencia === mesAtual
+            ? ("previa" as const)
+            : (porMes.get(competencia) ?? "indisponivel"),
+      }));
+  });
 
 const FUNCAO_AUSENTE = /could not find the function|does not exist|PGRST202/i;
 

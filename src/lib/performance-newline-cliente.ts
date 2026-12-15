@@ -60,7 +60,7 @@ export async function fonteVerificada(repId: string): Promise<Fonte> {
 }
 
 export const chavePeriodo = (repId: string, p: Periodo) =>
-  `${repId}|${p.tipo}|${p.inicio}|${p.fim}`;
+  `${repId}|${p.tipo}|${p.inicio}|${p.fim}|${p.meses?.join(",") ?? ""}`;
 
 /** `forcar`: ignora o cache (o painel, cuja consulta é invalidada ao salvar agrupamentos). */
 export function carregarPeriodoNewline(
@@ -72,7 +72,13 @@ export function carregarPeriodoNewline(
   const c = periodos.get(k);
   if (!forcar && c && Date.now() - c.em < TTL) return c.p;
   const prom = performanceNewlinePeriodoFn({
-    data: { representativeId: repId, tipo: p.tipo, inicio: p.inicio, fim: p.fim },
+    data: {
+      representativeId: repId,
+      tipo: p.tipo,
+      inicio: p.inicio,
+      fim: p.fim,
+      ...(p.tipo === "meses" && p.meses ? { meses: p.meses } : {}),
+    },
   }).then((d) => (d.fonte === "newline" ? (d as DadosPeriodo) : null));
   prom.catch(() => periodos.delete(k));
   periodos.set(k, { em: Date.now(), p: prom });

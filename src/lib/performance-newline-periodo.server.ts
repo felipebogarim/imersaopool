@@ -98,7 +98,12 @@ export async function lerPerformanceNewlinePeriodo(
 
   const hoje = new Date();
   const mesAtual = `${hoje.getUTCFullYear()}-${String(hoje.getUTCMonth() + 1).padStart(2, "0")}-01`;
-  const periodo = { tipo: data.tipo, inicio: P.mesISO(data.inicio), fim: P.mesISO(data.fim) };
+  const periodo = {
+    tipo: data.tipo,
+    inicio: P.mesISO(data.inicio),
+    fim: P.mesISO(data.fim),
+    ...(data.tipo === "meses" && data.meses ? { meses: data.meses.map(P.mesISO).sort() } : {}),
+  };
   const competencias = P.competenciasEfetivas(periodo, mesAtual);
   async function verificarConciliacao() {
     if (!competencias.length) return "";
