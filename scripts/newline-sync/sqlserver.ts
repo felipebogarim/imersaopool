@@ -63,7 +63,11 @@ const tedious = import("tedious");
 export class NewlineSql {
   private conn: TConnection | null = null;
   private erroConexao: Error | null = null;
-  constructor(private cfg: SqlConfig) {}
+  /** leituraConfirmada: READ COMMITTED (certificação); padrão READ UNCOMMITTED (sincronização). */
+  constructor(
+    private cfg: SqlConfig,
+    private leituraConfirmada = false,
+  ) {}
 
   /** Executa com reconexão e novas tentativas (o servidor da Newline reseta conexões esporadicamente). */
   async comRetentativa<T>(oQue: string, fn: () => Promise<T>, tentativas = 4): Promise<T> {
@@ -142,7 +146,7 @@ export class NewlineSql {
     return new Promise((resolve, reject) => {
       let n = 0;
       const req = new Request(
-        `SET LOCK_TIMEOUT 3000; SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED; ${sql}`,
+        `SET LOCK_TIMEOUT 3000; SET TRANSACTION ISOLATION LEVEL ${this.leituraConfirmada ? "READ COMMITTED" : "READ UNCOMMITTED"}; ${sql}`,
         (err) =>
           err ? reject(new Error(this.ocultarHost((this.erroConexao ?? err).message))) : resolve(n),
       );
