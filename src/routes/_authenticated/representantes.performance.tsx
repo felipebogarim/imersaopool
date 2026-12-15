@@ -242,6 +242,9 @@ export function PerformancePageContent() {
     queryFn: () => fonteDoRepresentante(repId),
   });
   const isNewline = fonteRep?.fonte === "newline";
+  // Enquanto a fonte não é conhecida, nada de versões de planilha (evita mostrar um farol que some
+  // logo depois, quando a fonte se revela Newline).
+  const fontePendente = !!repId && !fonteRep && !erroFonte;
 
   const historicoId = historico?.repId === repId ? historico.id : "";
   const currentUpload = useMemo(
@@ -919,7 +922,7 @@ export function PerformancePageContent() {
                   <Users className="h-4 w-4 mr-1" /> BI dos clientes
                 </Link>
               </Button>
-              {!isNewline && (
+              {!isNewline && !fontePendente && (
                 <>
                   <Button variant="outline" onClick={doExportReport} disabled={!currentUpload}>
                     <FileText className="h-4 w-4 mr-1" /> Exportar relatório
@@ -956,7 +959,7 @@ export function PerformancePageContent() {
         }
       />
 
-      {repId && !isNewline && uploads.length === 0 && allVersions.length > 0 && (
+      {repId && !isNewline && !fontePendente && uploads.length === 0 && allVersions.length > 0 && (
         <div className="px-4 sm:px-8 pt-4">
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm">
@@ -1125,6 +1128,12 @@ export function PerformancePageContent() {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      ) : fontePendente ? (
+        <div className="p-4 sm:p-8">
+          <div className="rounded-xl border bg-card px-4 py-12 text-center text-sm text-muted-foreground">
+            Carregando a fonte de dados da Performance…
           </div>
         </div>
       ) : isNewline && !historicoId ? (
