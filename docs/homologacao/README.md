@@ -120,7 +120,7 @@ Na VPS:
 ```bash
 cd /home/poolflux/projetos/imersaopool && git fetch origin
 sudo install -d -o root -g root -m 0700 /root/imersao-instalador
-git archive origin/homologacao/proxy-leitura scripts/homologacao | sudo tar -x -C /root/imersao-instalador
+git archive origin/homologacao/integracao-proxy-leitura scripts/homologacao | sudo tar -x -C /root/imersao-instalador
 sudo sh -c 'cd /root/imersao-instalador && find scripts/homologacao/instalacao scripts/homologacao/proxy/*.mjs -type f | sort | xargs sha256sum'
 # conferir os hashes acima com os da aprovação antes de seguir
 sudo SUPABASE_URL=https://<projeto>.supabase.co USUARIOS=homologacao@…,seu-email@… \

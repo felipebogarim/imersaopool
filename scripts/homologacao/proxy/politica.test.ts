@@ -258,13 +258,21 @@ describe("política: isolamento da empresa", () => {
     expect(
       req({ url: "/rest/v1/clients?select=id,empresa:companies!fk(*)", cabecalhos: priv }).tipo,
     ).toBe("recusar");
-    // Spread de recurso da lista fechada continua permitido.
-    expect(
-      req({
-        url: "/rest/v1/performance_goal_cycles?select=id,...performance_goal_items(id)",
-        cabecalhos: priv,
-      }).tipo,
-    ).toBe("encaminhar");
+    // Spread mesmo de recurso da lista fechada é recusado no privilegiado:
+    // funde as colunas na linha principal e não há chave de filtro de
+    // empresa comprovável para ele sem PostgREST real (falha fechada).
+    for (const select of [
+      "id,...performance_goal_items(id)",
+      "id,itens:...performance_goal_items(id)",
+      "id,performance_goal_items(id,...clients(id))",
+    ])
+      expect(
+        req({
+          url: `/rest/v1/performance_goal_cycles?select=${encodeURIComponent(select)}`,
+          cabecalhos: priv,
+        }).tipo,
+        select,
+      ).toBe("recusar");
   });
   it("RPC privilegiada: select com embutido fora da lista é recusado", () => {
     const rpc = (select: string) =>
@@ -277,7 +285,9 @@ describe("política: isolamento da empresa", () => {
     expect(rpc("*,companies(*)")).toBe("recusar");
     expect(rpc("*,...companies(*)")).toBe("recusar");
     expect(rpc("id,nome")).toBe("encaminhar");
-    expect(rpc("id,performance_goal_items(id)")).toBe("encaminhar");
+    // Embutido em resultado de função privilegiada: recusado (sem filtro de
+    // empresa comprovável no resultado; nenhum uso legítimo conhecido).
+    expect(rpc("id,performance_goal_items(id)")).toBe("recusar");
   });
 });
 
@@ -294,14 +304,29 @@ describe("política: order por embutido no caminho privilegiado", () => {
     ])
       expect(tabela(q), q).toMatchObject({ tipo: "recusar", status: 403 });
   });
-  it("tabela: order simples e por embutido permitido é encaminhado", () => {
+  it("tabela: order simples e por embutido presente no select é encaminhado", () => {
+    expect(tabela("order=nome.asc,created_at.desc.nullslast")).toMatchObject({
+      tipo: "encaminhar",
+      caminho: "privilegiado",
+    });
+    // Order por embutido exige o embutido no select: é nele que o filtro de
+    // empresa é injetado, escopando também a ordenação.
+    const comEmbutido = (query: string) =>
+      req({
+        url: `/rest/v1/clients?select=id,representatives(id)&${query}`,
+        cabecalhos: priv,
+      });
     for (const q of [
-      "order=nome.asc,created_at.desc.nullslast",
-      `order=${encodeURIComponent("clients(nome).asc")}`,
-      `order=${encodeURIComponent("clients.nome.desc")}`,
-      "clients.order=nome.asc",
+      `order=${encodeURIComponent("representatives(nome).asc")}`,
+      `order=${encodeURIComponent("representatives.nome.desc")}`,
+      "representatives.order=nome.asc",
     ])
-      expect(tabela(q), q).toMatchObject({ tipo: "encaminhar", caminho: "privilegiado" });
+      expect(comEmbutido(q), q).toMatchObject({ tipo: "encaminhar", caminho: "privilegiado" });
+    for (const q of [
+      `order=${encodeURIComponent("representatives(nome).asc")}`,
+      "representatives.order=nome.asc",
+    ])
+      expect(tabela(q), q).toMatchObject({ tipo: "recusar", status: 403 });
     // Alias do select resolve para o recurso permitido; alias desconhecido, não.
     expect(
       req({
@@ -319,7 +344,7 @@ describe("política: order por embutido no caminho privilegiado", () => {
     ])
       expect(tabela(q), q).toMatchObject({ tipo: "recusar", status: 403 });
   });
-  it("RPC privilegiada: order por recurso fora da lista é recusado; simples/permitido passa", () => {
+  it("RPC privilegiada: order por embutido é recusado; simples passa", () => {
     const rpc = (order: string) =>
       req({
         metodo: "POST",
@@ -330,10 +355,7 @@ describe("política: order por embutido no caminho privilegiado", () => {
     expect(rpc("companies(nome).asc")).toMatchObject({ tipo: "recusar", status: 403 });
     expect(rpc("companies.nome.asc")).toMatchObject({ tipo: "recusar", status: 403 });
     expect(rpc("nome.asc")).toMatchObject({ tipo: "encaminhar", caminho: "privilegiado" });
-    expect(rpc("clients(nome).asc")).toMatchObject({
-      tipo: "encaminhar",
-      caminho: "privilegiado",
-    });
+    expect(rpc("clients(nome).asc")).toMatchObject({ tipo: "recusar", status: 403 });
     // <embutido>.order em RPC já era parâmetro não permitido.
     expect(
       req({
@@ -342,6 +364,81 @@ describe("política: order por embutido no caminho privilegiado", () => {
         cabecalhos: priv,
         corpo: corpo({ _company: EMPRESA }),
       }),
+    ).toMatchObject({ tipo: "recusar", status: 403 });
+  });
+});
+
+describe("política: filtro de empresa nos embutidos (caminho privilegiado)", () => {
+  const params = (d: unknown) =>
+    new URL((d as { url: string }).url, "http://x").searchParams;
+  it("embutido permitido ganha company_id injetado, além do da tabela principal", () => {
+    const d = req({
+      url: "/rest/v1/performance_goal_cycles?select=id,performance_goal_items(id)",
+      cabecalhos: priv,
+    });
+    expect(d).toMatchObject({ tipo: "encaminhar", caminho: "privilegiado" });
+    expect(params(d).getAll("company_id")).toEqual([`eq.${EMPRESA}`]);
+    expect(params(d).getAll("performance_goal_items.company_id")).toEqual([`eq.${EMPRESA}`]);
+  });
+  it("filtro do cliente pedindo outra empresa no embutido fica em AND com o injetado", () => {
+    const d = req({
+      url: `/rest/v1/clients?select=*,representatives(*)&representatives.company_id=neq.${EMPRESA}`,
+      cabecalhos: priv,
+    });
+    expect(d).toMatchObject({ tipo: "encaminhar" });
+    expect(params(d).getAll("representatives.company_id")).toEqual([
+      `neq.${EMPRESA}`,
+      `eq.${EMPRESA}`,
+    ]);
+  });
+  it("alias, !inner e aninhado injetam pelo caminho do embutido", () => {
+    const alias = req({
+      url: "/rest/v1/performance_goal_cycles?select=id,itens:performance_goal_items(id)",
+      cabecalhos: priv,
+    });
+    expect(params(alias).getAll("itens.company_id")).toEqual([`eq.${EMPRESA}`]);
+    const inner = req({
+      url: "/rest/v1/rep_performance_rows?select=*,rep_performance_uploads!inner(representative_id)",
+      cabecalhos: priv,
+    });
+    expect(inner).toMatchObject({ tipo: "encaminhar" });
+    expect(params(inner).getAll("rep_performance_uploads.company_id")).toEqual([`eq.${EMPRESA}`]);
+    const aninhado = req({
+      url: "/rest/v1/performance_goal_cycles?select=id,performance_goal_items(id,clients(id))",
+      cabecalhos: priv,
+    });
+    expect(params(aninhado).getAll("performance_goal_items.company_id")).toEqual([
+      `eq.${EMPRESA}`,
+    ]);
+    expect(params(aninhado).getAll("performance_goal_items.clients.company_id")).toEqual([
+      `eq.${EMPRESA}`,
+    ]);
+  });
+  it("filtro legítimo em coluna do embutido presente no select passa escopado", () => {
+    const d = req({
+      url: "/rest/v1/performance_goal_cycles?select=id,performance_goal_items(id)&performance_goal_items.status=eq.ativo",
+      cabecalhos: priv,
+    });
+    expect(d).toMatchObject({ tipo: "encaminhar" });
+    expect(params(d).getAll("performance_goal_items.company_id")).toEqual([`eq.${EMPRESA}`]);
+  });
+  it("filtro em embutido fora do select, desconhecido ou dentro de or= é recusado", () => {
+    for (const url of [
+      `/rest/v1/clients?select=id&representatives.company_id=neq.${EMPRESA}`,
+      `/rest/v1/clients?select=id,representatives(id)&companies.company_id=eq.${OUTRA}`,
+      `/rest/v1/clients?select=id,representatives(id)&or=${encodeURIComponent(
+        `(representatives.company_id.neq.${EMPRESA},nome.eq.x)`,
+      )}`,
+      "/rest/v1/clients?select=id,representatives(id)&representatives.limit=5&companies.limit=5",
+    ])
+      expect(req({ url, cabecalhos: priv }), url).toMatchObject({
+        tipo: "recusar",
+        status: 403,
+      });
+  });
+  it("embutido sem company_id na introspecção é recusado", () => {
+    expect(
+      req({ url: "/rest/v1/clients?select=id,newline_config(*)", cabecalhos: priv }),
     ).toMatchObject({ tipo: "recusar", status: 403 });
   });
 });

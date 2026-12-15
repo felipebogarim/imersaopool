@@ -93,13 +93,11 @@ const recursoPermitido = (nome, aliases) =>
  * (coluna[.asc|desc][.nullsfirst|nullslast]) e por embutido permitido
  * (recurso(coluna)... ou recurso.coluna..., inclusive pelo alias do select);
  * qualquer outra sintaxe (JSON, aspas, cast) falha fechada, como no select.
- * Não injeta <embutido>.company_id=eq.<empresa>: com alias, spread, !inner ou
- * embutido aninhado a chave do filtro muda e um filtro errado quebra embeds
- * legítimos ou vira erro do PostgREST; sem teste contra PostgREST real
- * cobrindo essas formas, o risco supera o ganho (o embutido permitido já é
- * tabela da lista fechada; o vazamento por ordenação é o que fecha aqui).
+ * Ordenar por embutido só é aceito se o embutido estiver no select: é o
+ * filtro de empresa injetado nesse embutido (ver embutidosComCaminho) que
+ * escopa também a ordenação; sem embutido no select não há onde injetar.
  */
-function ordemNaoPermitida(orders, selects) {
+function ordemNaoPermitida(orders, selects, caminhosEmbutidos = null) {
   const aliases = aliasesEmbutidos(selects);
   const direcao = "(?:\.(?:asc|desc))?(?:\.(?:nullsfirst|nullslast))?";
   const embutidoParen = new RegExp(`^([a-z_][a-z0-9_]*)\\([a-z_][a-z0-9_]*\\)${direcao}$`);
@@ -124,12 +122,14 @@ function ordemNaoPermitida(orders, selects) {
       const paren = embutidoParen.exec(termo);
       if (paren) {
         if (!recursoPermitido(paren[1], aliases)) return paren[1];
+        if (caminhosEmbutidos && !caminhosEmbutidos.has(paren[1])) return paren[1];
         continue;
       }
       if (simples.test(termo)) continue;
       const ponto = embutidoPonto.exec(termo);
       if (ponto) {
         if (!recursoPermitido(ponto[1], aliases)) return ponto[1];
+        if (caminhosEmbutidos && !caminhosEmbutidos.has(ponto[1])) return ponto[1];
         continue;
       }
       return "(sintaxe de order não reconhecida)";
@@ -143,12 +143,96 @@ function ordemNaoPermitida(orders, selects) {
  * do embutido), ou null. Cada segmento do caminho precisa estar na lista
  * fechada (ou ser alias de recurso dela no select).
  */
-function chaveOrderNaoPermitida(params, selects) {
+function chaveOrderNaoPermitida(params, selects, caminhosEmbutidos = null) {
   const aliases = aliasesEmbutidos(selects);
   for (const chave of params.keys()) {
     if (!chave.endsWith(".order")) continue;
-    for (const segmento of chave.slice(0, -".order".length).split("."))
+    const caminho = chave.slice(0, -".order".length);
+    for (const segmento of caminho.split("."))
       if (!IDENT.test(segmento) || !recursoPermitido(segmento, aliases)) return segmento;
+    if (caminhosEmbutidos && !caminhosEmbutidos.has(caminho)) return caminho;
+  }
+  return null;
+}
+
+/** Itens de um select separados por vírgulas fora de parênteses. */
+function itensSelect(select) {
+  const itens = [];
+  let atual = "";
+  let profundidade = 0;
+  for (const c of String(select ?? "")) {
+    if (c === "(") profundidade++;
+    if (c === ")") profundidade--;
+    if (c === "," && profundidade === 0) {
+      itens.push(atual);
+      atual = "";
+    } else atual += c;
+  }
+  if (atual.trim()) itens.push(atual);
+  return itens;
+}
+
+/**
+ * Embutidos de um select com o caminho usado nos parâmetros do PostgREST:
+ * [{ caminho: "itens" | "performance_goal_items.clients", recurso, spread }].
+ * O segmento do caminho é o alias quando há alias, senão o recurso — é essa
+ * a chave de filtro do PostgREST (alias.coluna, pai.filho.coluna), inclusive
+ * com !inner. Pressupõe select já conferido por embutidoNaoPermitido (todo
+ * "(" é embutido reconhecido da lista fechada); item não reconhecido aqui é
+ * ignorado porque aquela conferência já o recusou antes.
+ */
+function embutidosComCaminho(selects) {
+  const achados = [];
+  const visitar = (select, prefixo) => {
+    for (const bruto of itensSelect(select)) {
+      let item = bruto.trim();
+      let spread = item.startsWith("...");
+      if (spread) item = item.slice(3).trim();
+      let alias = null;
+      const comAlias = /^([a-zA-Z_][\w]*)\s*:\s*(.+)$/.exec(item);
+      if (comAlias && !comAlias[2].startsWith(":")) {
+        alias = comAlias[1];
+        item = comAlias[2].trim();
+        if (item.startsWith("...")) { spread = true; item = item.slice(3).trim(); }
+      }
+      const m = /^([a-zA-Z_][\w]*)(?:![\w]+)*\s*\(([\s\S]*)\)$/.exec(item);
+      if (!m) continue;
+      const segmento = alias ?? m[1];
+      const caminho = prefixo ? `${prefixo}.${segmento}` : segmento;
+      achados.push({ caminho, recurso: m[1], spread });
+      visitar(m[2], caminho);
+    }
+  };
+  for (const select of selects) visitar(select, "");
+  return achados;
+}
+
+/**
+ * Filtro em embutido que não pode ser escopado, ou null. No caminho
+ * privilegiado, todo parâmetro com ponto (embutido.coluna, pai.filho.coluna,
+ * embutido.not.coluna, embutido.limit/offset) precisa apontar para um
+ * embutido presente no select — é nele que o proxy injeta
+ * <caminho>.company_id=eq.<empresa> em AND, então nem um filtro do cliente
+ * pedindo outra empresa (representatives.company_id=neq.<empresa>) volta com
+ * linha de outra empresa. Filtro em embutido dentro de or=/and= é recusado:
+ * a semântica de junção ali não é comprovável sem PostgREST real.
+ */
+function filtroEmbutidoNaoPermitido(params, caminhosEmbutidos) {
+  for (const [chave, valor] of params) {
+    if (["select", "order", "limit", "offset"].includes(chave)) continue;
+    const logica = /^(?:not\.)?(?:or|and)$/.exec(chave);
+    if (logica) {
+      if (/(?:^|[(,])\s*[a-z_][a-z0-9_]*\.[a-z_]/i.test(valor)) return chave;
+      continue;
+    }
+    if (!chave.includes(".")) continue; // filtro da tabela principal, já escopada
+    const segmentos = chave.split(".");
+    let caminho;
+    if (["order", "limit", "offset"].includes(segmentos.at(-1)))
+      caminho = segmentos.slice(0, -1).join(".");
+    else if (segmentos.at(-2) === "not") caminho = segmentos.slice(0, -2).join(".");
+    else caminho = segmentos.slice(0, -1).join(".");
+    if (!caminhosEmbutidos.has(caminho)) return chave;
   }
   return null;
 }
@@ -413,13 +497,22 @@ export function decidir(r, cfg) {
     const v = validarArgs(spec, args, ctx);
     if (v.erro) return recusar(403, v.erro);
     if (caminho === "privilegiado") {
-      // O select do resultado também embute recursos (inclusive via spread):
-      // mesma lista fechada das tabelas, sem filtro de empresa no embutido.
+      // Resultado de função: embutido no select é recusado (falha fechada).
+      // Filtrar embutido de RPC exigiria parâmetro <embutido>.company_id fora
+      // de PARAMS_RPC_RESULTADO e não há prova, sem PostgREST real, de que ele
+      // seja aplicado ao resultado em vez de ignorado; sem uso legítimo
+      // conhecido nas telas, recusar não quebra o mapeado e não vaza.
       const estranho = embutidoNaoPermitido(resultado.getAll("select"));
       if (estranho) return recusar(403, `recurso embutido não permitido: ${estranho}`);
+      if (embutidosComCaminho(resultado.getAll("select")).length)
+        return recusar(403, "recurso embutido não permitido em resultado de função");
       // <embutido>.order nem chega aqui (parâmetro fora de PARAMS_RPC_RESULTADO);
-      // o valor de order também cita embutido e passa pela mesma lista fechada.
-      const ordem = ordemNaoPermitida(resultado.getAll("order"), resultado.getAll("select"));
+      // order por embutido idem: sem embutido no select, não há escopo.
+      const ordem = ordemNaoPermitida(
+        resultado.getAll("order"),
+        resultado.getAll("select"),
+        new Set(),
+      );
       if (ordem) return recusar(403, `recurso embutido não permitido em order: ${ordem}`);
     }
     const q = new URLSearchParams();
@@ -445,19 +538,41 @@ export function decidir(r, cfg) {
     return recusar(403, "gravação bloqueada na homologação");
   const tabela = tab[1];
   if (!IDENT.test(tabela)) return recusar(400, "tabela inválida");
+  let escoposEmbutidos = [];
   if (caminho === "privilegiado") {
     if (!TABELAS_PRIVILEGIADAS.has(tabela))
       return recusar(403, `tabela fora do backend da homologação: ${tabela}`);
     if (!cfg.colunasEmpresa.has(tabela)) return recusar(403, `tabela sem company_id: ${tabela}`);
     const estranho = embutidoNaoPermitido(u.searchParams.getAll("select"));
     if (estranho) return recusar(403, `recurso embutido não permitido: ${estranho}`);
+    // Escopo de empresa também nos embutidos: cada embutido do select ganha
+    // <caminho>.company_id=eq.<empresa> injetado (alias, !inner e aninhado
+    // pelo caminho). Spread é recusado: funde as colunas na linha principal
+    // e a chave de filtro dele não é comprovável sem PostgREST real; idem
+    // embutido cuja tabela não tem company_id na introspecção — sem como
+    // escopar, falha fechada em vez de trazer relacionado de outra empresa.
+    const embutidosSel = embutidosComCaminho(u.searchParams.getAll("select"));
+    for (const e of embutidosSel) {
+      if (e.spread)
+        return recusar(403, `embutido via spread não permitido no caminho privilegiado: ${e.recurso}`);
+      if (!cfg.colunasEmpresa.has(e.recurso))
+        return recusar(403, `embutido sem company_id: ${e.recurso}`);
+    }
+    const caminhos = new Set(embutidosSel.map((e) => e.caminho));
     const ordem =
-      ordemNaoPermitida(u.searchParams.getAll("order"), u.searchParams.getAll("select")) ??
-      chaveOrderNaoPermitida(u.searchParams, u.searchParams.getAll("select"));
+      ordemNaoPermitida(u.searchParams.getAll("order"), u.searchParams.getAll("select"), caminhos) ??
+      chaveOrderNaoPermitida(u.searchParams, u.searchParams.getAll("select"), caminhos);
     if (ordem) return recusar(403, `recurso embutido não permitido em order: ${ordem}`);
+    const filtro = filtroEmbutidoNaoPermitido(u.searchParams, caminhos);
+    if (filtro) return recusar(403, `filtro em embutido não permitido: ${filtro}`);
+    escoposEmbutidos = [...caminhos];
   }
   const q = new URLSearchParams(u.search);
-  if (caminho === "privilegiado") q.append("company_id", `eq.${cfg.empresa}`);
+  if (caminho === "privilegiado") {
+    q.append("company_id", `eq.${cfg.empresa}`);
+    for (const caminhoEmbutido of escoposEmbutidos)
+      q.append(`${caminhoEmbutido}.company_id`, `eq.${cfg.empresa}`);
+  }
   return {
     tipo: "encaminhar",
     caminho,
