@@ -5,7 +5,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { PlanoImportacao } from "./metas-importacao";
+import type { PlanoImportacao, PlanoVinculos } from "./metas-importacao";
 
 type Ctx = {
   supabase: {
@@ -25,7 +25,32 @@ export interface PlanoRepresentante {
   codRepresentante: number;
   planilha: string | null;
   plano: PlanoImportacao;
+  /** Ciclos existentes a vincular ao cadastro (sem vínculo, a Performance ignora suas metas). */
+  vinculos: PlanoVinculos;
+  /** Itens com meta que a Performance não usa (IA sem aceite ou mínimo em massa): salvar no Metas. */
+  itensSemAceite: number;
 }
+
+type CicloLido = {
+  id: string;
+  client_id: string | null;
+  vinculo_confirmado_em: string | null;
+  renovado_de: string | null;
+  cliente_key: string;
+  razao_social: string | null;
+  inicio: string;
+  fim: string;
+  itens:
+    | {
+        id: string;
+        familia: string;
+        vigente_desde: string;
+        meta_mensal: number | null;
+        origem: string;
+        comentario_gestor: string | null;
+      }[]
+    | null;
+};
 
 async function assertAdmin(context: Ctx) {
   const { data, error } = await context.supabase.rpc("has_role", {
@@ -44,7 +69,7 @@ async function rpcAdmin(db: Db, fn: string, args: Record<string, unknown>) {
 
 async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
   const { NEWLINE_COMPANY_ID: empresa } = await import("./newline-gateway");
-  const { planejarImportacao } = await import("./metas-importacao");
+  const { planejarImportacao, planejarVinculosDeCiclos } = await import("./metas-importacao");
   const { montarPerformanceNewline, modalidadeDaBase } = await import("./newline-performance");
   const { lerDecisoesDeVinculoNewline } = await import("./newline-vinculos.server");
   const mapa = await db
@@ -69,12 +94,75 @@ async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
   const consolidadorDe = new Map(clientesNL.map((c) => [Number(c.codigo), Number(c.consolidador)]));
   const decisoes = await lerDecisoesDeVinculoNewline(db, empresa);
 
+  const { baseDaCarteira } = await import("./performance-newline-carteira");
+  const { normTexto } = await import("./newline-fat");
+  const { evidenciasDosCiclos, EVIDENCIA_APLICAVEL } =
+    await import("./performance-newline-metas-oficiais");
+  const { temAceiteHistorico } = await import("./performance-metas-aceite-historico.server");
+
   const out: PlanoRepresentante[] = [];
   for (const m of mapa.data ?? []) {
     const repId = m.representative_id as string;
     const cod = Number(m.cod_representante);
     const nome = (m.representatives as { nome?: string } | null)?.nome ?? repId;
-    const baseId = baseDe.get(repId) ?? null;
+    const clientesPF = ((await rpcAdmin(db, "newline_svc_clientes_pf", {
+      _representative_id: repId,
+      _cod_representante: cod,
+    })) ?? []) as {
+      id: string;
+      codigo_erp: string | null;
+      razao_social: string | null;
+      categoria?: string | null;
+    }[];
+    // Ciclos do representante com os itens: metas existentes por competência e vínculo do cadastro.
+    const lidos = await db
+      .from("performance_goal_cycles")
+      .select(
+        "id, client_id, vinculo_confirmado_em, renovado_de, cliente_key, razao_social, inicio, fim, " +
+          "itens:performance_goal_items(id, familia, vigente_desde, meta_mensal, origem, comentario_gestor)",
+      )
+      .eq("company_id", empresa)
+      .eq("representative_id", repId)
+      .order("inicio")
+      .limit(5000);
+    if (lidos.error) throw new Error(lidos.error.message);
+    const ciclos = (lidos.data ?? []) as CicloLido[];
+    // Linhas da carteira como a Performance as monta (uma por nome de ciclo) e o vínculo de cada uma.
+    const carteira = baseDaCarteira(ciclos, clientesPF);
+    const linhasCarteira = montarPerformanceNewline({
+      base: carteira,
+      competencias: ["2026-01-01"],
+      agregados: [],
+      clientesPF: clientesPF as never,
+      clientesNL: clientesNL as never,
+      decisoes,
+      modalidade: "realizado",
+    }).linhas;
+    const nomeDoCadastro = new Map(clientesPF.map((c) => [c.id, c.razao_social]));
+    const vinculos = planejarVinculosDeCiclos({
+      ciclos,
+      // Mesmo nome de linha de baseDaCarteira.
+      nomeDoCiclo: (c) =>
+        (
+          (c.client_id ? nomeDoCadastro.get(c.client_id) : null) ??
+          c.razao_social ??
+          c.cliente_key
+        ).trim(),
+      linhaPorNome: new Map(linhasCarteira.map((l) => [normTexto(l.razao_social), l])),
+      normalizar: normTexto,
+      clientesPF,
+      consolidadorDe,
+    });
+    // Itens que a Performance não usa mesmo com o ciclo vinculado (IA sem aceite, mínimo em massa).
+    const ev = evidenciasDosCiclos(
+      ciclos.map((c) => ({ ...c, itens: c.itens ?? [] })),
+      (i) => temAceiteHistorico(empresa, i),
+    );
+    const itensSemAceite = ciclos
+      .flatMap((c) => c.itens ?? [])
+      .filter(
+        (i) => i.meta_mensal !== null && !EVIDENCIA_APLICAVEL.has(ev.get(i.id) ?? "sem_aceite"),
+      ).length;
     const vazio = (motivo: string): PlanoRepresentante => ({
       representativeId: repId,
       nome,
@@ -87,7 +175,10 @@ async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
         divergencias: [],
         semMeta: 0,
       },
+      vinculos,
+      itensSemAceite,
     });
+    const baseId = baseDe.get(repId) ?? null;
     if (!baseId) {
       out.push(vazio("sem planilha-base registrada"));
       continue;
@@ -97,21 +188,6 @@ async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
       out.push(vazio("planilha-base não encontrada"));
       continue;
     }
-    const clientesPF = ((await rpcAdmin(db, "newline_svc_clientes_pf", {
-      _representative_id: repId,
-      _cod_representante: cod,
-    })) ?? []) as { id: string; codigo_erp: string | null; categoria?: string | null }[];
-    // Metas existentes por competência: ciclos do representante com os itens de cada um.
-    const ciclos = await db
-      .from("performance_goal_cycles")
-      .select(
-        "client_id, cliente_key, inicio, fim, itens:performance_goal_items(familia, vigente_desde, meta_mensal)",
-      )
-      .eq("company_id", empresa)
-      .eq("representative_id", repId)
-      .order("inicio")
-      .limit(5000);
-    if (ciclos.error) throw new Error(ciclos.error.message);
     const modalidade = modalidadeDaBase(base);
     const res = montarPerformanceNewline({
       base,
@@ -133,8 +209,10 @@ async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
         linhas: res.linhas,
         clientesPF,
         consolidadorDe,
-        ciclosExistentes: ciclos.data ?? [],
+        ciclosExistentes: ciclos,
       }),
+      vinculos,
+      itensSemAceite,
     });
   }
   return out.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
@@ -145,6 +223,7 @@ function assinatura(planos: PlanoRepresentante[]): string {
     planos.map((p) => [
       p.representativeId,
       p.plano.importar.map((c) => [c.client_id, c.inicio, c.fim, c.itens]),
+      p.vinculos.vincular.map((v) => [v.cycle_id, v.client_id]),
     ]),
   );
 }
@@ -173,7 +252,32 @@ export const aplicarImportacaoMetasFn = createServerFn({ method: "POST" })
     const hoje = new Date().toLocaleDateString("pt-BR");
     let ciclos = 0;
     let itens = 0;
+    let vinculados = 0;
     const falhas: string[] = [];
+    const agora = new Date().toISOString();
+    // Vínculo dos ciclos existentes: só preenche o cadastro (metas e períodos não mudam). A condição
+    // impede alterar ciclo que, desde a prévia, foi vinculado ou confirmado por outra pessoa.
+    for (const p of planos) {
+      for (const v of p.vinculos.vincular) {
+        const up = await db
+          .from("performance_goal_cycles")
+          .update({
+            client_id: v.client_id,
+            vinculo_confirmado_por: ctx.userId,
+            vinculo_confirmado_em: agora,
+            updated_by: ctx.userId,
+          })
+          .eq("id", v.cycle_id)
+          .eq("company_id", empresa)
+          .is("vinculo_confirmado_em", null)
+          .or(`client_id.is.null,client_id.eq.${v.client_id}`)
+          .select("id");
+        if (up.error) falhas.push(`${p.nome} · vínculo ${v.razao_social}: ${up.error.message}`);
+        else if (!up.data?.length)
+          falhas.push(`${p.nome} · vínculo ${v.razao_social}: ciclo alterado desde a prévia`);
+        else vinculados++;
+      }
+    }
     for (const p of planos) {
       for (const c of p.plano.importar) {
         const ins = await db
@@ -220,5 +324,5 @@ export const aplicarImportacaoMetasFn = createServerFn({ method: "POST" })
         itens += c.itens.length;
       }
     }
-    return { ciclos, itens, falhas };
+    return { ciclos, itens, vinculados, falhas };
   });

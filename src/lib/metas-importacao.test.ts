@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planejarImportacao } from "./metas-importacao";
+import { planejarImportacao, planejarVinculosDeCiclos } from "./metas-importacao";
 import type { BaseUpload } from "./newline-performance";
 
 const base = (rows: BaseUpload["rows"], ini = "2026-01-01", fim = "2026-06-01"): BaseUpload => ({
@@ -210,6 +210,65 @@ describe("importação das metas das planilhas para o módulo Metas", () => {
       });
       expect(p.importar).toEqual([]);
       expect(p.pendentes).toHaveLength(2);
+    });
+  });
+
+  describe("vínculo dos ciclos existentes ao cadastro", () => {
+    const ciclo = (
+      id: string,
+      key: string,
+      client_id: string | null = null,
+      conf: string | null = null,
+    ) => ({
+      id,
+      client_id,
+      vinculo_confirmado_em: conf,
+      cliente_key: key,
+      razao_social: key,
+      inicio: "2026-07-01",
+      fim: "2026-12-01",
+    });
+    const norm = (x: string) => x.trim().toUpperCase();
+    const planejar = (ciclos: ReturnType<typeof ciclo>[]) =>
+      planejarVinculosDeCiclos({
+        ciclos,
+        nomeDoCiclo: (c) => c.razao_social ?? c.cliente_key,
+        linhaPorNome: new Map([
+          ["GRUPO A", linha("GRUPO A", 1, "grupo_confirmado", [100, 101])],
+          ["B", linha("B", 2, "confirmada", [200])],
+          ["PEND", linha("PEND", 3, "grupo_pendente", [])],
+          ["SEMCAD", linha("SEMCAD", 4, "confirmada", [300])],
+        ]),
+        normalizar: norm,
+        clientesPF: pf,
+        consolidadorDe,
+      });
+
+    it("vincula pelo código ERP da linha (cadastro do consolidador no grupo)", () => {
+      const p = planejar([ciclo("1", "GRUPO A"), ciclo("2", "B", "c200")]);
+      const porId = [...p.vincular].sort((x, y) => x.cycle_id.localeCompare(y.cycle_id));
+      expect(porId.map((v) => [v.cycle_id, v.client_id, v.soConfirmar])).toEqual([
+        ["1", "c100", false],
+        ["2", "c200", true],
+      ]);
+      expect(p.pendentes).toEqual([]);
+    });
+
+    it("não toca ciclo já confirmado nem ciclo apontando para outro cadastro; sem identificação fica pendente", () => {
+      const p = planejar([
+        ciclo("1", "B", "c200", "2026-12-01T00:00:00Z"),
+        ciclo("2", "B", "c100"),
+        ciclo("3", "PEND"),
+        ciclo("4", "SEMCAD"),
+        ciclo("5", "NAO EXISTE"),
+      ]);
+      expect(p.vincular).toEqual([]);
+      expect(p.pendentes.map((x) => x.motivo)).toEqual([
+        "ciclo aponta para outro cadastro PoolFlux: revisar no módulo Metas",
+        expect.stringContaining("linha não encontrada"),
+        expect.stringContaining("vínculo da linha não confiável"),
+        expect.stringContaining("nenhum cadastro PoolFlux"),
+      ]);
     });
   });
 });

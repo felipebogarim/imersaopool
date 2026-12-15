@@ -26,7 +26,7 @@ export interface CicloExistente {
   inicio: string;
   fim: string;
   /** Itens do ciclo (versões por vigente_desde), para comparar com a planilha. */
-  itens?: readonly { familia: string; vigente_desde: string; meta_mensal: number | null }[];
+  itens?: readonly { familia: string; vigente_desde: string; meta_mensal: number | null }[] | null;
 }
 
 /** Mês já coberto por ciclo existente em que a planilha diverge da meta vigente. */
@@ -67,6 +67,130 @@ const codigo = (v: string | number | null | undefined) => {
   return Number.isInteger(n) && n > 0 ? n : null;
 };
 
+type CadastroPF = { id: string; codigo_erp: string | number | null; categoria?: string | null };
+
+function cadastrosPorCodigo<T extends CadastroPF>(cadastros: readonly T[]): Map<number, T[]> {
+  const m = new Map<number, T[]>();
+  for (const c of cadastros) {
+    const k = codigo(c.codigo_erp);
+    if (k) m.set(k, [...(m.get(k) ?? []), c]);
+  }
+  return m;
+}
+
+/**
+ * Cadastro PoolFlux de uma linha com vínculo confiável, pelo código ERP (preferência ao cadastro do
+ * consolidador; senão, o único cadastro entre os códigos da linha). Nunca por nome.
+ */
+function cadastroDaLinha<T extends CadastroPF>(
+  linha: Pick<LinhaNewline, "vinculo">,
+  porCodigo: ReadonlyMap<number, T[]>,
+  consolidadorDe: ReadonlyMap<number, number>,
+): { cliente: T } | { motivo: string } {
+  const cods = linha.vinculo.cod_clientes;
+  const consolidadores = new Set(cods.map((c) => consolidadorDe.get(c)));
+  if (consolidadores.size !== 1 || consolidadores.has(undefined))
+    return { motivo: "códigos de consolidadores diferentes ou sem consolidador" };
+  const [cs] = consolidadores as Set<number>;
+  const doConsolidador = porCodigo.get(cs) ?? [];
+  const candidatos = [
+    ...new Map(cods.flatMap((c) => porCodigo.get(c) ?? []).map((c) => [c.id, c])).values(),
+  ];
+  const cliente =
+    doConsolidador.length === 1
+      ? doConsolidador[0]
+      : candidatos.length === 1
+        ? candidatos[0]
+        : null;
+  if (cliente) return { cliente };
+  return {
+    motivo: candidatos.length
+      ? `${candidatos.length} cadastros PoolFlux para o mesmo grupo: defina qual recebe a meta`
+      : "nenhum cadastro PoolFlux com o código ERP do cliente",
+  };
+}
+
+export interface CicloSemVinculo {
+  id: string;
+  client_id: string | null;
+  vinculo_confirmado_em: string | null;
+  cliente_key: string;
+  razao_social?: string | null;
+  inicio: string;
+  fim: string;
+}
+
+export interface VinculoDeCiclo {
+  cycle_id: string;
+  razao_social: string;
+  inicio: string;
+  fim: string;
+  client_id: string;
+  /** O ciclo já apontava para este cadastro; só falta confirmar o vínculo. */
+  soConfirmar: boolean;
+}
+
+export interface PlanoVinculos {
+  vincular: VinculoDeCiclo[];
+  pendentes: PendenciaImportacao[];
+}
+
+/**
+ * Vínculo dos ciclos existentes do módulo Metas ao cadastro PoolFlux, para a Performance usar suas
+ * metas (a precedência oficial só aceita ciclo com cadastro confirmado). A linha de cada ciclo é a
+ * da carteira (mesmo nome usado pela Performance); o cadastro vem do código ERP da linha, nunca do
+ * nome. Ciclo já vinculado a outro cadastro não é alterado.
+ */
+export function planejarVinculosDeCiclos(args: {
+  ciclos: readonly CicloSemVinculo[];
+  /** Nome da linha da carteira de cada ciclo (o mesmo de baseDaCarteira). */
+  nomeDoCiclo: (c: CicloSemVinculo) => string;
+  linhaPorNome: ReadonlyMap<string, Pick<LinhaNewline, "vinculo">>;
+  normalizar: (s: string) => string;
+  clientesPF: readonly CadastroPF[];
+  consolidadorDe: ReadonlyMap<number, number>;
+}): PlanoVinculos {
+  const porCodigo = cadastrosPorCodigo(args.clientesPF);
+  const vincular: VinculoDeCiclo[] = [];
+  const pendentes: PendenciaImportacao[] = [];
+  for (const c of [...args.ciclos].sort((a, b) =>
+    (a.cliente_key + a.inicio).localeCompare(b.cliente_key + b.inicio),
+  )) {
+    if (c.client_id && c.vinculo_confirmado_em) continue;
+    const nome = args.nomeDoCiclo(c);
+    const rot = `${nome} (${c.inicio.slice(0, 7)})`;
+    const linha = args.linhaPorNome.get(args.normalizar(nome));
+    if (!linha || !VINCULO_CONFIAVEL.has(linha.vinculo.status)) {
+      pendentes.push({
+        razao_social: rot,
+        motivo: `ciclo sem vínculo: ${linha ? `vínculo da linha não confiável (${linha.vinculo.motivo})` : "linha não encontrada"}`,
+      });
+      continue;
+    }
+    const escolha = cadastroDaLinha(linha, porCodigo, args.consolidadorDe);
+    if ("motivo" in escolha) {
+      pendentes.push({ razao_social: rot, motivo: `ciclo sem vínculo: ${escolha.motivo}` });
+      continue;
+    }
+    if (c.client_id && c.client_id !== escolha.cliente.id) {
+      pendentes.push({
+        razao_social: rot,
+        motivo: "ciclo aponta para outro cadastro PoolFlux: revisar no módulo Metas",
+      });
+      continue;
+    }
+    vincular.push({
+      cycle_id: c.id,
+      razao_social: nome,
+      inicio: c.inicio,
+      fim: c.fim,
+      client_id: escolha.cliente.id,
+      soConfirmar: c.client_id === escolha.cliente.id,
+    });
+  }
+  return { vincular, pendentes };
+}
+
 export function planejarImportacao(args: {
   base: BaseUpload;
   modalidade: Modalidade;
@@ -101,11 +225,7 @@ export function planejarImportacao(args: {
     const fu = familiaDoUpload(base.familias, f);
     if (fu) canonica.set(fu, f);
   }
-  const porCodigo = new Map<number, typeof args.clientesPF>();
-  for (const c of args.clientesPF) {
-    const k = codigo(c.codigo_erp);
-    if (k) porCodigo.set(k, [...(porCodigo.get(k) ?? []), c]);
-  }
+  const porCodigo = cadastrosPorCodigo(args.clientesPF);
   const linhaDe = new Map(args.linhas.map((l) => [`${l.ordem}|${l.razao_social}`, l]));
   const cobre = (c: CicloExistente, mes: string) => mesISO(c.inicio) <= mes && mes <= mesISO(c.fim);
 
@@ -133,31 +253,12 @@ export function planejarImportacao(args: {
       pend(`vínculo não confiável (${linha?.vinculo.motivo ?? "linha não encontrada"})`);
       continue;
     }
-    const cods = linha.vinculo.cod_clientes;
-    const consolidadores = new Set(cods.map((c) => args.consolidadorDe.get(c)));
-    if (consolidadores.size !== 1 || consolidadores.has(undefined)) {
-      pend("códigos de consolidadores diferentes ou sem consolidador");
+    const escolha = cadastroDaLinha(linha, porCodigo, args.consolidadorDe);
+    if ("motivo" in escolha) {
+      pend(escolha.motivo);
       continue;
     }
-    const [cs] = consolidadores as Set<number>;
-    const doConsolidador = porCodigo.get(cs) ?? [];
-    const candidatos = [
-      ...new Map(cods.flatMap((c) => porCodigo.get(c) ?? []).map((c) => [c.id, c])).values(),
-    ];
-    const cliente =
-      doConsolidador.length === 1
-        ? doConsolidador[0]
-        : candidatos.length === 1
-          ? candidatos[0]
-          : null;
-    if (!cliente) {
-      pend(
-        candidatos.length
-          ? `${candidatos.length} cadastros PoolFlux para o mesmo grupo: defina qual recebe a meta`
-          : "nenhum cadastro PoolFlux com o código ERP do cliente",
-      );
-      continue;
-    }
+    const { cliente } = escolha;
     const chave = row.razao_social.trim().toUpperCase();
     const doCliente = args.ciclosExistentes.filter(
       (c) => c.client_id === cliente.id || c.cliente_key === chave,

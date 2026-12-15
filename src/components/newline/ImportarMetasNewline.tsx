@@ -35,13 +35,24 @@ export function ImportarMetasNewline() {
   async function importar() {
     if (!previa) return;
     const total = previa.planos.reduce((s, p) => s + p.plano.importar.length, 0);
-    if (!window.confirm(`Importar ${total} ciclo(s) de metas para o módulo Metas?`)) return;
+    const nv = previa.planos.reduce((s, p) => s + p.vinculos.vincular.length, 0);
+    if (
+      !window.confirm(
+        `Importar ${total} ciclo(s) de metas e vincular ${nv} ciclo(s) existente(s) ao cadastro?`,
+      )
+    )
+      return;
     setCarregando(true);
     try {
       const r = await aplicarFn({ data: { assinatura: previa.assinatura } });
       if (r.falhas.length)
-        toast.warning(`${r.ciclos} ciclo(s) importados; ${r.falhas.length} falha(s)`);
-      else toast.success(`${r.ciclos} ciclo(s) e ${r.itens} meta(s) importados`);
+        toast.warning(
+          `${r.ciclos} ciclo(s) importados, ${r.vinculados} vinculado(s); ${r.falhas.length} falha(s): ${r.falhas.slice(0, 3).join(" | ")}`,
+        );
+      else
+        toast.success(
+          `${r.ciclos} ciclo(s) e ${r.itens} meta(s) importados; ${r.vinculados} ciclo(s) vinculado(s)`,
+        );
       setPrevia(await previaFn());
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Falha ao importar");
@@ -51,6 +62,7 @@ export function ImportarMetasNewline() {
   }
 
   const total = previa?.planos.reduce((s, p) => s + p.plano.importar.length, 0) ?? 0;
+  const totalVinculos = previa?.planos.reduce((s, p) => s + p.vinculos.vincular.length, 0) ?? 0;
   return (
     <Card>
       <CardHeader>
@@ -71,8 +83,9 @@ export function ImportarMetasNewline() {
             {carregando && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
             Gerar prévia
           </Button>
-          <Button onClick={importar} disabled={carregando || !previa || !total}>
+          <Button onClick={importar} disabled={carregando || !previa || !(total + totalVinculos)}>
             Importar {total ? `${total} ciclo(s)` : ""}
+            {totalVinculos ? ` · vincular ${totalVinculos}` : ""}
           </Button>
         </div>
         {previa?.planos.map((p) => (
@@ -106,6 +119,37 @@ export function ImportarMetasNewline() {
                   ))}
                 </ul>
               </details>
+            )}
+            {(p.vinculos.vincular.length > 0 || p.vinculos.pendentes.length > 0) && (
+              <details>
+                <summary className="cursor-pointer text-xs text-emerald-700">
+                  Ciclos existentes sem cadastro vinculado: {p.vinculos.vincular.length} a vincular
+                  {p.vinculos.pendentes.length
+                    ? ` · ${p.vinculos.pendentes.length} sem identificação segura`
+                    : ""}{" "}
+                  (sem vínculo, a Performance não usa as metas do ciclo)
+                </summary>
+                <ul className="mt-1 space-y-0.5 text-xs">
+                  {p.vinculos.vincular.map((v) => (
+                    <li key={v.cycle_id}>
+                      {v.razao_social} ({mes(v.inicio)} a {mes(v.fim)}):{" "}
+                      {v.soConfirmar ? "confirmar o cadastro já indicado" : "vincular ao cadastro"}
+                    </li>
+                  ))}
+                  {p.vinculos.pendentes.map((x, i) => (
+                    <li key={`p${i}`} className="text-amber-700">
+                      {x.razao_social}: {x.motivo}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {p.itensSemAceite > 0 && (
+              <p className="text-xs text-amber-700">
+                {p.itensSemAceite} meta(s) de ciclos não contam na Performance mesmo com vínculo:
+                sugestão de IA sem aceite ou mínimo em massa. Para valer, o gestor deve salvá-las no
+                módulo Metas.
+              </p>
             )}
             {p.plano.divergencias.length > 0 && (
               <details>
