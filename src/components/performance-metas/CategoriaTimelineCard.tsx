@@ -482,7 +482,7 @@ export function CategoriaTimelineCard({
               <span className="text-[10px] font-semibold uppercase text-muted-foreground">
                 Categoria máxima
               </span>
-              <p className="mt-1 text-sm font-bold text-primary">Elite Black</p>
+              <p className="mt-1 text-sm font-bold text-primary">Black</p>
               <p className="mt-0.5 truncate text-[10px] text-muted-foreground">
                 Foco na manutenção da categoria
               </p>
