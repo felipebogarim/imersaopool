@@ -9,6 +9,8 @@ import {
   janelaApuradaAte,
   janelaRevisao,
   proximaRevisao,
+  combinarFechamentoAnual,
+  ultimaRevisaoEncerrada,
   type FaturamentoApurado,
 } from "./categoria-oficial";
 
@@ -31,14 +33,20 @@ describe("categoria oficial: avaliação anual (jan–dez)", () => {
     });
   });
 
-  it("próxima revisão é sempre a anual, também no primeiro semestre (ciclo de metas semestral não muda isso)", () => {
-    for (const hoje of ["2026-03-15", "2026-06-30", "2026-07-01", "2026-12-13"]) {
+  it("próxima revisão: semestral do 1º semestre até junho; fechamento anual de julho em diante", () => {
+    for (const hoje of ["2026-03-15", "2026-06-30"])
+      expect(proximaRevisao(hoje)).toMatchObject({
+        tipo: "semestral",
+        semestre: 1,
+        vigenteDesde: "2026-07-01",
+        apuracao: { inicio: "2026-01-01", fim: "2026-06-01" },
+      });
+    for (const hoje of ["2026-07-01", "2026-12-13"])
       expect(proximaRevisao(hoje)).toMatchObject({
         tipo: "anual",
         vigenteDesde: "2027-01-01",
         apuracao: { inicio: "2026-01-01", fim: "2026-12-01" },
       });
-    }
   });
 
   it("primeiro semestre acima do piso Gold não promove: falta o ano completo", () => {
@@ -66,7 +74,7 @@ describe("categoria oficial: avaliação anual (jan–dez)", () => {
     expect(d).toMatchObject({ resultado: "rebaixada", categoriaNova: "Silver" });
   });
 
-  it("promoção anual: Gold com o ano acima do piso Black sobe para Black", () => {
+  it("revisão anual nunca promove: Gold com o ano acima do piso Black mantém (subida é semestral)", () => {
     const d = avaliarRevisaoCategoria({
       tipo: "anual",
       ano: 2026,
@@ -74,8 +82,8 @@ describe("categoria oficial: avaliação anual (jan–dez)", () => {
       faturamento: fat(20000 * 12, 12),
     });
     expect(d).toMatchObject({
-      resultado: "promovida",
-      categoriaNova: "Black",
+      resultado: "mantida",
+      categoriaNova: "Gold",
       vigenteDesde: "2027-01-01",
     });
   });
@@ -172,9 +180,9 @@ describe("apuração real para a faixa de categoria", () => {
     });
     expect(janelaApuradaAte("2026-08-02")?.fim).toBe("2026-07-01");
     expect(janelaApuradaAte("2026-04-10")).toMatchObject({
-      tipo: "anual",
+      tipo: "semestral",
       fim: "2026-03-01",
-      vigenteDesde: "2027-01-01",
+      vigenteDesde: "2026-07-01",
     });
     expect(janelaApuradaAte("2027-01-05")).toBeNull();
   });
@@ -246,5 +254,109 @@ describe("prévia, registro e reversão", () => {
     ];
     expect(reversaoPermitida(h2, "d1").ok).toBe(false);
     expect(reversaoPermitida(h2, "d2").ok).toBe(false);
+  });
+});
+
+const mesesDe = (ano: number, de: number, n: number) =>
+  Array.from({ length: n }, (_, i) => `${ano}-${String(de + i).padStart(2, "0")}-01`);
+const sem = (valor: number, semestre: 1 | 2, extra: Partial<FaturamentoApurado> = {}) => ({
+  valor,
+  competencias: mesesDe(2026, semestre === 1 ? 1 : 7, 6),
+  certificado: true,
+  ...extra,
+});
+
+describe("categoria oficial: subida pelo semestre, queda pelo ano", () => {
+  it("janelas semestrais e vigência no mês seguinte ao semestre", () => {
+    expect(janelaRevisao("semestral", 2026, 1)).toMatchObject({
+      inicio: "2026-01-01",
+      fim: "2026-06-01",
+      meses: 6,
+      vigenteDesde: "2026-07-01",
+    });
+    expect(janelaRevisao("semestral", 2026, 2)).toMatchObject({
+      inicio: "2026-07-01",
+      fim: "2026-12-01",
+      vigenteDesde: "2027-01-01",
+    });
+  });
+  it("semestre acima do piso Gold × 6 promove Silver a Gold a partir de 1º/jul", () => {
+    const d = avaliarRevisaoCategoria({
+      tipo: "semestral",
+      ano: 2026,
+      semestre: 1,
+      categoriaVigente: "Silver",
+      faturamento: sem(6000 * 12, 1),
+    });
+    expect(d).toMatchObject({
+      resultado: "promovida",
+      categoriaNova: "Gold",
+      vigenteDesde: "2026-07-01",
+    });
+  });
+  it("semestre fraco nunca rebaixa (nem abaixo do piso Silver)", () => {
+    for (const valor of [0, 100])
+      expect(
+        avaliarRevisaoCategoria({
+          tipo: "semestral",
+          ano: 2026,
+          semestre: 1,
+          categoriaVigente: "Black",
+          faturamento: sem(valor, 1),
+        }),
+      ).toMatchObject({ resultado: "mantida", categoriaNova: "Black" });
+  });
+  it("semestre sem certificação ou incompleto fica bloqueado", () => {
+    expect(
+      avaliarRevisaoCategoria({
+        tipo: "semestral",
+        ano: 2026,
+        semestre: 2,
+        categoriaVigente: "Silver",
+        faturamento: sem(10 ** 9, 2, { certificado: false }),
+      }).resultado,
+    ).toBe("bloqueada");
+    expect(
+      avaliarRevisaoCategoria({
+        tipo: "semestral",
+        ano: 2026,
+        semestre: 2,
+        categoriaVigente: "Silver",
+        faturamento: { valor: 10 ** 9, competencias: mesesDe(2026, 7, 5), certificado: true },
+      }).motivo,
+    ).toBe("periodo_incompleto");
+  });
+  it("fechamento do ano: subida do 2º semestre prevalece sobre a queda anual", () => {
+    const anual = avaliarRevisaoCategoria({
+      tipo: "anual",
+      ano: 2026,
+      categoriaVigente: "Gold",
+      faturamento: fat(3500 * 12, 12),
+    });
+    expect(anual.resultado).toBe("rebaixada");
+    const s2 = avaliarRevisaoCategoria({
+      tipo: "semestral",
+      ano: 2026,
+      semestre: 2,
+      categoriaVigente: "Gold",
+      faturamento: sem(10 ** 9, 2),
+    });
+    expect(combinarFechamentoAnual(anual, s2)).toBe(s2);
+    const s2Fraco = avaliarRevisaoCategoria({
+      tipo: "semestral",
+      ano: 2026,
+      semestre: 2,
+      categoriaVigente: "Gold",
+      faturamento: sem(0, 2),
+    });
+    expect(combinarFechamentoAnual(anual, s2Fraco)).toBe(anual);
+  });
+  it("última revisão encerrada: 1º semestre a partir de julho; senão o ano anterior", () => {
+    expect(ultimaRevisaoEncerrada("2026-12-15")).toEqual({
+      tipo: "semestral",
+      ano: 2026,
+      semestre: 1,
+    });
+    expect(ultimaRevisaoEncerrada("2027-01-10")).toEqual({ tipo: "anual", ano: 2026 });
   });
 });

@@ -23,7 +23,11 @@ import {
   registrarCategoriaFn,
   reverterCategoriaFn,
 } from "@/lib/categoria-oficial.functions";
-import { MOTIVO_BLOQUEIO_LABEL, proximaRevisao, type TipoRevisao } from "@/lib/categoria-oficial";
+import {
+  MOTIVO_BLOQUEIO_LABEL,
+  ultimaRevisaoEncerrada,
+  type TipoRevisao,
+} from "@/lib/categoria-oficial";
 import { ROTULO_CERTIFICACAO } from "@/lib/categoria-certificacao";
 
 const dataBR = (iso: string | null | undefined) =>
@@ -37,10 +41,9 @@ const RESULTADO: Record<string, string> = {
   reversao: "Reversão",
 };
 
-/** Revisão anual mais recente já encerrada (padrão da prévia): o ano anterior. */
-function revisaoPadrao(hoje: string): { tipo: TipoRevisao; ano: number } {
-  return { tipo: "anual", ano: proximaRevisao(hoje).ano - 1 };
-}
+/** Revisões: semestral (só subida) do 1º semestre, ou fechamento do ano (queda anual + subida do
+ * 2º semestre, que prevalece). */
+type Revisao = "semestral-1" | "anual";
 
 export function CategoriaDecisaoPainel({ clientId }: { clientId: string }) {
   const qc = useQueryClient();
@@ -48,8 +51,12 @@ export function CategoriaDecisaoPainel({ clientId }: { clientId: string }) {
   const previaFn = useServerFn(previaCategoriaFn);
   const registrarFn = useServerFn(registrarCategoriaFn);
   const reverterFn = useServerFn(reverterCategoriaFn);
-  const padrao = revisaoPadrao(new Date().toISOString().slice(0, 10));
-  const tipo: TipoRevisao = padrao.tipo;
+  const padrao = ultimaRevisaoEncerrada(new Date().toISOString().slice(0, 10));
+  const [revisaoSel, setRevisaoSel] = useState<Revisao>(
+    padrao.tipo === "semestral" ? "semestral-1" : "anual",
+  );
+  const tipo: TipoRevisao = revisaoSel === "anual" ? "anual" : "semestral";
+  const semestre = revisaoSel === "anual" ? undefined : (1 as const);
   const [ano, setAno] = useState(padrao.ano);
   const [previa, setPrevia] = useState<Awaited<ReturnType<typeof previaFn>> | null>(null);
   const [carregando, setCarregando] = useState(false);
@@ -70,7 +77,7 @@ export function CategoriaDecisaoPainel({ clientId }: { clientId: string }) {
   async function gerarPrevia() {
     setCarregando(true);
     try {
-      setPrevia(await previaFn({ data: { clientId, tipo, ano } }));
+      setPrevia(await previaFn({ data: { clientId, tipo, ano, semestre } }));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Falha ao calcular a prévia");
     } finally {
@@ -87,6 +94,7 @@ export function CategoriaDecisaoPainel({ clientId }: { clientId: string }) {
           clientId,
           tipo,
           ano,
+          semestre,
           assinatura: previa.assinatura,
           administrativa: administrativa ? { categoria: admCat, justificativa } : undefined,
         },
@@ -152,9 +160,25 @@ export function CategoriaDecisaoPainel({ clientId }: { clientId: string }) {
       )}
 
       <div className="flex flex-wrap items-end gap-2">
-        <p className="pb-2 text-xs text-muted-foreground">
-          Revisão anual (jan–dez, vigente 1º/jan)
-        </p>
+        <div className="w-72">
+          <Select
+            value={revisaoSel}
+            onValueChange={(v) => {
+              setRevisaoSel(v as Revisao);
+              setPrevia(null);
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="semestral-1">1º semestre: só subida (vigente 1º/jul)</SelectItem>
+              <SelectItem value="anual">
+                Fechamento do ano: queda anual ou subida do 2º semestre (vigente 1º/jan)
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
         <div className="w-24">
           <Select value={String(ano)} onValueChange={(v) => setAno(Number(v))}>
             <SelectTrigger>

@@ -208,6 +208,20 @@ export function PerformanceNewlinePainel({
           Não foi possível calcular a Performance: {(q.error as Error).message}
         </div>
       )}
+      {d && !exibindoConsultaAnterior && (d as { previa?: boolean }).previa && (
+        <div
+          role="status"
+          className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-3 text-sm flex gap-2"
+        >
+          <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-sky-600" />
+          <span>
+            <strong>Prévia não certificada:</strong>{" "}
+            {rotuloPeriodo({ tipo: "mes", inicio: d.mesAtual, fim: d.mesAtual })} está em andamento.
+            Os valores deste mês vêm direto da integração e podem mudar até o fechamento e a
+            certificação; não alteram a categoria dos clientes.
+          </span>
+        </div>
+      )}
       {exibindoConsultaAnterior && d && (
         <p role="status" className="rounded-lg border px-4 py-3 text-sm">
           Última consulta conciliada exibida · Newline · {d.periodo.rotulo} · dados atualizados em{" "}

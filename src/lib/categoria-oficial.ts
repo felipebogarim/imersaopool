@@ -1,9 +1,15 @@
 // Categoria comercial OFICIAL do cliente (Silver/Gold/Black): uma classificação registrada, com
 // vigência e histórico, nunca um farol de atingimento nem o resultado de uma média projetada.
 //
-// Revisão oficial ANUAL (única): faturamento real elegível de janeiro a dezembro do ano encerrado,
-// vigente a partir de 1º de janeiro seguinte; promove, mantém ou rebaixa. O ciclo de METAS pode ser
-// semestral, mas não altera a periodicidade da avaliação de categoria.
+// Duas revisões oficiais, sempre sobre competências FECHADAS e certificadas (o mês em andamento e o
+// filtro de período da tela nunca alteram a categoria):
+//   - SEMESTRAL (só SUBIDA): faturamento do semestre fechado (jan–jun ou jul–dez) contra o piso da
+//     categoria superior (piso mensal × 6). Alcançou: sobe, vigente a partir do mês seguinte ao
+//     semestre (1º/jul ou 1º/jan). Não alcançou: mantém (o semestre nunca rebaixa).
+//   - ANUAL (só QUEDA): faturamento de jan–dez contra os pisos × 12, vigente 1º/jan seguinte.
+//     Abaixo do piso da categoria vigente rebaixa; caso contrário mantém (nunca sobe).
+//   No fechamento do ano as duas valem em 1º/jan: subida pelo 2º semestre prevalece sobre a queda
+//   anual (combinarFechamentoAnual).
 // O piso de cada categoria é o piso mensal da classificação comercial (PISOS_CATEGORIA) × meses da
 // apuração. Só faturamento REAL, completo e certificado efetiva uma decisão: período incompleto,
 // faturamento divergente ou não certificado bloqueiam a revisão (o cliente mantém a categoria).
@@ -17,7 +23,8 @@ import {
   type PisosCategoria,
 } from "./performance-categoria";
 
-export type TipoRevisao = "anual";
+export type TipoRevisao = "anual" | "semestral";
+export type Semestre = 1 | 2;
 
 export interface FaturamentoApurado {
   /** Faturamento real elegível somado nas competências apuradas (R$). */
@@ -41,8 +48,10 @@ export type MotivoBloqueio =
 
 export interface DecisaoCategoria {
   tipo: TipoRevisao;
-  /** Ano de apuração (janeiro a dezembro deste ano). */
+  /** Ano de apuração. */
   ano: number;
+  /** Semestre apurado (revisão semestral). */
+  semestre?: Semestre;
   resultado: ResultadoRevisao;
   motivo: MotivoBloqueio | null;
   categoriaAnterior: CategoriaNome | null;
@@ -57,29 +66,64 @@ export interface DecisaoCategoria {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
-/** Janela de apuração (jan–dez) e data de vigência (1º/jan seguinte) da revisão anual. */
-export function janelaRevisao(_tipo: TipoRevisao, ano: number) {
-  const meses = 12;
+/**
+ * Janela de apuração e data de vigência. Anual: jan–dez, vigente 1º/jan seguinte. Semestral:
+ * jan–jun (vigente 1º/jul) ou jul–dez (vigente 1º/jan seguinte).
+ */
+export function janelaRevisao(tipo: TipoRevisao, ano: number, semestre: Semestre = 1) {
+  const primeiro = tipo === "semestral" && semestre === 2 ? 7 : 1;
+  const meses = tipo === "semestral" ? 6 : 12;
+  const ultimo = primeiro + meses - 1;
   return {
-    inicio: `${ano}-01-01`,
-    fim: `${ano}-${pad(meses)}-01`,
+    inicio: `${ano}-${pad(primeiro)}-01`,
+    fim: `${ano}-${pad(ultimo)}-01`,
     meses,
-    competencias: Array.from({ length: meses }, (_, i) => `${ano}-${pad(i + 1)}-01`),
-    vigenteDesde: `${ano + 1}-01-01`,
+    competencias: Array.from({ length: meses }, (_, i) => `${ano}-${pad(primeiro + i)}-01`),
+    vigenteDesde: ultimo === 12 ? `${ano + 1}-01-01` : `${ano}-${pad(ultimo + 1)}-01`,
   };
 }
 
-/** Próxima revisão oficial a partir de uma data (AAAA-MM-DD): sempre 1º de janeiro seguinte. */
+/**
+ * Próxima revisão a partir de uma data (AAAA-MM-DD): até junho, a semestral do 1º semestre
+ * (vigente 1º/jul); de julho em diante, o fechamento do ano (anual + 2º semestre, vigente 1º/jan).
+ */
 export function proximaRevisao(hojeISO: string): {
   tipo: TipoRevisao;
+  semestre?: Semestre;
   vigenteDesde: string;
   ano: number;
   apuracao: { inicio: string; fim: string };
 } {
   const a = Number(hojeISO.slice(0, 4));
-  const tipo: TipoRevisao = "anual";
-  const j = janelaRevisao(tipo, a);
-  return { tipo, vigenteDesde: j.vigenteDesde, ano: a, apuracao: { inicio: j.inicio, fim: j.fim } };
+  const m = Number(hojeISO.slice(5, 7));
+  if (m <= 6) {
+    const j = janelaRevisao("semestral", a, 1);
+    return {
+      tipo: "semestral",
+      semestre: 1,
+      vigenteDesde: j.vigenteDesde,
+      ano: a,
+      apuracao: { inicio: j.inicio, fim: j.fim },
+    };
+  }
+  const j = janelaRevisao("anual", a);
+  return {
+    tipo: "anual",
+    vigenteDesde: j.vigenteDesde,
+    ano: a,
+    apuracao: { inicio: j.inicio, fim: j.fim },
+  };
+}
+
+/** Revisão mais recente já encerrada (padrão da prévia de decisão). */
+export function ultimaRevisaoEncerrada(hojeISO: string): {
+  tipo: TipoRevisao;
+  ano: number;
+  semestre?: Semestre;
+} {
+  const a = Number(hojeISO.slice(0, 4));
+  const m = Number(hojeISO.slice(5, 7));
+  return m >= 7 ? { tipo: "semestral", ano: a, semestre: 1 } : { tipo: "anual", ano: a - 1 };
 }
 
 /** Piso de cada categoria no período: piso mensal oficial × meses. */
@@ -111,16 +155,19 @@ const idx = (c: CategoriaNome | null) => (c ? CATEGORIAS.indexOf(c) : -1);
 export function avaliarRevisaoCategoria(input: {
   tipo: TipoRevisao;
   ano: number;
+  semestre?: Semestre;
   categoriaVigente: string | null | undefined;
   faturamento: FaturamentoApurado;
   pisos?: PisosCategoria;
 }): DecisaoCategoria {
   const pisos = input.pisos ?? PISOS_CATEGORIA;
-  const j = janelaRevisao(input.tipo, input.ano);
+  const semestre = input.tipo === "semestral" ? (input.semestre ?? 1) : undefined;
+  const j = janelaRevisao(input.tipo, input.ano, semestre);
   const anterior = categoriaCadastrada(input.categoriaVigente);
   const base = {
     tipo: input.tipo,
     ano: input.ano,
+    ...(semestre ? { semestre } : {}),
     categoriaAnterior: anterior,
     vigenteDesde: j.vigenteDesde,
     periodo: { inicio: j.inicio, fim: j.fim, meses: j.meses },
@@ -141,15 +188,33 @@ export function avaliarRevisaoCategoria(input: {
   if (!anterior) return bloquear("sem_categoria_vigente");
 
   const alcancada = categoriaPeloFaturamento(input.faturamento.valor, j.meses, pisos);
+  // Semestral: só sobe. Abaixo da categoria vigente (ou do piso Silver) mantém; a queda é anual.
+  if (input.tipo === "semestral")
+    return idx(alcancada) > idx(anterior)
+      ? { ...base, resultado: "promovida", motivo: null, categoriaNova: alcancada }
+      : { ...base, resultado: "mantida", motivo: null, categoriaNova: anterior };
   // Anual: abaixo do piso Silver não há categoria oficial para enquadrar; decisão formal manual.
   if (!alcancada) return bloquear("abaixo_do_piso_silver");
-  const resultado: ResultadoRevisao =
-    idx(alcancada) > idx(anterior)
-      ? "promovida"
-      : idx(alcancada) < idx(anterior)
-        ? "rebaixada"
-        : "mantida";
-  return { ...base, resultado, motivo: null, categoriaNova: alcancada };
+  // Anual: só mantém ou rebaixa (a subida é sempre pelo semestre fechado).
+  if (idx(alcancada) >= idx(anterior))
+    return { ...base, resultado: "mantida", motivo: null, categoriaNova: anterior };
+  return { ...base, resultado: "rebaixada", motivo: null, categoriaNova: alcancada };
+}
+
+/**
+ * Fechamento do ano (vigência 1º/jan): a subida pelo 2º semestre prevalece; sem subida semestral,
+ * vale a revisão anual (mantém ou rebaixa). Semestral bloqueada não impede a anual.
+ */
+export function combinarFechamentoAnual(
+  anual: DecisaoCategoria,
+  segundoSemestre: DecisaoCategoria | null,
+): DecisaoCategoria {
+  if (
+    segundoSemestre?.resultado === "promovida" &&
+    idx(segundoSemestre.categoriaNova) > idx(anual.categoriaNova)
+  )
+    return segundoSemestre;
+  return anual;
 }
 
 export const MOTIVO_BLOQUEIO_LABEL: Record<MotivoBloqueio, string> = {
@@ -231,7 +296,7 @@ export function apuracaoDaLinhaNewline(
     valor: Math.round((linha.total.realizado + linha.valor_sem_familia) * 100) / 100,
     competencias: dados.competencias,
     fonte: "newline",
-    ressalva: "Faturamento oficial conciliado; certificação histórica ainda não implantada",
+    ressalva: "Faturamento oficial; a categoria só muda em revisão com competências certificadas",
   };
 }
 
@@ -251,6 +316,7 @@ export function assinaturaDecisao(d: DecisaoCategoria): string {
   return JSON.stringify([
     d.tipo,
     d.ano,
+    d.semestre ?? null,
     d.resultado,
     d.motivo,
     d.categoriaAnterior,

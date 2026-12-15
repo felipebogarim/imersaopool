@@ -171,8 +171,9 @@ export const historicoCategoriaFn = createServerFn({ method: "POST" })
   });
 
 const revisao = alvo.extend({
-  tipo: z.literal("anual"),
+  tipo: z.enum(["anual", "semestral"]),
   ano: z.number().int().min(2024).max(2100),
+  semestre: z.union([z.literal(1), z.literal(2)]).optional(),
 });
 
 type Previa = PreviaCategoria & {
@@ -187,7 +188,7 @@ async function calcularPrevia(
   ctx: Ctx,
   db: Db,
   empresa: string,
-  input: { clientId: string; tipo: TipoRevisao; ano: number },
+  input: { clientId: string; tipo: TipoRevisao; ano: number; semestre?: 1 | 2 },
 ): Promise<Previa> {
   const C = await import("./categoria-oficial");
   const Cert = await import("./categoria-certificacao");
@@ -202,72 +203,90 @@ async function calcularPrevia(
     erp: cad.categoriaErp,
     cadastro: (cad.categoria as string | null) ?? null,
   }).categoria;
-  const j = C.janelaRevisao(input.tipo, input.ano);
   const hoje = new Date();
   const mesAtual = `${hoje.getUTCFullYear()}-${String(hoje.getUTCMonth() + 1).padStart(2, "0")}-01`;
-  const fechadas = C.competenciasFechadas(j.competencias, mesAtual);
 
-  const semFonte = (observacao: string): Previa => {
-    const d = C.avaliarRevisaoCategoria({
-      tipo: input.tipo,
-      ano: input.ano,
-      categoriaVigente,
-      faturamento: { valor: 0, competencias: [], certificado: false },
-    });
-    return {
-      ...C.previaDaDecisao(d),
-      clientIdOficial: String(cad.id),
-      certificacao: [],
-      fonte: "indisponivel",
-      observacao,
-    };
+  type Apurado = {
+    d: ReturnType<typeof C.avaliarRevisaoCategoria>;
+    certificacao: CompetenciaCertificada[];
+    observacao: string | null;
   };
-
   const { representanteDoCadastro, periodoNewlineNoServidor } =
     await import("./performance-newline.functions");
   const rep = await representanteDoCadastro(ctx, db, String(cad.id));
-  if (!rep) return semFonte("Cliente sem representante vinculado pelo código ERP");
-  if (!fechadas.length) return semFonte("Nenhuma competência da apuração fechou ainda");
-  const dados = await periodoNewlineNoServidor(ctx, {
-    representativeId: rep.representativeId,
-    tipo: "personalizado",
-    inicio: fechadas[0],
-    fim: fechadas[fechadas.length - 1],
-  });
-  if (dados.fonte !== "newline")
-    return semFonte("Representante sem fonte Newline: a planilha não traz faturamento real mensal");
-  const { casarCliente } = await import("./performance-newline-metas");
-  const achado = cad.codigo
-    ? casarCliente(dados.resultado.linhas, { codigoErp: cad.codigo })
-    : null;
-  const linha = achado && achado.linha ? achado.linha : null;
-  if (!linha) return semFonte("Cliente sem linha comercial única na Performance Newline");
-  if (linha.pendente) return semFonte(`Vínculo Newline pendente: ${linha.motivo_vinculo}`);
-  const apuradas = C.competenciasFechadas(dados.competencias, mesAtual);
-  const certificacao = await Cert.estadosDeCertificacao(
-    empresa,
-    dados.codRepresentante ?? null,
-    apuradas,
-  );
-  const resumo = Cert.resumoCertificacao(certificacao);
-  const d = C.avaliarRevisaoCategoria({
-    tipo: input.tipo,
-    ano: input.ano,
-    categoriaVigente,
-    faturamento: {
-      // Todo o faturamento oficial conciliado da linha, inclusive famílias sem meta.
-      valor: Math.round((linha.total.realizado + linha.valor_sem_familia) * 100) / 100,
-      competencias: apuradas,
-      certificado: resumo.certificado,
-      divergente: resumo.divergente,
-    },
-  });
+
+  /** Apura uma revisão (janela fechada e certificada) e devolve a decisão proposta. */
+  async function apurar(tipo: TipoRevisao, semestre?: 1 | 2): Promise<Apurado> {
+    const j = C.janelaRevisao(tipo, input.ano, semestre);
+    const fechadas = C.competenciasFechadas(j.competencias, mesAtual);
+    const semFonte = (observacao: string): Apurado => ({
+      d: C.avaliarRevisaoCategoria({
+        tipo,
+        ano: input.ano,
+        semestre,
+        categoriaVigente,
+        faturamento: { valor: 0, competencias: [], certificado: false },
+      }),
+      certificacao: [],
+      observacao,
+    });
+    if (!rep) return semFonte("Cliente sem representante vinculado pelo código ERP");
+    if (!fechadas.length) return semFonte("Nenhuma competência da apuração fechou ainda");
+    const dados = await periodoNewlineNoServidor(ctx, {
+      representativeId: rep.representativeId,
+      tipo: "personalizado",
+      inicio: fechadas[0],
+      fim: fechadas[fechadas.length - 1],
+    });
+    if (dados.fonte !== "newline")
+      return semFonte("Representante sem vínculo com a integração Newline");
+    const { casarCliente } = await import("./performance-newline-metas");
+    const achado = cad.codigo
+      ? casarCliente(dados.resultado.linhas, { codigoErp: cad.codigo })
+      : null;
+    const linha = achado && achado.linha ? achado.linha : null;
+    if (!linha) return semFonte("Cliente sem linha comercial única na Performance Newline");
+    if (linha.pendente) return semFonte(`Vínculo Newline pendente: ${linha.motivo_vinculo}`);
+    const apuradas = C.competenciasFechadas(dados.competencias, mesAtual);
+    const certificacao = await Cert.estadosDeCertificacao(
+      db,
+      empresa,
+      dados.codRepresentante ?? null,
+      apuradas,
+    );
+    const resumo = Cert.resumoCertificacao(certificacao);
+    return {
+      d: C.avaliarRevisaoCategoria({
+        tipo,
+        ano: input.ano,
+        semestre,
+        categoriaVigente,
+        faturamento: {
+          // Todo o faturamento oficial conciliado da linha, inclusive famílias sem meta.
+          valor: Math.round((linha.total.realizado + linha.valor_sem_familia) * 100) / 100,
+          competencias: apuradas,
+          certificado: resumo.certificado,
+          divergente: resumo.divergente,
+        },
+      }),
+      certificacao,
+      observacao: null,
+    };
+  }
+
+  let a: Apurado;
+  if (input.tipo === "anual") {
+    // Fechamento do ano: a subida pelo 2º semestre prevalece sobre a revisão anual (que só rebaixa).
+    const anual = await apurar("anual");
+    const s2 = await apurar("semestral", 2);
+    a = C.combinarFechamentoAnual(anual.d, s2.d) === s2.d ? s2 : anual;
+  } else a = await apurar("semestral", input.semestre ?? 1);
   return {
-    ...C.previaDaDecisao(d),
+    ...C.previaDaDecisao(a.d),
     clientIdOficial: String(cad.id),
-    certificacao,
-    fonte: "newline",
-    observacao: Cert.CERTIFICACAO_IMPLANTADA ? null : Cert.MOTIVO_SEM_CERTIFICACAO,
+    certificacao: a.certificacao,
+    fonte: a.observacao ? "indisponivel" : "newline",
+    observacao: a.observacao,
   };
 }
 
@@ -317,7 +336,10 @@ export const registrarCategoriaFn = createServerFn({ method: "POST" })
       pisos_periodo: d.pisosPeriodo,
       competencias: p.certificacao.map((c) => c.competencia),
       certificacao: p.certificacao,
-      regra: "anual (jan–dez): promove, mantém ou rebaixa",
+      regra:
+        d.tipo === "semestral"
+          ? `semestral (${d.semestre}º semestre): só promove`
+          : "anual (jan–dez): mantém ou rebaixa; subida pelo 2º semestre prevalece",
     };
     const id = await gravar(db, {
       _company: empresa,

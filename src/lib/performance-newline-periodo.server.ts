@@ -55,7 +55,9 @@ export async function resolvedorOficial(
     if (p.id && Number.isInteger(cod) && cod > 0) codigoDoCadastro.set(p.id, cod);
   }
   const identidade = {
-    consolidadorDe: new Map((clientesNL ?? []).map((n) => [Number(n.codigo), Number(n.consolidador)])),
+    consolidadorDe: new Map(
+      (clientesNL ?? []).map((n) => [Number(n.codigo), Number(n.consolidador)]),
+    ),
     codigoDoCadastro,
   };
   const evidencias = O.evidenciasDosCiclos(brutos, (i) => temAceiteHistorico(empresa, i));
@@ -88,8 +90,7 @@ export async function lerPerformanceNewlinePeriodo(
   data: Periodo & { representativeId: string },
 ) {
   const P = await import("@/lib/performance-newline-periodo");
-  const { montarPerformanceNewline, modalidadeDaBase } =
-    await import("@/lib/newline-performance");
+  const { montarPerformanceNewline, modalidadeDaBase } = await import("@/lib/newline-performance");
   const { agregadosParalelos } = await import("@/lib/performance-newline-dados");
   const { lerDecisoesDeVinculoNewline } = await import("@/lib/newline-vinculos.server");
 
@@ -100,7 +101,8 @@ export async function lerPerformanceNewlinePeriodo(
     .maybeSingle();
   if (fonte.error) throw new Error(fonte.error.message);
   if (!fonte.data || fonte.data.fonte !== "newline") return { fonte: "manual" as const };
-  if (!fonte.data.upload_newline_id) throw new Error("Fonte Newline sem versão operacional disponível.");
+  if (!fonte.data.upload_newline_id)
+    throw new Error("Fonte Newline sem versão operacional disponível.");
 
   // Modalidade decidida na versão Newline ativa (as linhas trazem realizado ou média) e a
   // planilha-base de metas registrada na fonte. O acesso ao representante já foi conferido.
@@ -143,7 +145,8 @@ export async function lerPerformanceNewlinePeriodo(
   const competencias = P.competenciasEfetivas(periodo, mesAtual);
   async function verificarConciliacao() {
     if (!competencias.length) return "";
-    const execucoes = await db.from("newline_sync_runs")
+    const execucoes = await db
+      .from("newline_sync_runs")
       .select("id,status,tipo,competencia_inicio,competencia_fim,cod_representante,resultado")
       .eq("company_id", empresa)
       .in("status", ["executando", "sucesso", "parcial", "erro"])
@@ -154,17 +157,23 @@ export async function lerPerformanceNewlinePeriodo(
       .order("id", { ascending: false })
       .limit(100);
     if (execucoes.error) throw new Error("Integridade do faturamento Newline indisponível.");
-    const { estadosDasCompetencias, ROTULO_COMPETENCIA } = await import("./newline-integridade-periodo");
-    const bloqueadas = estadosDasCompetencias(competencias, cod, execucoes.data ?? [])
-      .filter(({ estado }) => estado !== "conciliado");
+    const { estadosDasCompetencias, ROTULO_COMPETENCIA } =
+      await import("./newline-integridade-periodo");
+    // Mês em andamento: não pode ser certificado antes de fechar; segue como prévia (selo na tela) e
+    // nunca entra em decisão de categoria. Meses fechados continuam exigindo certificação.
+    const bloqueadas = estadosDasCompetencias(competencias, cod, execucoes.data ?? []).filter(
+      ({ data, estado }) => estado !== "conciliado" && data !== mesAtual,
+    );
     if (bloqueadas.length) {
-      throw new Error(bloqueadas.map(({ data, estado }) =>
-        `${ROTULO_COMPETENCIA[estado]} · ${data.slice(0, 7)}`,
-      ).join(" / "));
+      throw new Error(
+        bloqueadas
+          .map(({ data, estado }) => `${ROTULO_COMPETENCIA[estado]} · ${data.slice(0, 7)}`)
+          .join(" / "),
+      );
     }
-    return JSON.stringify((execucoes.data ?? []).map((run: { id: string; status: string }) =>
-      [run.id, run.status],
-    ));
+    return JSON.stringify(
+      (execucoes.data ?? []).map((run: { id: string; status: string }) => [run.id, run.status]),
+    );
   }
   const conciliacao = await verificarConciliacao();
 
@@ -220,7 +229,14 @@ export async function lerPerformanceNewlinePeriodo(
   };
   const O = await import("./performance-newline-metas-oficiais");
   const metaDe = O.precedenciaOficialAtiva(data.representativeId)
-    ? await resolvedorOficial(empresa, baseMetas, ciclos as CicloLido[], res.linhas, clientesNL, clientesPF)
+    ? await resolvedorOficial(
+        empresa,
+        baseMetas,
+        ciclos as CicloLido[],
+        res.linhas,
+        clientesNL,
+        clientesPF,
+      )
     : P.criarResolvedorMetas(
         baseMetas,
         (ciclos as CicloLido[]).map((c) => ({
@@ -237,8 +253,10 @@ export async function lerPerformanceNewlinePeriodo(
     competencias,
     metaDe,
   });
-  if (conciliacao !== await verificarConciliacao()) {
-    throw new Error("O faturamento foi atualizado durante a leitura. Consulte o período novamente.");
+  if (conciliacao !== (await verificarConciliacao())) {
+    throw new Error(
+      "O faturamento foi atualizado durante a leitura. Consulte o período novamente.",
+    );
   }
   const sigilo = nivel !== "equipe";
   return {
@@ -247,6 +265,8 @@ export async function lerPerformanceNewlinePeriodo(
     periodo: { ...periodo, rotulo: P.rotuloPeriodo(periodo) },
     competencias,
     mesAtual,
+    /** O período inclui o mês em andamento: valores desse mês são prévia não certificada. */
+    previa: competencias.includes(mesAtual),
     modalidade: res.modalidade,
     base: {
       periodo_label: base.periodo_label,
