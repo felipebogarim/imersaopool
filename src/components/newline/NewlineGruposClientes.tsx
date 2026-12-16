@@ -1,7 +1,14 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import {
+  CabecalhoFiltroColuna,
+  filtroColunaAtivo,
+  itemPassaFiltroColuna,
+  type ColunaFiltroConfig,
+  type EstadoFiltroColuna,
+} from "@/components/newline/CabecalhoFiltroColuna";
 import { listarGruposClientes } from "@/lib/newline-grupo-clientes.functions";
 import type { LinhaGrupoCliente } from "@/lib/newline-grupo-clientes";
 
@@ -18,19 +25,75 @@ const cnpj = (v: string) => {
     ? `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`
     : v || "—";
 };
-const fold = (s: string) =>
-  s
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
+
+type ColunaFiltro =
+  | "razao"
+  | "codigo"
+  | "cnpj"
+  | "grupo"
+  | "consolidador"
+  | "representante"
+  | "situacao"
+  | "observacao";
+
+const COLUNAS: (ColunaFiltroConfig<LinhaGrupoCliente> & { key: ColunaFiltro })[] = [
+  {
+    key: "razao",
+    label: "Cliente, razão social",
+    valores: (l) => [l.razao || "—"],
+    textoBusca: (l) => l.razao || "",
+  },
+  {
+    key: "codigo",
+    label: "Código ERP",
+    numeric: true,
+    valores: (l) => [l.codigo || "—"],
+    textoBusca: (l) => l.codigo || "",
+  },
+  {
+    key: "cnpj",
+    label: "CNPJ",
+    valores: (l) => [cnpj(l.cnpj)],
+    textoBusca: (l) => `${cnpj(l.cnpj)} ${l.cnpj}`,
+  },
+  {
+    key: "grupo",
+    label: "Grupo / consolidador",
+    valores: (l) => [l.grupo || "—"],
+    textoBusca: (l) => l.grupo || "",
+  },
+  {
+    key: "consolidador",
+    label: "Código consolidador",
+    numeric: true,
+    valores: (l) => [l.consolidador || "—"],
+    textoBusca: (l) => l.consolidador || "",
+  },
+  {
+    key: "representante",
+    label: "Representante responsável",
+    valores: (l) => (l.representantes.length ? l.representantes : ["Não informado"]),
+    textoBusca: (l) => (l.representantes.length ? l.representantes.join(" ") : "Não informado"),
+  },
+  {
+    key: "situacao",
+    label: "Situação",
+    valores: (l) => [textos[l.situacao]],
+    textoBusca: (l) => textos[l.situacao],
+  },
+  {
+    key: "observacao",
+    label: "Observações",
+    valores: (l) => [l.observacao || "—"],
+    textoBusca: (l) => l.observacao || "",
+  },
+];
+
+type FiltrosColunas = Partial<Record<ColunaFiltro, EstadoFiltroColuna>>;
 
 export function NewlineGruposClientes() {
-  const [busca, setBusca] = useState("");
-  const [codigo, setCodigo] = useState("");
-  const [grupo, setGrupo] = useState("");
-  const [codigoConsolidador, setCodigoConsolidador] = useState("");
-  const [status, setStatus] = useState("todos");
-  const [representante, setRepresentante] = useState("todos");
+  const [filtros, setFiltros] = useState<FiltrosColunas>({});
+  const [colunaAberta, setColunaAberta] = useState<ColunaFiltro | null>(null);
   const [pagina, setPagina] = useState(0);
   const q = useQuery({
     queryKey: ["newline-grupos-clientes"],
@@ -39,39 +102,37 @@ export function NewlineGruposClientes() {
     refetchInterval: 30_000,
   });
   const linhas = q.isError ? LINHAS_VAZIAS : (q.data?.linhas ?? LINHAS_VAZIAS);
-  const reps = useMemo(
+
+  const filtradas = useMemo(
     () =>
-      [...new Set(linhas.flatMap((x) => x.representantes))].sort((a, b) =>
-        a.localeCompare(b, "pt-BR"),
-      ),
-    [linhas],
+      linhas.filter((l) => COLUNAS.every((col) => itemPassaFiltroColuna(l, col, filtros[col.key]))),
+    [linhas, filtros],
   );
-  const filtradas = useMemo(() => {
-    const termo = fold(busca.trim());
-    return linhas.filter(
-      (l) =>
-        (!termo ||
-          fold(
-            [
-              l.razao,
-              l.codigo,
-              l.cnpj,
-              cnpj(l.cnpj),
-              l.grupo,
-              l.consolidador,
-              ...l.representantes,
-            ].join(" "),
-          ).includes(termo)) &&
-        l.codigo.includes(codigo.trim()) &&
-        fold(l.grupo).includes(fold(grupo.trim())) &&
-        l.consolidador.includes(codigoConsolidador.trim()) &&
-        (status === "todos" || l.situacao === status) &&
-        (representante === "todos" || l.representantes.includes(representante)),
+
+  const linhasParaColunaAberta = useMemo(() => {
+    if (!colunaAberta) return LINHAS_VAZIAS;
+    return linhas.filter((l) =>
+      COLUNAS.every(
+        (col) => col.key === colunaAberta || itemPassaFiltroColuna(l, col, filtros[col.key]),
+      ),
     );
-  }, [linhas, busca, codigo, grupo, codigoConsolidador, status, representante]);
+  }, [linhas, filtros, colunaAberta]);
+
+  const qtdFiltrosAtivos = COLUNAS.filter((c) => filtroColunaAtivo(filtros[c.key])).length;
   const totalPaginas = Math.max(1, Math.ceil(filtradas.length / 50));
   const pag = Math.min(pagina, totalPaginas - 1);
   const mostradas = filtradas.slice(pag * 50, (pag + 1) * 50);
+
+  function atualizarFiltro(col: ColunaFiltro, proximo: EstadoFiltroColuna | undefined) {
+    setFiltros((atual) => {
+      const copia = { ...atual };
+      if (proximo) copia[col] = proximo;
+      else delete copia[col];
+      return copia;
+    });
+    setPagina(0);
+  }
+
   return (
     <div className="mt-4 space-y-4">
       <div className="rounded-xl border bg-card p-4 space-y-3">
@@ -79,84 +140,28 @@ export function NewlineGruposClientes() {
           <div>
             <h2 className="font-semibold">Grupo de clientes</h2>
             <p className="text-sm text-muted-foreground">
-              Cadastros por consolidador e situação do agrupamento na integração Newline.
+              Cadastros por consolidador e situação do agrupamento na integração Newline. Clique no
+              título de qualquer coluna para filtrar ou buscar digitando.
             </p>
           </div>
-          <Button variant="outline" onClick={() => void q.refetch()} disabled={q.isFetching}>
-            {q.isFetching ? "Atualizando…" : "Atualizar dados"}
-          </Button>
-        </div>
-        <div className="grid gap-2 md:grid-cols-3">
-          <Input
-            value={busca}
-            onChange={(e) => {
-              setBusca(e.target.value);
-              setPagina(0);
-            }}
-            placeholder="Buscar cliente, CNPJ, código ou grupo"
-            aria-label="Buscar cliente, CNPJ, código ou grupo"
-          />
-          <Input
-            value={codigo}
-            onChange={(e) => {
-              setCodigo(e.target.value);
-              setPagina(0);
-            }}
-            placeholder="Código ERP do cliente"
-            aria-label="Filtrar por código ERP do cliente"
-            inputMode="numeric"
-          />
-          <Input
-            value={grupo}
-            onChange={(e) => {
-              setGrupo(e.target.value);
-              setPagina(0);
-            }}
-            placeholder="Grupo ou consolidador"
-            aria-label="Filtrar por grupo ou consolidador"
-          />
-          <Input
-            value={codigoConsolidador}
-            onChange={(e) => {
-              setCodigoConsolidador(e.target.value);
-              setPagina(0);
-            }}
-            placeholder="Código do consolidador"
-            aria-label="Filtrar por código do consolidador"
-            inputMode="numeric"
-          />
-          <select
-            className="h-10 rounded-md border bg-background px-3 text-sm"
-            value={representante}
-            aria-label="Filtrar por representante"
-            onChange={(e) => {
-              setRepresentante(e.target.value);
-              setPagina(0);
-            }}
-          >
-            <option value="todos">Todos os representantes</option>
-            {reps.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
-          </select>
-          <select
-            className="h-10 rounded-md border bg-background px-3 text-sm"
-            value={status}
-            aria-label="Filtrar por situação"
-            onChange={(e) => {
-              setStatus(e.target.value);
-              setPagina(0);
-            }}
-          >
-            <option value="todos">Todas as situações</option>
-            {Object.entries(textos).map(([v, t]) => (
-              <option key={v} value={v}>
-                {t}
-              </option>
-            ))}
-          </select>
+          <div className="flex items-center gap-2">
+            {qtdFiltrosAtivos > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setFiltros({});
+                  setPagina(0);
+                }}
+              >
+                <X className="mr-1.5 h-3.5 w-3.5" />
+                Limpar filtros ({qtdFiltrosAtivos})
+              </Button>
+            )}
+            <Button variant="outline" onClick={() => void q.refetch()} disabled={q.isFetching}>
+              {q.isFetching ? "Atualizando…" : "Atualizar dados"}
+            </Button>
+          </div>
         </div>
         {q.data?.aviso && (
           <p role="status" className="text-sm text-amber-700 dark:text-amber-300">
@@ -176,21 +181,18 @@ export function NewlineGruposClientes() {
       </div>
       <div className="overflow-x-auto rounded-xl border bg-card">
         <table className="w-full min-w-[1200px] text-sm">
-          <thead className="bg-muted text-left text-xs uppercase text-muted-foreground">
+          <thead className="bg-muted text-left">
             <tr>
-              {[
-                "Cliente, razão social",
-                "Código ERP",
-                "CNPJ",
-                "Grupo / consolidador",
-                "Código consolidador",
-                "Representante responsável",
-                "Situação",
-                "Observações",
-              ].map((h) => (
-                <th key={h} className="px-3 py-3">
-                  {h}
-                </th>
+              {COLUNAS.map((col) => (
+                <CabecalhoFiltroColuna
+                  key={col.key}
+                  col={col}
+                  aberto={colunaAberta === col.key}
+                  onOpenChange={(open) => setColunaAberta(open ? col.key : null)}
+                  filtro={filtros[col.key]}
+                  itensBase={colunaAberta === col.key ? linhasParaColunaAberta : LINHAS_VAZIAS}
+                  onChange={(proximo) => atualizarFiltro(col.key, proximo)}
+                />
               ))}
             </tr>
           </thead>
