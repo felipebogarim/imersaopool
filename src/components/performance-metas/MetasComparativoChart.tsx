@@ -14,6 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import type { CanonicalFamily } from "@/lib/client-bi-familias";
 import { FAROL_HEX, FAROL_LABEL, statusFromRatio } from "@/lib/performance-farol";
@@ -31,11 +32,14 @@ export function MetasComparativoChart({
   vis,
   selected,
   onSelect,
+  controles,
 }: {
   data: ComparativoPoint[];
   vis: MetasVisibility;
   selected: CanonicalFamily;
   onSelect: (familia: CanonicalFamily) => void;
+  /** Ex.: referência histórica (consulta; não altera a meta). */
+  controles?: ReactNode;
 }) {
   const peak = Math.max(120, ...data.map((d) => d.performancePct ?? 0));
   const step = peak <= 150 ? 25 : peak <= 300 ? 50 : 100;
@@ -58,6 +62,7 @@ export function MetasComparativoChart({
           Clique em um portfólio para editar a meta
         </p>
       </div>
+      {controles && <div className="mb-3">{controles}</div>}
       <div className="h-[310px] w-full overflow-x-auto sm:overflow-visible">
         <div className="h-full min-w-[520px] sm:min-w-0">
           <ResponsiveContainer width="100%" height="100%">
@@ -118,7 +123,12 @@ export function MetasComparativoChart({
                 cursor={{ fill: "hsl(var(--muted))", opacity: 0.35 }}
                 content={<ComparativoTooltip vis={vis} />}
               />
-              <Bar dataKey="perf" radius={[6, 6, 0, 0]} maxBarSize={180} style={{ cursor: "pointer" }}>
+              <Bar
+                dataKey="perf"
+                radius={[6, 6, 0, 0]}
+                maxBarSize={180}
+                style={{ cursor: "pointer" }}
+              >
                 <LabelList
                   dataKey="perf"
                   position="top"

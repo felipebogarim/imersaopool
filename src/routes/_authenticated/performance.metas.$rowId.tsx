@@ -4,13 +4,19 @@ import { useMemo, useState } from "react";
 import { ArrowLeft, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/AppShell";
-import { PeriodoAnaliseNewline } from "@/components/newline/PeriodoAnaliseNewline";
 import { CategoriaDecisaoPainel } from "@/components/performance-metas/CategoriaDecisaoPainel";
 import { categoriaOficialFn, clienteOficialDaLinhaFn } from "@/lib/categoria-oficial.functions";
 import { MetasPainel, type MetasClienteInfo } from "@/components/performance-metas/MetasPainel";
 import { useMetasViewer } from "@/components/performance-metas/use-metas-viewer";
 import { getMetasGoals } from "@/lib/performance-metas.functions";
 import { baseMetasDaLinha, metaDoPeriodo } from "@/lib/performance-newline-metas";
+import {
+  REFERENCIA_PADRAO,
+  periodoDaReferencia,
+  rotuloReferencia,
+  type ReferenciaHistorica,
+} from "@/lib/performance-metas-referencia";
+import { mesAtualISO } from "@/lib/performance-newline-selecao";
 import {
   linhaNewlineDaCarteira,
   situacaoNewlineDaCarteira,
@@ -27,6 +33,14 @@ function MetasClientePage() {
   const { rowId } = Route.useParams();
   const viewer = useMetasViewer();
   const [previewRep, setPreviewRep] = useState(false);
+  // Referência histórica (consulta): local a esta tela, padrão média dos últimos 12 meses fechados.
+  // Não muda a meta, a categoria nem o período compartilhado da Performance.
+  const [referencia, setReferencia] = useState<ReferenciaHistorica>(REFERENCIA_PADRAO);
+  const mesAtual = mesAtualISO();
+  const periodoReferencia = useMemo(
+    () => periodoDaReferencia(referencia, mesAtual),
+    [referencia, mesAtual],
+  );
 
   const { data: cliente, isLoading } = useQuery({
     queryKey: ["performance-metas", "cliente", rowId],
@@ -66,10 +80,12 @@ function MetasClientePage() {
     },
   });
 
-  // Representante Newline: indicadores e base do motor por período (o período escolhido na
-  // Performance), no lugar dos valores da versão gravada. Excel: nada muda.
+  // Representante Newline: indicadores e base do motor na referência histórica desta tela, no
+  // lugar dos valores da versão gravada. Excel: nada muda.
   const { data: newline, isLoading: loadingNewline } = useNewlineDosReps(
     cliente?.repId ? [cliente.repId] : [],
+    null,
+    periodoReferencia,
   );
   // Faixa de categoria: faturamento real da janela da revisão oficial, não do período de análise.
   const { data: apuracaoCategoria } = useApuracaoCategoria(
@@ -92,13 +108,17 @@ function MetasClientePage() {
   const clienteEfetivo = useMemo((): MetasClienteInfo | null => {
     if (!cliente) return null;
     const nl = cliente.repId ? newline?.get(cliente.repId) : undefined;
-    if (!nl) return { ...cliente, apuracaoCategoria: apuracaoCategoria ?? null };
+    const cat = {
+      apuracaoCategoria: apuracaoCategoria ?? null,
+      portfoliosCategoria: apuracaoCategoria?.portfolios ?? null,
+    };
+    if (!nl) return { ...cliente, ...cat };
     const r = linhaNewlineDaCarteira(nl, cliente.razaoSocial);
     const situacaoNewline = situacaoNewlineDaCarteira(nl, cliente.razaoSocial);
     if (!r)
       return {
         ...cliente,
-        apuracaoCategoria: apuracaoCategoria ?? null,
+        ...cat,
         baseNewline: null,
         metaPeriodo: null,
         situacaoNewline,
@@ -112,10 +132,10 @@ function MetasClientePage() {
     if (l) for (const [f, c] of Object.entries(l.familias)) familiaPct[f] = c.atingimento;
     return {
       ...cliente,
-      apuracaoCategoria: apuracaoCategoria ?? null,
+      ...cat,
       // Categoria oficial registrada (a da planilha-base), não muda com o período de análise.
       categoria: cliente.categoria ?? r.linha?.categoria ?? null,
-      periodoLabel: r.dados.periodo.rotulo,
+      periodoLabel: rotuloReferencia(referencia, mesAtual),
       periodoInicio: comps[0] ?? cliente.periodoInicio,
       periodoFim: ult
         ? new Date(Date.UTC(+ult.slice(0, 4), +ult.slice(5, 7), 0)).toISOString().slice(0, 10)
@@ -126,7 +146,7 @@ function MetasClientePage() {
       metaPeriodo: metaDoPeriodo(r.dados.resultado, l, r.dados.periodo.rotulo),
       situacaoNewline,
     };
-  }, [cliente, newline, apuracaoCategoria]);
+  }, [cliente, newline, apuracaoCategoria, referencia, mesAtual]);
   const clienteComCategoria = useMemo((): MetasClienteInfo | null => {
     const c = clienteEfetivo ?? cliente ?? null;
     if (!c || !oficial) return c;
@@ -171,7 +191,6 @@ function MetasClientePage() {
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Voltar para a carteira
         </Link>
-        {!forbidden && <PeriodoAnaliseNewline repId={cliente?.repId} />}
 
         {isLoading ||
         viewer.loading ||
@@ -195,6 +214,11 @@ function MetasClientePage() {
             canPreview={isGestor}
             previewRep={previewRep}
             onPreviewChange={setPreviewRep}
+            referencia={
+              cliente.repId && newline?.has(cliente.repId)
+                ? { value: referencia, onChange: setReferencia }
+                : null
+            }
           />
         )}
         {isGestor && !previewRep && oficial?.clientIdOficial && (

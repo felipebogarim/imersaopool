@@ -1,5 +1,9 @@
 // Painel individual de metas do cliente.
-// Três partes: dashboard fixo no topo → gráfico comparativo → painel do portfólio.
+// Ordem: período da meta (título fixo do semestre) → dash da meta → quadro da categoria →
+// mensagem de tendência → gráfico de performance por portfólio → painel do portfólio.
+// Dois conceitos de período: a referência histórica (consulta, só no gráfico e no dash) e o
+// período da meta (o semestre para o qual a meta vale). A categoria é o retrato do estado atual
+// (faturamento real do ano até o último mês fechado) e não muda com a meta nem com a referência.
 // Grava em performance_goal_* (sem tocar nas metas oficiais do BI). A sugestão IA é gerada
 // no servidor (imersão → tendência → perfil → comparáveis) e registrada no banco.
 
@@ -53,7 +57,14 @@ import {
   reopenMetasReview,
   saveMetasGoals,
 } from "@/lib/performance-metas.functions";
-import { CompetenciaSelect, MetasCicloControl } from "./MetasCicloControl";
+import { MetaPeriodoTitulo } from "./MetaPeriodoTitulo";
+import { ReferenciaHistoricaControl } from "./ReferenciaHistoricaControl";
+import {
+  estadoAtualDaCategoria,
+  semestreDaCompetencia,
+  type ReferenciaHistorica,
+} from "@/lib/performance-metas-referencia";
+import type { MediaCliente } from "@/lib/performance-media-cliente";
 import { PortfolioMetaPanel } from "./PortfolioMetaPanel";
 import { PortfolioComentariosPanel } from "./PortfolioComentariosPanel";
 import { useIsMasterAdmin } from "@/hooks/use-is-admin";
@@ -71,6 +82,7 @@ import { situacaoCategoria } from "@/lib/performance-categoria";
 import type { ApuracaoCategoria } from "./CategoriaTimelineCard";
 import { acumuladoNoAno, mediaMensalCompras } from "@/lib/performance-media-cliente";
 import type { MetaDoPeriodo } from "@/lib/performance-newline-metas";
+import { mesAtualISO } from "@/lib/performance-newline-selecao";
 import { AlertaSituacaoCard } from "./AlertaSituacaoCard";
 import { MetasShareWhatsapp } from "./MetasShareWhatsapp";
 
@@ -122,6 +134,8 @@ export type MetasClienteInfo = {
    * fechadas), independente do período de análise. undefined/null: indisponível (fluxo Excel).
    */
   apuracaoCategoria?: ApuracaoCategoria | null;
+  /** Newline: média mensal por portfólio na mesma janela da apuração (estado atual). */
+  portfoliosCategoria?: MediaCliente | null;
   /** Início da vigência da categoria oficial (histórico formal); null: não registrada. */
   categoriaVigenteDesde?: string | null;
 };
@@ -137,6 +151,7 @@ export function MetasPainel({
   canPreview,
   previewRep,
   onPreviewChange,
+  referencia,
 }: {
   rowId: string;
   persisted: MetasLoadResult;
@@ -145,6 +160,8 @@ export function MetasPainel({
   canPreview: boolean;
   previewRep: boolean;
   onPreviewChange: (v: boolean) => void;
+  /** Newline: referência histórica do gráfico (consulta; não altera a meta nem a categoria). */
+  referencia?: { value: ReferenciaHistorica; onChange: (r: ReferenciaHistorica) => void } | null;
 }) {
   const vis = metasVisibility(role);
   const isMasterAdmin = useIsMasterAdmin();
@@ -154,14 +171,13 @@ export function MetasPainel({
   );
   // Rascunho inicial = meta padrão da categoria; o que estiver gravado no banco prevalece,
   // inclusive a última sugestão IA registrada (o gestor decide se adere ou não).
-  // Competência escolhida pelo gestor para as metas salvas (padrão: início do próximo semestre).
-  const [competencia, setCompetencia] = useState(
-    () =>
-      competenciasDoCiclo(
-        persisted.available ? persisted.state.cycle : null,
-        persisted.available ? (persisted.state.proximo ?? null) : null,
-      ).padrao,
+  // Período da meta: as metas salvas valem a partir do início do semestre da meta (o próximo
+  // semestre); não há escolha de competência na tela, só a atualização semestral do período.
+  const competencia = useMemo(
+    () => competenciasDoCiclo(goals?.cycle ?? null, goals?.proximo ?? null).padrao,
+    [goals?.cycle, goals?.proximo],
   );
+  const semestreMeta = semestreDaCompetencia(competencia);
   // Assim que a meta é definida ela aparece na página: a meta exibida é a última versão gravada
   // (inclusive a programada para o próximo semestre); versões anteriores ficam no histórico.
   const [initialDrafts] = useState<FamilyMetaDraft[]>(() => {
@@ -181,6 +197,7 @@ export function MetasPainel({
   const headerCardsRef = useRef<HTMLDivElement>(null);
   const alertaRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<HTMLDivElement>(null);
+  const edicaoRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!vis.usarControlesGestao) return;
@@ -245,10 +262,46 @@ export function MetasPainel({
     () => acumuladoNoAno(mediaCliente.total, cliente.periodoFim),
     [mediaCliente.total, cliente.periodoFim],
   );
-  const situacaoCat = useMemo(
-    () => situacaoCategoria(cliente.categoria, mediaCliente, acumuladoAno),
-    [cliente.categoria, mediaCliente, acumuladoAno],
+  // Newline: a categoria é o retrato do estado atual — faturamento REAL do ano até o último mês
+  // fechado (janela da revisão oficial) —, nunca a referência histórica nem a meta em edição.
+  const estadoCategoria = useMemo(() => {
+    const a = cliente.apuracaoCategoria;
+    return a
+      ? estadoAtualDaCategoria(
+          {
+            valor: a.apuracao.valor,
+            meses: a.janela.meses,
+            ano: Number(a.janela.inicio.slice(0, 4)),
+          },
+          cliente.portfoliosCategoria,
+        )
+      : null;
+  }, [cliente.apuracaoCategoria, cliente.portfoliosCategoria]);
+  const mediaCategoria = useMemo<MediaCliente>(
+    () =>
+      fonteNewline
+        ? (estadoCategoria?.media ?? { total: null, portfolios: [], estimado: false, semDado: [] })
+        : mediaCliente,
+    [fonteNewline, estadoCategoria, mediaCliente],
   );
+  const situacaoCat = useMemo(
+    () =>
+      situacaoCategoria(
+        cliente.categoria,
+        mediaCategoria,
+        fonteNewline ? (estadoCategoria?.acumulado ?? null) : acumuladoAno,
+      ),
+    [cliente.categoria, mediaCategoria, fonteNewline, estadoCategoria, acumuladoAno],
+  );
+  const MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+  const janelaCat = cliente.apuracaoCategoria?.janela;
+  const rotuloCategoria = fonteNewline
+    ? janelaCat
+      ? `Faturamento real ${MES[Number(janelaCat.inicio.slice(5, 7)) - 1]} a ${
+          MES[Number(janelaCat.fim.slice(5, 7)) - 1]
+        }/${janelaCat.fim.slice(0, 4)}`
+      : "Sem competência fechada no ano"
+    : cliente.periodoLabel;
   const summary = useMemo(() => summarizeDrafts(drafts), [drafts]);
   const percents = useMemo(() => displayPercents(summary.composicao), [summary.composicao]);
   const comparativo = useMemo(
@@ -280,9 +333,8 @@ export function MetasPainel({
       ? Math.round((baseMetaTotal * cenarioMM * 1_000_000) / COMPANY_META_BASE_MENSAL)
       : baseMetaTotal;
 
-  // Newline sem cenário ativo: gauge do período (meta válida do período × faturamento do período).
-  // Com cenário 9MM/8MM, a simulação segue sobre a meta atual do ciclo, como antes.
-  const gaugePeriodo = cliente.metaPeriodo && cenarioMM == null ? cliente.metaPeriodo : null;
+  // Dash: meta do semestre (a que está sendo definida, recalculada ao editar) × média mensal da
+  // referência histórica. Trocar a referência muda só a base de comparação, nunca a meta.
   // Base do gauge = a mesma média mensal (nunca derivada da meta do gestor).
   const totalRealizado = fonteNewline ? mediaCliente.total : (mediaCliente.total ?? 0);
   const displayedAtingimento =
@@ -345,7 +397,7 @@ export function MetasPainel({
       void queryClient.invalidateQueries({ queryKey: ["performance-metas", "bi"] });
       void queryClient.invalidateQueries({ queryKey: ["performance-metas", "historico"] });
       toast.success(`${unsaved.length} portfólio(s) salvo(s).`, {
-        description: `Valendo a partir de ${competencia.slice(5, 7)}/${competencia.slice(0, 4)}.`,
+        description: `Meta do ${semestreMeta.titulo} (${semestreMeta.faixa}).`,
       });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Não foi possível salvar.");
@@ -482,14 +534,6 @@ export function MetasPainel({
             </>
           )}
           <div className="ml-auto flex items-center gap-3">
-            <MetasCicloControl
-              rowId={rowId}
-              cycle={goals?.cycle ?? null}
-              proximo={goals?.proximo ?? null}
-              enabled={dbEnabled}
-              canManage={vis.usarControlesGestao}
-              onChange={setGoals}
-            />
             {canPreview && (
               <label className="flex items-center gap-2 text-xs text-muted-foreground">
                 <Switch checked={previewRep} onCheckedChange={onPreviewChange} />
@@ -498,6 +542,17 @@ export function MetasPainel({
             )}
           </div>
         </div>
+
+        <MetaPeriodoTitulo
+          rowId={rowId}
+          competencia={competencia}
+          cycle={goals?.cycle ?? null}
+          proximo={goals?.proximo ?? null}
+          enabled={dbEnabled}
+          canManage={vis.usarControlesGestao}
+          onRenewed={setGoals}
+          onRevisar={() => edicaoRef.current?.scrollIntoView({ behavior: "smooth" })}
+        />
 
         <MetasSecaoTitulo
           numero={1}
@@ -510,70 +565,38 @@ export function MetasPainel({
         <div ref={headerCardsRef} className="grid gap-3 grid-cols-1 lg:grid-cols-12 items-stretch">
           {/* 1. Dash de resultado geral: Gauge Meta Atual com visão 9MM proporcional */}
           <div className="lg:col-span-4 flex flex-col h-full">
-            {gaugePeriodo ? (
-              // Newline: a mesma meta e o mesmo realizado do período da Performance; a meta vigente
-              // do ciclo de gestão fica identificada à parte (não se mistura com a histórica).
-              <MetaAtualGaugeCard
-                titulo="Meta do período"
-                metaAtual={gaugePeriodo.metaMensal}
-                realizado={gaugePeriodo.realizadoMensal}
-                metaComBase={gaugePeriodo.metaMensal}
-                atingimento={gaugePeriodo.atingimento}
-                periodo={gaugePeriodo.rotulo}
-                hint="Meta válida em cada mês do período escolhido na Performance (planilha-base ou ciclo de metas) e faturamento oficial Newline do mesmo período"
-                cenarioMM={cenarioMM}
-                onCenarioMM={podeVerVisao9mm ? setCenarioMM : undefined}
-                showCenarios={podeVerVisao9mm}
-                rodape={
-                  baseMetaTotal > 0
-                    ? `Meta atual do ciclo de gestão: ${fmtBRL(baseMetaTotal)}/mês`
-                    : "Sem meta atual no ciclo de gestão"
-                }
-              />
-            ) : (
-              <MetaAtualGaugeCard
-                metaAtual={displayedMeta}
-                realizado={totalRealizado}
-                metaComBase={displayedMeta}
-                atingimento={displayedAtingimento}
-                periodo={cliente.periodoLabel ?? "nov/26"}
-                hint="Meta individual do cliente; proporcional ao cenário de 9MM ou 8MM quando ativado"
-                cenarioMM={cenarioMM}
-                onCenarioMM={podeVerVisao9mm ? setCenarioMM : undefined}
-                showCenarios={podeVerVisao9mm}
-              />
-            )}
+            <MetaAtualGaugeCard
+              metaAtual={displayedMeta}
+              realizado={totalRealizado}
+              metaComBase={displayedMeta}
+              atingimento={displayedAtingimento}
+              periodo={cliente.periodoLabel ?? "nov/26"}
+              hint={
+                fonteNewline
+                  ? `Meta do ${semestreMeta.titulo} × média mensal da referência histórica (faturamento oficial Newline); proporcional ao cenário de 9MM ou 8MM quando ativado`
+                  : "Meta individual do cliente; proporcional ao cenário de 9MM ou 8MM quando ativado"
+              }
+              cenarioMM={cenarioMM}
+              onCenarioMM={podeVerVisao9mm ? setCenarioMM : undefined}
+              showCenarios={podeVerVisao9mm}
+            />
           </div>
 
           {/* 2. Timeline de Categoria: Faixa preenchida, caminho até a próxima categoria, manutenção e upgrade */}
           <div className="lg:col-span-8 flex flex-col h-full">
-            {fonteNewline ? (
-              <div className="rounded-lg border p-4">
-                <p className="font-medium">
-                  Categoria oficial: {cliente.categoria ?? "Sem categoria"}
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  A categoria financeira exige competências fechadas e conciliadas e confirmação dos
-                  meses de elegibilidade do cliente na carteira.
-                </p>
-              </div>
-            ) : (
-              <CategoriaTimelineCard
-                apuracao={cliente.apuracaoCategoria ?? null}
-                vigenteDesde={cliente.categoriaVigenteDesde ?? null}
-                situacao={situacaoCat}
-                mediaCliente={mediaCliente}
-                periodoLabel={cliente.periodoLabel}
-              />
-            )}
+            <CategoriaTimelineCard
+              apuracao={cliente.apuracaoCategoria ?? null}
+              vigenteDesde={cliente.categoriaVigenteDesde ?? null}
+              situacao={situacaoCat}
+              mediaCliente={mediaCategoria}
+              periodoLabel={rotuloCategoria}
+            />
           </div>
         </div>
 
         {/* 3. Destaque separado: Alerta de Situação (degrade, upgrade, consolidação) */}
         <div ref={alertaRef}>
-          {!fonteNewline && (
-            <AlertaSituacaoCard situacao={situacaoCat} periodoLabel={cliente.periodoLabel} />
-          )}
+          <AlertaSituacaoCard situacao={situacaoCat} periodoLabel={rotuloCategoria} />
         </div>
       </div>
 
@@ -603,6 +626,16 @@ export function MetasPainel({
           vis={vis}
           selected={selected}
           onSelect={setSelected}
+          controles={
+            referencia ? (
+              <ReferenciaHistoricaControl
+                value={referencia.value}
+                onChange={referencia.onChange}
+                mesAtual={mesAtualISO()}
+                repId={cliente.repId}
+              />
+            ) : undefined
+          }
         />
       </div>
 
@@ -623,66 +656,65 @@ export function MetasPainel({
         const d = drafts[idx];
         const fam = d.familia;
         return (
-          <PortfolioMetaPanel
-            draft={d}
-            point={comparativo[idx]}
-            // Só mudanças POSTERIORES à competência selecionada: as que já valem nela estão no campo.
-            agendadas={(goals?.agendadas ?? []).filter(
-              (a) => a.familia === fam && a.vigente_desde.slice(0, 10) > competencia,
-            )}
-            unsaved={unsaved}
-            minimo={minimoPara(minimos, cliente.categoria, fam)}
-            categoria={cliente.categoria}
-            investigacao={
-              dbEnabled && vis.editarMetaOficial ? (
-                <MetasInvestigacaoToggle rowId={rowId} />
-              ) : undefined
-            }
-            gerandoIa={gerandoIa}
-            iaDisponivel={dbEnabled}
-            saveBar={
-              <>
-                {dbEnabled && vis.editarMetaOficial && (
-                  <CompetenciaSelect
-                    cycle={goals?.cycle ?? null}
-                    proximo={goals?.proximo ?? null}
-                    value={competencia}
-                    onChange={setCompetencia}
-                  />
-                )}
-                <Button
-                  size="sm"
-                  className="h-7 px-3 text-[11px]"
-                  onClick={handleSave}
-                  disabled={saving || unsaved.length === 0}
-                >
-                  <Save className="mr-1 h-3 w-3" />
-                  {unsaved.length > 0 ? `Salvar (${unsaved.length})` : "Salvo"}
-                </Button>
-              </>
-            }
-            vis={vis}
-            selected={selected}
-            onSelect={setSelected}
-            swatches={FAMILY_SWATCH}
-            actions={{
-              setMetaOficial: (v) => setDrafts((prev) => setMetaOficial(prev, fam, v)),
-              setComentarioGestor: (t) => patch(fam, { comentarioGestor: t }),
-              setSugestaoRep: (v) => patch(fam, { sugestaoRep: v }),
-              setJustificativaRep: (t) => patch(fam, { justificativaRep: t }),
-              gerarIa: () => void handleGerarIa(false),
-              usarIa: () => setDrafts((prev) => applyAiSuggestion(prev, fam)),
-              restaurarPadrao: () => setDrafts((prev) => restoreDefault(prev, fam)),
-              copiarRep: () => setDrafts((prev) => copyRepSuggestion(prev, fam)),
-              aplicarMinimo:
-                role === "gestor"
-                  ? () => {
-                      const min = minimoPara(minimos, cliente.categoria, fam);
-                      if (min != null) setDrafts((prev) => setMetaOficial(prev, fam, min));
-                    }
-                  : undefined,
-            }}
-          />
+          <div ref={edicaoRef} className="scroll-mt-4">
+            <PortfolioMetaPanel
+              draft={d}
+              point={comparativo[idx]}
+              // Só mudanças POSTERIORES à competência selecionada: as que já valem nela estão no campo.
+              agendadas={(goals?.agendadas ?? []).filter(
+                (a) => a.familia === fam && a.vigente_desde.slice(0, 10) > competencia,
+              )}
+              unsaved={unsaved}
+              minimo={minimoPara(minimos, cliente.categoria, fam)}
+              categoria={cliente.categoria}
+              investigacao={
+                dbEnabled && vis.editarMetaOficial ? (
+                  <MetasInvestigacaoToggle rowId={rowId} />
+                ) : undefined
+              }
+              gerandoIa={gerandoIa}
+              iaDisponivel={dbEnabled}
+              saveBar={
+                <>
+                  {dbEnabled && vis.editarMetaOficial && (
+                    <span className="text-[11px] text-muted-foreground">
+                      Vale para {semestreMeta.faixa}
+                    </span>
+                  )}
+                  <Button
+                    size="sm"
+                    className="h-7 px-3 text-[11px]"
+                    onClick={handleSave}
+                    disabled={saving || unsaved.length === 0}
+                  >
+                    <Save className="mr-1 h-3 w-3" />
+                    {unsaved.length > 0 ? `Salvar (${unsaved.length})` : "Salvo"}
+                  </Button>
+                </>
+              }
+              vis={vis}
+              selected={selected}
+              onSelect={setSelected}
+              swatches={FAMILY_SWATCH}
+              actions={{
+                setMetaOficial: (v) => setDrafts((prev) => setMetaOficial(prev, fam, v)),
+                setComentarioGestor: (t) => patch(fam, { comentarioGestor: t }),
+                setSugestaoRep: (v) => patch(fam, { sugestaoRep: v }),
+                setJustificativaRep: (t) => patch(fam, { justificativaRep: t }),
+                gerarIa: () => void handleGerarIa(false),
+                usarIa: () => setDrafts((prev) => applyAiSuggestion(prev, fam)),
+                restaurarPadrao: () => setDrafts((prev) => restoreDefault(prev, fam)),
+                copiarRep: () => setDrafts((prev) => copyRepSuggestion(prev, fam)),
+                aplicarMinimo:
+                  role === "gestor"
+                    ? () => {
+                        const min = minimoPara(minimos, cliente.categoria, fam);
+                        if (min != null) setDrafts((prev) => setMetaOficial(prev, fam, min));
+                      }
+                    : undefined,
+              }}
+            />
+          </div>
         );
       })()}
 

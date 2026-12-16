@@ -1,7 +1,7 @@
 // Metas de representantes com fonte Newline: o realizado, o atingimento e os faróis vêm do motor
 // por período da Performance (faturamento oficial conciliado, agrupamentos confirmados e vínculos
 // com client_id), nunca da última versão gravada. Representantes Excel seguem com as versões.
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   carregarPeriodoNewline,
   fonteVerificada,
@@ -9,7 +9,9 @@ import {
 } from "@/lib/performance-newline-cliente";
 import { lerPeriodo, mesAtualISO, useVersaoDosPeriodos } from "@/lib/performance-newline-selecao";
 import { indicadoresDaLinha } from "@/lib/indicadores-comerciais";
+import { mediaMensalCompras, type MediaCliente } from "@/lib/performance-media-cliente";
 import {
+  baseMetasDaLinha,
   linhaDoCliente,
   baseMetasDosPeriodos,
   casarCliente,
@@ -33,27 +35,38 @@ export type NewlineDoRep =
  * Resultado do motor por representante Newline. `meses`: meses escolhidos (BI Metas); sem eles, o
  * período escolhido na Performance de cada representante. Representante Excel não entra no mapa.
  */
-export function useNewlineDosReps(repIds: readonly string[], meses?: readonly string[] | null) {
+export function useNewlineDosReps(
+  repIds: readonly string[],
+  meses?: readonly string[] | null,
+  /** Período fixo desta tela (ex.: referência histórica das metas), no lugar do da Performance. */
+  periodoFixo?: Periodo | null,
+) {
   const ids = [...new Set(repIds)].sort();
   // Re-renderiza ao trocar o período em qualquer tela (o filtro desta página ou a Performance).
   useVersaoDosPeriodos();
   // O período de cada representante entra na chave: trocar o período na Performance recalcula.
-  const periodosDaPerformance = meses
-    ? "meses-escolhidos"
-    : ids.map((id) => {
-        const p = lerPeriodo(id);
-        return `${p.tipo}:${p.inicio}:${p.fim}`;
-      });
+  const periodosDaPerformance = periodoFixo
+    ? `fixo:${periodoFixo.tipo}:${periodoFixo.inicio}:${periodoFixo.fim}:${(periodoFixo.meses ?? []).join(",")}`
+    : meses
+      ? "meses-escolhidos"
+      : ids.map((id) => {
+          const p = lerPeriodo(id);
+          return `${p.tipo}:${p.inicio}:${p.fim}`;
+        });
   return useQuery({
     queryKey: ["performance-metas", "newline", ids, meses ?? periodosDaPerformance],
     enabled: ids.length > 0,
+    // Trocar a referência fixa desta tela não desmonta o painel (edição em curso preservada).
+    placeholderData: periodoFixo ? keepPreviousData : undefined,
     queryFn: async () => {
       const out = new Map<string, NewlineDoRep>();
       await Promise.all(
         ids.map(async (repId) => {
-          const periodos: Periodo[] = meses
-            ? periodosDosMeses(meses, mesAtualISO())
-            : [lerPeriodo(repId)];
+          const periodos: Periodo[] = periodoFixo
+            ? [periodoFixo]
+            : meses
+              ? periodosDosMeses(meses, mesAtualISO())
+              : [lerPeriodo(repId)];
           try {
             // Falha ao verificar a fonte vira erro visível, nunca a versão da planilha em silêncio.
             const f = await fonteVerificada(repId);
@@ -177,6 +190,8 @@ export function useApuracaoCategoria(repId: string | null, razaoSocial: string |
     queryFn: async (): Promise<{
       janela: NonNullable<typeof janela>;
       apuracao: ApuracaoReal;
+      /** Média mensal por portfólio na mesma janela (detalhe do estado atual da categoria). */
+      portfolios: MediaCliente | null;
     } | null> => {
       if (!repId || !razaoSocial || !janela) return null;
       const f = await fonteVerificada(repId);
@@ -188,12 +203,15 @@ export function useApuracaoCategoria(repId: string | null, razaoSocial: string |
       });
       if (!d) return null;
       const r = casarCliente(d.resultado.linhas, { razaoSocial });
+      const linha = r && r.linha ? r.linha : null;
+      const base = linha ? baseMetasDaLinha(d.resultado, linha) : null;
       return {
         janela,
         apuracao: apuracaoDaLinhaNewline(
           d as unknown as Parameters<typeof apuracaoDaLinhaNewline>[0],
-          r && r.linha ? r.linha : null,
+          linha,
         ),
+        portfolios: base ? mediaMensalCompras(base, false) : null,
       };
     },
   });

@@ -58,7 +58,7 @@ const rotulo = "text-xs uppercase tracking-wider text-muted-foreground";
 const tipoDoFiltro = (p: Periodo): TipoFiltro =>
   p.tipo === "mes" || p.tipo === "meses" || p.tipo === "ultimos12" ? p.tipo : "personalizado";
 
-function useEstadosDosMeses(repId: string | undefined, mesAtual: string) {
+export function useEstadosDosMeses(repId: string | undefined, mesAtual: string) {
   const comps = useMemo(
     () => competenciasDoPeriodo(somarMeses(mesAtual, -(JANELA - 1)), mesAtual),
     [mesAtual],
@@ -81,7 +81,7 @@ function Ponto({ estado }: { estado: EstadoMesNewline | undefined }) {
   return <span className={cn("inline-block h-2 w-2 rounded-full", ESTADO[estado].cor)} />;
 }
 
-function SeletorDeMeses({
+export function SeletorDeMeses({
   periodo,
   mesAtual,
   estados,
