@@ -14,11 +14,15 @@ import type { LinhaGrupoCliente } from "@/lib/newline-grupo-clientes";
 
 const LINHAS_VAZIAS: LinhaGrupoCliente[] = [];
 
-const textos: Record<LinhaGrupoCliente["situacao"], string> = {
-  grupo_confirmado: "Grupo confirmado",
-  individual_confirmado: "Individual confirmado",
-  pendente: "Pendente",
-};
+export function BadgeCorporativo() {
+  return (
+    <span className="inline-flex items-center rounded-full border border-violet-300 bg-violet-50 px-2 py-0.5 text-xs font-medium text-violet-900 dark:border-violet-700 dark:bg-violet-950 dark:text-violet-200">
+      Corporativo
+    </span>
+  );
+}
+
+const tipo = (l: LinhaGrupoCliente) => (l.corporativo ? "Corporativo" : "Não corporativo");
 const cnpj = (v: string) => {
   const d = v.replace(/\D/g, "");
   return d.length === 14
@@ -33,7 +37,8 @@ type ColunaFiltro =
   | "grupo"
   | "consolidador"
   | "representante"
-  | "situacao"
+  | "categoria"
+  | "corporativo"
   | "observacao";
 
 const COLUNAS: (ColunaFiltroConfig<LinhaGrupoCliente> & { key: ColunaFiltro })[] = [
@@ -76,10 +81,16 @@ const COLUNAS: (ColunaFiltroConfig<LinhaGrupoCliente> & { key: ColunaFiltro })[]
     textoBusca: (l) => (l.representantes.length ? l.representantes.join(" ") : "Não informado"),
   },
   {
-    key: "situacao",
-    label: "Situação",
-    valores: (l) => [textos[l.situacao]],
-    textoBusca: (l) => textos[l.situacao],
+    key: "categoria",
+    label: "Categoria ERP",
+    valores: (l) => [l.categoria || "—"],
+    textoBusca: (l) => l.categoria || "",
+  },
+  {
+    key: "corporativo",
+    label: "Venda corporativa",
+    valores: (l) => [tipo(l)],
+    textoBusca: (l) => tipo(l),
   },
   {
     key: "observacao",
@@ -140,8 +151,9 @@ export function NewlineGruposClientes() {
           <div>
             <h2 className="font-semibold">Grupo de clientes</h2>
             <p className="text-sm text-muted-foreground">
-              Cadastros por consolidador e situação do agrupamento na integração Newline. Clique no
-              título de qualquer coluna para filtrar ou buscar digitando.
+              Consulta dos cadastros por código consolidador do ERP. A Performance soma todos os
+              cadastros do consolidador; os corporativos entram no total e ficam identificados.
+              Clique no título de qualquer coluna para filtrar ou buscar digitando.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -199,13 +211,13 @@ export function NewlineGruposClientes() {
           <tbody>
             {q.isLoading ? (
               <tr>
-                <td colSpan={8} className="p-8 text-center">
+                <td colSpan={COLUNAS.length} className="p-8 text-center">
                   Carregando clientes…
                 </td>
               </tr>
             ) : !q.isError && mostradas.length === 0 ? (
               <tr>
-                <td colSpan={8} className="p-8 text-center text-muted-foreground">
+                <td colSpan={COLUNAS.length} className="p-8 text-center text-muted-foreground">
                   Nenhum cadastro encontrado.
                 </td>
               </tr>
@@ -232,7 +244,14 @@ export function NewlineGruposClientes() {
                       <span className="text-muted-foreground">Não informado</span>
                     )}
                   </td>
-                  <td className="px-3 py-2 whitespace-nowrap">{textos[l.situacao]}</td>
+                  <td className="px-3 py-2 whitespace-nowrap">{l.categoria || "—"}</td>
+                  <td className="px-3 py-2 whitespace-nowrap">
+                    {l.corporativo ? (
+                      <BadgeCorporativo />
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
                   <td className="px-3 py-2 min-w-[200px]">
                     {l.observacao || <span className="text-muted-foreground">—</span>}
                   </td>

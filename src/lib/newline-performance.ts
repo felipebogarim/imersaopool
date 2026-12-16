@@ -56,7 +56,7 @@ export interface ClienteNL {
 
 /** Cadastro corporativo do ERP: grupo ou categoria "Corporativo" (ou a marca já derivada no banco). */
 export function cadastroCorporativo(
-  c: Pick<ClienteNL, "categoria" | "grupo" | "corporativo"> | undefined,
+  c: { categoria?: string | null; grupo?: string | null; corporativo?: boolean | null } | undefined,
 ) {
   if (!c) return false;
   if (c.corporativo != null) return c.corporativo === true;

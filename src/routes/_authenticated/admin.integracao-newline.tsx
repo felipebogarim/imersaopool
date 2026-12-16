@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { NewlineGruposClientes } from "@/components/newline/NewlineGruposClientes";
-import { NewlineAgrupamentos } from "@/components/newline/NewlineAgrupamentos";
+import { NewlineConsolidadores } from "@/components/newline/NewlineConsolidadores";
 import { NewlineExecucoes, type Run } from "@/components/newline/NewlineExecucoes";
 import { ImportarMetasNewline } from "@/components/newline/ImportarMetasNewline";
 import { NewlineRepresentantes } from "@/components/newline/NewlineRepresentantes";
@@ -134,7 +134,7 @@ function IntegracaoNewlinePage() {
             <TabsTrigger value="representantes">
               Representantes{pendentesRep ? ` (${pendentesRep})` : ""}
             </TabsTrigger>
-            <TabsTrigger value="agrupamentos">Agrupamentos</TabsTrigger>
+            <TabsTrigger value="agrupamentos">Consolidadores</TabsTrigger>
             <TabsTrigger value="metas">Importar metas</TabsTrigger>
             <TabsTrigger value="grupos-clientes">Grupo de clientes</TabsTrigger>
           </TabsList>
@@ -145,7 +145,7 @@ function IntegracaoNewlinePage() {
             <NewlineRepresentantes ov={ov} reps={reps} onChange={carregar} />
           </TabsContent>
           <TabsContent value="agrupamentos">
-            <NewlineAgrupamentos ov={ov} />
+            <NewlineConsolidadores />
           </TabsContent>
           <TabsContent value="metas">
             <ImportarMetasNewline />

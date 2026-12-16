@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { montarGruposClientes } from "./newline-grupo-clientes";
+import { consolidadoresDe, montarGruposClientes } from "./newline-grupo-clientes";
 
-describe("cadastros e decisões de agrupamento Newline", () => {
+describe("composição dos consolidadores Newline", () => {
   it("mantém cada loja, associa a decisão pelo consolidador e atualiza a partir das fontes", () => {
     const cadastros = [
       {
@@ -34,21 +34,54 @@ describe("cadastros e decisões de agrupamento Newline", () => {
       [],
       [],
     );
-    expect(dados.map((x) => [x.codigo, x.situacao, x.membros])).toEqual([
-      ["001", "grupo_confirmado", 2],
-      ["002", "grupo_confirmado", 2],
-      ["003", "pendente", 1],
+    expect(dados.map((x) => [x.codigo, x.membros, x.corporativo])).toEqual([
+      ["001", 2, false],
+      ["002", 2, false],
+      ["003", 1, false],
     ]);
     expect(dados[1]).toMatchObject({ cnpj: "00123456000100", representantes: ["Rep"] });
-    const alterado = montarGruposClientes(
-      cadastros,
-      [{ cod_cliente: "001", agrupamento: "individual_confirmado" }],
+  });
+  it("marca o corporativo pelo grupo ou categoria do ERP e conta no consolidador", () => {
+    const dados = montarGruposClientes(
+      [
+        {
+          codigo: 1,
+          razao: "Loja",
+          cnpj: null,
+          consolidador: 1,
+          consolidador_nome: "Loja",
+          categoria: "Gold",
+        },
+        {
+          codigo: 2,
+          razao: "Hotel",
+          cnpj: null,
+          consolidador: 1,
+          consolidador_nome: "Loja",
+          categoria: "Corporativo",
+        },
+        {
+          codigo: 3,
+          razao: "Obra",
+          cnpj: null,
+          consolidador: 1,
+          consolidador_nome: "Loja",
+          grupo: "Corporativo",
+          categoria: "Inativo",
+        },
+      ],
+      [{ cod_cliente: 1, agrupamento: "individual_confirmado", observacao: "nota" }],
       [],
       [],
       [],
-      [],
+      [{ membros: [{ codigo: 2, representante: null, valor: 30 }] }],
     );
-    expect(alterado[0].situacao).toBe("individual_confirmado");
+    expect(dados.map((x) => [x.codigo, x.corporativo, x.corporativosNoGrupo, x.valor])).toEqual([
+      ["1", false, 2, null],
+      ["2", true, 2, 30],
+      ["3", true, 2, null],
+    ]);
+    expect(dados[0].observacao).toBe("nota");
   });
   it("apresenta todas as fontes de representante sem escolher arbitrariamente", () => {
     const dados = montarGruposClientes(
@@ -60,5 +93,61 @@ describe("cadastros e decisões de agrupamento Newline", () => {
       [{ membros: [{ codigo: 1, representante: "Ana" }] }],
     );
     expect(dados[0].representantes).toEqual(["Ana", "Maria"]);
+  });
+});
+
+describe("consolidadoresDe", () => {
+  it("agrupa por consolidador (2+ cadastros), consolidador primeiro e parte corporativa somada", () => {
+    const linhas = montarGruposClientes(
+      [
+        {
+          codigo: 2,
+          razao: "Hotel",
+          cnpj: null,
+          consolidador: 1,
+          consolidador_nome: "Loja",
+          categoria: "Corporativo",
+        },
+        {
+          codigo: 1,
+          razao: "Loja",
+          cnpj: null,
+          consolidador: 1,
+          consolidador_nome: "Loja",
+          categoria: "Gold",
+        },
+        {
+          codigo: 3,
+          razao: "Só",
+          cnpj: null,
+          consolidador: 3,
+          consolidador_nome: "Só",
+          categoria: "Gold",
+        },
+      ],
+      [],
+      [],
+      [],
+      [],
+      [
+        {
+          membros: [
+            { codigo: 1, representante: "Ana", valor: 70 },
+            { codigo: 2, representante: "Ana", valor: 30 },
+          ],
+        },
+      ],
+    );
+    const [g, ...resto] = consolidadoresDe(linhas);
+    expect(resto).toHaveLength(0);
+    expect(g).toMatchObject({
+      codigo: "1",
+      nome: "Loja",
+      corporativos: 1,
+      valor: 100,
+      valorCorporativo: 30,
+      representantes: ["Ana"],
+    });
+    expect(g.membros.map((m) => m.codigo)).toEqual(["1", "2"]);
   });
 });
