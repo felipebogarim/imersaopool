@@ -1,20 +1,5 @@
 import { useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
-import { useIsMasterAdmin } from "@/hooks/use-is-admin";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { Textarea } from "@/components/ui/textarea";
-import {
-  salvarAgrupamentoNewline,
-  salvarObservacaoGrupoCliente,
-} from "@/lib/newline-agrupamento.functions";
-import { invalidarPerformanceNewline } from "@/lib/performance-newline-cliente";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { listarGruposClientes } from "@/lib/newline-grupo-clientes.functions";
@@ -40,15 +25,10 @@ const fold = (s: string) =>
     .toLowerCase();
 
 export function NewlineGruposClientes() {
-  const admin = useIsMasterAdmin();
-  const queryClient = useQueryClient();
-  const [decisao, setDecisao] = useState<{
-    linha: LinhaGrupoCliente;
-    valor: LinhaGrupoCliente["situacao"];
-  } | null>(null);
-  const [nota, setNota] = useState<{ linha: LinhaGrupoCliente; texto: string } | null>(null);
-  const [salvando, setSalvando] = useState(false);
   const [busca, setBusca] = useState("");
+  const [codigo, setCodigo] = useState("");
+  const [grupo, setGrupo] = useState("");
+  const [codigoConsolidador, setCodigoConsolidador] = useState("");
   const [status, setStatus] = useState("todos");
   const [representante, setRepresentante] = useState("todos");
   const [pagina, setPagina] = useState(0);
@@ -82,54 +62,16 @@ export function NewlineGruposClientes() {
               ...l.representantes,
             ].join(" "),
           ).includes(termo)) &&
+        l.codigo.includes(codigo.trim()) &&
+        fold(l.grupo).includes(fold(grupo.trim())) &&
+        l.consolidador.includes(codigoConsolidador.trim()) &&
         (status === "todos" || l.situacao === status) &&
         (representante === "todos" || l.representantes.includes(representante)),
     );
-  }, [linhas, busca, status, representante]);
+  }, [linhas, busca, codigo, grupo, codigoConsolidador, status, representante]);
   const totalPaginas = Math.max(1, Math.ceil(filtradas.length / 50));
   const pag = Math.min(pagina, totalPaginas - 1);
   const mostradas = filtradas.slice(pag * 50, (pag + 1) * 50);
-  async function confirmarDecisao() {
-    if (!decisao) return;
-    setSalvando(true);
-    try {
-      await salvarAgrupamentoNewline({
-        data: {
-          consolidador: Number(decisao.linha.consolidador),
-          agrupamento: decisao.valor,
-          agrupamentoAnterior: decisao.linha.situacao,
-        },
-      });
-      invalidarPerformanceNewline(queryClient);
-      await q.refetch();
-      setDecisao(null);
-      toast.success("Decisão de agrupamento salva.");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível salvar a decisão.");
-    } finally {
-      setSalvando(false);
-    }
-  }
-  async function salvarNota() {
-    if (!nota) return;
-    setSalvando(true);
-    try {
-      await salvarObservacaoGrupoCliente({
-        data: {
-          codigo: Number(nota.linha.codigo),
-          anterior: nota.linha.observacao,
-          observacao: nota.texto,
-        },
-      });
-      await q.refetch();
-      setNota(null);
-      toast.success("Observação salva.");
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível salvar a observação.");
-    } finally {
-      setSalvando(false);
-    }
-  }
   return (
     <div className="mt-4 space-y-4">
       <div className="rounded-xl border bg-card p-4 space-y-3">
@@ -153,6 +95,35 @@ export function NewlineGruposClientes() {
             }}
             placeholder="Buscar cliente, CNPJ, código ou grupo"
             aria-label="Buscar cliente, CNPJ, código ou grupo"
+          />
+          <Input
+            value={codigo}
+            onChange={(e) => {
+              setCodigo(e.target.value);
+              setPagina(0);
+            }}
+            placeholder="Código ERP do cliente"
+            aria-label="Filtrar por código ERP do cliente"
+            inputMode="numeric"
+          />
+          <Input
+            value={grupo}
+            onChange={(e) => {
+              setGrupo(e.target.value);
+              setPagina(0);
+            }}
+            placeholder="Grupo ou consolidador"
+            aria-label="Filtrar por grupo ou consolidador"
+          />
+          <Input
+            value={codigoConsolidador}
+            onChange={(e) => {
+              setCodigoConsolidador(e.target.value);
+              setPagina(0);
+            }}
+            placeholder="Código do consolidador"
+            aria-label="Filtrar por código do consolidador"
+            inputMode="numeric"
           />
           <select
             className="h-10 rounded-md border bg-background px-3 text-sm"
@@ -215,7 +186,6 @@ export function NewlineGruposClientes() {
                 "Código consolidador",
                 "Representante responsável",
                 "Situação",
-                "Minha decisão",
                 "Observações",
               ].map((h) => (
                 <th key={h} className="px-3 py-3">
@@ -227,13 +197,13 @@ export function NewlineGruposClientes() {
           <tbody>
             {q.isLoading ? (
               <tr>
-                <td colSpan={9} className="p-8 text-center">
+                <td colSpan={8} className="p-8 text-center">
                   Carregando clientes…
                 </td>
               </tr>
             ) : !q.isError && mostradas.length === 0 ? (
               <tr>
-                <td colSpan={9} className="p-8 text-center text-muted-foreground">
+                <td colSpan={8} className="p-8 text-center text-muted-foreground">
                   Nenhum cadastro encontrado.
                 </td>
               </tr>
@@ -261,37 +231,8 @@ export function NewlineGruposClientes() {
                     )}
                   </td>
                   <td className="px-3 py-2 whitespace-nowrap">{textos[l.situacao]}</td>
-                  <td className="px-3 py-2">
-                    {admin ? (
-                      <select
-                        className="h-9 rounded-md border bg-background px-2 text-sm"
-                        value=""
-                        aria-label={`Decisão para ${l.grupo || l.razao}`}
-                        onChange={(e) => {
-                          const valor = e.target.value as LinhaGrupoCliente["situacao"];
-                          if (valor) setDecisao({ linha: l, valor });
-                        }}
-                      >
-                        <option value="">Selecionar…</option>
-                        <option value="grupo_confirmado">Confirmar grupo</option>
-                        <option value="individual_confirmado">Confirmar individual</option>
-                        <option value="pendente">Manter pendente</option>
-                      </select>
-                    ) : (
-                      <span className="text-muted-foreground">Somente administradores</span>
-                    )}
-                  </td>
                   <td className="px-3 py-2 min-w-[200px]">
                     {l.observacao || <span className="text-muted-foreground">—</span>}
-                    {admin && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setNota({ linha: l, texto: l.observacao ?? "" })}
-                      >
-                        Editar
-                      </Button>
-                    )}
                   </td>
                 </tr>
               ))
@@ -299,68 +240,6 @@ export function NewlineGruposClientes() {
           </tbody>
         </table>
       </div>
-      <Dialog
-        open={!!decisao}
-        onOpenChange={(open) => {
-          if (!open && !salvando) setDecisao(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Confirmar decisão de agrupamento</DialogTitle>
-          </DialogHeader>
-          {decisao && (
-            <p className="text-sm">
-              Aplicar <strong>{textos[decisao.valor]}</strong> ao consolidador{" "}
-              <strong>{decisao.linha.grupo || decisao.linha.consolidador}</strong> (código{" "}
-              {decisao.linha.consolidador}, {decisao.linha.membros}{" "}
-              {decisao.linha.membros === 1 ? "cadastro" : "cadastros"})? A decisão afeta todas as
-              lojas desse consolidador.
-            </p>
-          )}
-          <DialogFooter>
-            <Button variant="outline" disabled={salvando} onClick={() => setDecisao(null)}>
-              Cancelar
-            </Button>
-            <Button disabled={salvando} onClick={() => void confirmarDecisao()}>
-              {salvando ? "Salvando…" : "Confirmar decisão"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <Dialog
-        open={!!nota}
-        onOpenChange={(open) => {
-          if (!open && !salvando) setNota(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Observação do cadastro</DialogTitle>
-          </DialogHeader>
-          {nota && (
-            <>
-              <p className="text-sm text-muted-foreground">
-                {nota.linha.razao} · código {nota.linha.codigo}
-              </p>
-              <Textarea
-                aria-label="Observação"
-                maxLength={2000}
-                value={nota.texto}
-                onChange={(e) => setNota({ ...nota, texto: e.target.value })}
-              />
-            </>
-          )}
-          <DialogFooter>
-            <Button variant="outline" disabled={salvando} onClick={() => setNota(null)}>
-              Cancelar
-            </Button>
-            <Button disabled={salvando} onClick={() => void salvarNota()}>
-              {salvando ? "Salvando…" : "Salvar observação"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       <div className="flex items-center justify-end gap-3 text-sm">
         <Button variant="outline" size="sm" disabled={pag === 0} onClick={() => setPagina(pag - 1)}>
           Anterior
