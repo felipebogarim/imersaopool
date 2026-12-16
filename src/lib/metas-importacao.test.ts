@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { planejarImportacao, planejarVinculosDeCiclos, provaDoVinculo } from "./metas-importacao";
+import {
+  bloquearCadastrosDisputados,
+  planejarImportacao,
+  planejarVinculosDeCiclos,
+  planilhaConferenciaVinculos,
+  resumoBloqueios,
+} from "./metas-importacao";
 import type { BaseUpload } from "./newline-performance";
 
 const base = (rows: BaseUpload["rows"], ini = "2026-01-01", fim = "2026-06-01"): BaseUpload => ({
@@ -213,7 +219,7 @@ describe("importação das metas das planilhas para o módulo Metas", () => {
     });
   });
 
-  describe("vínculo dos ciclos existentes ao cadastro", () => {
+  describe("vinculação automática dos ciclos existentes (só os seguros)", () => {
     const ciclo = (
       id: string,
       key: string,
@@ -229,71 +235,112 @@ describe("importação das metas das planilhas para o módulo Metas", () => {
       fim: "2026-12-01",
     });
     const norm = (x: string) => x.trim().toUpperCase();
+    const linhas = new Map([
+      ["GRUPO A", linha("GRUPO A", 1, "grupo_confirmado", [100, 101])],
+      ["B", linha("B", 2, "confirmada", [200])],
+      ["PEND", linha("PEND", 3, "grupo_pendente", [])],
+      ["AMB", linha("AMB", 5, "ambigua", [])],
+      ["PROV", linha("PROV", 6, "provavel", [])],
+      ["SEMCAD", linha("SEMCAD", 4, "confirmada", [300])],
+      ["B FANTASIA", linha("B FANTASIA", 8, "confirmada", [200])],
+    ]);
     const planejar = (ciclos: ReturnType<typeof ciclo>[]) =>
       planejarVinculosDeCiclos({
         ciclos,
         nomeDoCiclo: (c) => c.razao_social ?? c.cliente_key,
-        linhaPorNome: new Map([
-          ["GRUPO A", linha("GRUPO A", 1, "grupo_confirmado", [100, 101])],
-          ["B", linha("B", 2, "confirmada", [200])],
-          ["PEND", linha("PEND", 3, "grupo_pendente", [])],
-          ["SEMCAD", linha("SEMCAD", 4, "confirmada", [300])],
-        ]),
+        linhaPorNome: linhas,
         normalizar: norm,
-        clientesPF: pf,
+        clientesPF: [...pf, { id: "c999", codigo_erp: "999", razao_social: "X" }],
         consolidadorDe,
       });
 
-    it("vincula pelo código ERP da linha (cadastro do consolidador no grupo)", () => {
-      const p = planejar([ciclo("1", "GRUPO A"), ciclo("2", "B", "c200")]);
-      const porId = [...p.vincular].sort((x, y) => x.cycle_id.localeCompare(y.cycle_id));
-      expect(porId.map((v) => [v.cycle_id, v.client_id, v.soConfirmar])).toEqual([
-        ["1", "c100", false],
-        ["2", "c200", true],
-      ]);
+    it("seguro: nome exato + cadastro único com ERP válido; grupo confirmado no cadastro do consolidador", () => {
+      const p = planejar([ciclo("1", "GRUPO A"), ciclo("2", "B", "c200"), ciclo("3", "B")]);
       expect(p.pendentes).toEqual([]);
-      // a prova sempre explicita que o ciclo se liga ao cadastro pelo nome
-      expect(porId[0].prova).toMatch(/^nome idêntico ao consolidador; grupo confirmado/);
-      expect(porId[1].prova).toMatch(/o ciclo já apontava para este cadastro$/);
-      expect(porId[0].codigo_erp).toBe("100");
+      const v = [...p.vincular].sort((x, y) => x.cycle_id.localeCompare(y.cycle_id));
+      expect(v.map((x) => [x.cycle_id, x.client_id, x.codigo_erp, x.soConfirmar])).toEqual([
+        ["1", "c100", "100", false],
+        ["2", "c200", "200", true],
+        ["3", "c200", "200", false],
+      ]);
+      expect(v[0].criterio).toBe("nome exato do consolidador 100; agrupamento confirmado");
+      expect(v[1].criterio).toMatch(/o ciclo já apontava para este cadastro$/);
+      expect(v[2].criterio).toBe("nome exato de um único cadastro PoolFlux; código ERP 200");
     });
 
-    it("prova: só nome, código confirmado e cadastro individual", () => {
-      expect(
-        provaDoVinculo(
-          { status: "confirmada", motivo: "nome → cadastro PoolFlux com código ERP único" },
-          false,
-        ),
-      ).toBe("somente nome idêntico ao cadastro (código ERP único)");
-      expect(
-        provaDoVinculo(
-          { status: "confirmada", motivo: "vínculo de cliente confirmado no PoolFlux" },
-          false,
-        ),
-      ).toBe("nome idêntico ao cadastro; código confirmado no PoolFlux");
-      expect(
-        provaDoVinculo(
-          { status: "confirmada", motivo: "consolidador 5 confirmado como cadastro individual" },
-          false,
-        ),
-      ).toBe("nome idêntico ao consolidador; cadastro individual confirmado");
-    });
-
-    it("não toca ciclo já confirmado nem ciclo apontando para outro cadastro; sem identificação fica pendente", () => {
+    it("bloqueia: grupo pendente, ambíguo, só nome Newline, sem linha, sem cadastro, outro cadastro, já confirmado", () => {
       const p = planejar([
-        ciclo("1", "B", "c200", "2026-12-01T00:00:00Z"),
+        ciclo("1", "B", "c200", "2026-12-01T00:00:00Z"), // já confirmado: não entra
         ciclo("2", "B", "c100"),
         ciclo("3", "PEND"),
         ciclo("4", "SEMCAD"),
         ciclo("5", "NAO EXISTE"),
+        ciclo("6", "AMB"),
+        ciclo("7", "PROV"),
       ]);
       expect(p.vincular).toEqual([]);
+      const m = Object.fromEntries(p.pendentes.map((x) => [x.cycle_id, x.motivo]));
+      expect(Object.keys(m).sort()).toEqual(["2", "3", "4", "5", "6", "7"]);
+      expect(m["2"]).toMatch(/ciclo aponta para outro cadastro PoolFlux/);
+      expect(m["3"]).toMatch(/grupo pendente de confirmação/);
+      expect(m["4"]).toMatch(/nenhum cadastro PoolFlux/);
+      expect(m["5"]).toMatch(/linha não encontrada/);
+      expect(m["6"]).toMatch(/ambíguo/);
+      expect(m["7"]).toMatch(/só o nome coincide/);
+      expect(p.pendentes.find((x) => x.cycle_id === "2")?.client_id_proposto).toBe("c200");
+    });
+
+    it("bloqueia grupo cujo cadastro não é o do consolidador", () => {
+      const p = planejarVinculosDeCiclos({
+        ciclos: [ciclo("1", "GRUPO A")],
+        nomeDoCiclo: (c) => c.razao_social ?? c.cliente_key,
+        linhaPorNome: linhas,
+        normalizar: norm,
+        clientesPF: pf.filter((c) => c.id !== "c100"), // só a filial 101 tem cadastro
+        consolidadorDe,
+      });
+      expect(p.vincular).toEqual([]);
+      expect(p.pendentes[0].motivo).toMatch(/próprio consolidador/);
+      expect(p.pendentes[0].client_id_proposto).toBe("c101");
+    });
+
+    it("bloqueia cadastro disputado por nomes de ciclo diferentes (ou já ligado a outro nome)", () => {
+      const p = planejar([ciclo("1", "B"), ciclo("2", "B FANTASIA")]);
+      expect(p.vincular).toEqual([]);
       expect(p.pendentes.map((x) => x.motivo)).toEqual([
-        "ciclo aponta para outro cadastro PoolFlux: revisar no módulo Metas",
-        expect.stringContaining("linha não encontrada"),
-        expect.stringContaining("vínculo da linha não confiável"),
-        expect.stringContaining("nenhum cadastro PoolFlux"),
+        expect.stringMatching(/disputado por 2 nomes/),
+        expect.stringMatching(/disputado por 2 nomes/),
       ]);
+      const q = planejar([ciclo("1", "OUTRO NOME", "c200", "2026-12-01"), ciclo("2", "B")]);
+      expect(q.vincular).toEqual([]);
+      expect(q.pendentes[0].motivo).toMatch(/disputado/);
+    });
+
+    it("entre representantes: mesmo cadastro com nomes diferentes deixa de ser seguro", () => {
+      const a = { nome: "A", codRepresentante: 1, vinculos: planejar([ciclo("1", "B")]) };
+      const b = { nome: "B", codRepresentante: 2, vinculos: planejar([ciclo("2", "B FANTASIA")]) };
+      const [ra, rb] = bloquearCadastrosDisputados([a, b], norm);
+      expect(ra.vinculos.vincular).toEqual([]);
+      expect(rb.vinculos.pendentes[0].motivo).toMatch(/entre representantes/);
+      // mesmo nome em representantes diferentes continua seguro
+      const c = { ...b, vinculos: planejar([ciclo("3", "B")]) };
+      expect(bloquearCadastrosDisputados([a, c], norm)[1].vinculos.vincular).toHaveLength(1);
+    });
+
+    it("prévia: resumo por motivo e planilha de conferência manual", () => {
+      const v = planejar([ciclo("3", "PEND"), ciclo("4", "PEND"), ciclo("5", "NAO; EXISTE")]);
+      expect(resumoBloqueios(v.pendentes)).toEqual([
+        ["vínculo da linha não confiável: grupo pendente de confirmação", 2],
+        ["linha não encontrada", 1],
+      ]);
+      const csv = planilhaConferenciaVinculos([{ nome: "Rep", codRepresentante: 9, vinculos: v }]);
+      const ls = csv
+        .replace(/^\uFEFF/, "")
+        .trim()
+        .split("\r\n");
+      expect(ls).toHaveLength(4);
+      expect(ls[0]).toMatch(/^representante;cod_representante;cycle_id;cliente_do_ciclo/);
+      expect(ls.some((l) => l.includes('"NAO; EXISTE"'))).toBe(true);
     });
   });
 });

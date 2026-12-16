@@ -5,7 +5,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { PlanoImportacao, PlanoVinculos } from "./metas-importacao";
+import type { CicloSemVinculo, PlanoImportacao, PlanoVinculos } from "./metas-importacao";
 
 type Ctx = {
   supabase: {
@@ -69,7 +69,8 @@ async function rpcAdmin(db: Db, fn: string, args: Record<string, unknown>) {
 
 async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
   const { NEWLINE_COMPANY_ID: empresa } = await import("./newline-gateway");
-  const { planejarImportacao, planejarVinculosDeCiclos } = await import("./metas-importacao");
+  const { planejarImportacao, planejarVinculosDeCiclos, bloquearCadastrosDisputados } =
+    await import("./metas-importacao");
   const { montarPerformanceNewline, modalidadeDaBase } = await import("./newline-performance");
   const { lerDecisoesDeVinculoNewline } = await import("./newline-vinculos.server");
   const mapa = await db
@@ -101,6 +102,8 @@ async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
   const { temAceiteHistorico } = await import("./performance-metas-aceite-historico.server");
 
   const out: PlanoRepresentante[] = [];
+  /** Cadastro → nomes de ciclo já confirmados (todos os representantes). */
+  const confirmados = new Map<string, Set<string>>();
   for (const m of mapa.data ?? []) {
     const repId = m.representative_id as string;
     const cod = Number(m.cod_representante);
@@ -139,15 +142,22 @@ async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
       modalidade: "realizado",
     }).linhas;
     const nomeDoCadastro = new Map(clientesPF.map((c) => [c.id, c.razao_social]));
+    // Mesmo nome de linha de baseDaCarteira.
+    const nomeDoCiclo = (c: CicloLido | CicloSemVinculo) =>
+      (
+        (c.client_id ? nomeDoCadastro.get(c.client_id) : null) ??
+        c.razao_social ??
+        c.cliente_key
+      ).trim();
+    for (const c of ciclos)
+      if (c.client_id && c.vinculo_confirmado_em)
+        confirmados.set(
+          c.client_id,
+          (confirmados.get(c.client_id) ?? new Set()).add(normTexto(nomeDoCiclo(c))),
+        );
     const vinculos = planejarVinculosDeCiclos({
       ciclos,
-      // Mesmo nome de linha de baseDaCarteira.
-      nomeDoCiclo: (c) =>
-        (
-          (c.client_id ? nomeDoCadastro.get(c.client_id) : null) ??
-          c.razao_social ??
-          c.cliente_key
-        ).trim(),
+      nomeDoCiclo,
       linhaPorNome: new Map(linhasCarteira.map((l) => [normTexto(l.razao_social), l])),
       normalizar: normTexto,
       clientesPF,
@@ -215,7 +225,9 @@ async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
       itensSemAceite,
     });
   }
-  return out.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"));
+  return bloquearCadastrosDisputados(out, normTexto, confirmados).sort((a, b) =>
+    a.nome.localeCompare(b.nome, "pt-BR"),
+  );
 }
 
 function assinatura(planos: PlanoRepresentante[]): string {
@@ -223,7 +235,6 @@ function assinatura(planos: PlanoRepresentante[]): string {
     planos.map((p) => [
       p.representativeId,
       p.plano.importar.map((c) => [c.client_id, c.inicio, c.fim, c.itens]),
-      p.vinculos.vincular.map((v) => [v.cycle_id, v.client_id]),
     ]),
   );
 }
@@ -234,7 +245,11 @@ export const previaImportacaoMetasFn = createServerFn({ method: "POST" })
     await assertAdmin(context as unknown as Ctx);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const planos = await planejarTudo(supabaseAdmin as Db);
-    return { planos, assinatura: assinatura(planos) };
+    return {
+      planos,
+      assinatura: assinatura(planos),
+      assinaturaVinculos: assinaturaVinculos(planos),
+    };
   });
 
 export const aplicarImportacaoMetasFn = createServerFn({ method: "POST" })
@@ -242,13 +257,6 @@ export const aplicarImportacaoMetasFn = createServerFn({ method: "POST" })
   .inputValidator(
     z.object({
       assinatura: z.string().min(2),
-      /** Só vincula os ciclos existentes ao cadastro; não cria ciclos nem metas. */
-      somenteVinculos: z.boolean().optional(),
-      /**
-       * Ciclos cujo vínculo o gestor conferiu e marcou, um a um. Só eles são vinculados; sem
-       * seleção, nenhum ciclo existente é vinculado (a ligação ciclo → cadastro é pelo nome).
-       */
-      vinculosSelecionados: z.array(z.string().uuid()).max(2000).optional(),
     }),
   )
   .handler(async ({ data, context }) => {
@@ -263,42 +271,10 @@ export const aplicarImportacaoMetasFn = createServerFn({ method: "POST" })
     const hoje = new Date().toLocaleDateString("pt-BR");
     let ciclos = 0;
     let itens = 0;
-    let vinculados = 0;
     const falhas: string[] = [];
-    const agora = new Date().toISOString();
-    // Vínculo dos ciclos existentes: só preenche o cadastro (metas e períodos não mudam). A condição
-    // impede alterar ciclo que, desde a prévia, foi vinculado ou confirmado por outra pessoa.
-    const selecionados = new Set(data.vinculosSelecionados ?? []);
-    const propostos = new Set(planos.flatMap((p) => p.vinculos.vincular.map((v) => v.cycle_id)));
-    const fora = [...selecionados].filter((id) => !propostos.has(id));
-    if (fora.length)
-      throw new Error(
-        `${fora.length} ciclo(s) selecionado(s) não estão na prévia atual: gere uma nova prévia.`,
-      );
-    if (data.somenteVinculos && !selecionados.size)
-      throw new Error("Selecione ao menos um ciclo conferido para vincular.");
+    // A importação não vincula ciclos existentes: isso é feito por "Vincular automaticamente os
+    // seguros" (vincularCiclosSegurosFn).
     for (const p of planos) {
-      for (const v of p.vinculos.vincular.filter((x) => selecionados.has(x.cycle_id))) {
-        const up = await db
-          .from("performance_goal_cycles")
-          .update({
-            client_id: v.client_id,
-            vinculo_confirmado_por: ctx.userId,
-            vinculo_confirmado_em: agora,
-            updated_by: ctx.userId,
-          })
-          .eq("id", v.cycle_id)
-          .eq("company_id", empresa)
-          .is("vinculo_confirmado_em", null)
-          .or(`client_id.is.null,client_id.eq.${v.client_id}`)
-          .select("id");
-        if (up.error) falhas.push(`${p.nome} · vínculo ${v.razao_social}: ${up.error.message}`);
-        else if (!up.data?.length)
-          falhas.push(`${p.nome} · vínculo ${v.razao_social}: ciclo alterado desde a prévia`);
-        else vinculados++;
-      }
-    }
-    for (const p of data.somenteVinculos ? [] : planos) {
       for (const c of p.plano.importar) {
         const ins = await db
           .from("performance_goal_cycles")
@@ -344,5 +320,94 @@ export const aplicarImportacaoMetasFn = createServerFn({ method: "POST" })
         itens += c.itens.length;
       }
     }
-    return { ciclos, itens, vinculados, falhas };
+    return { ciclos, itens, falhas };
+  });
+
+/** Assinatura só dos vínculos seguros: a importação pendente não impede vincular. */
+function assinaturaVinculos(planos: PlanoRepresentante[]): string {
+  return JSON.stringify(
+    planos.map((p) => [
+      p.representativeId,
+      p.vinculos.vincular.map((v) => [v.cycle_id, v.client_id, v.codigo_erp, v.criterio]),
+    ]),
+  );
+}
+
+export const AUDITORIA_VINCULO_AUTOMATICO = "metas_vinculo_ciclo_automatico";
+
+/**
+ * "Vincular automaticamente os seguros": aplica, numa confirmação única, todos os vínculos seguros
+ * da prévia (recalculada aqui e comparada pela assinatura). Grava só o cadastro do ciclo e quem/quando
+ * confirmou; metas, vigências, origens, comentários e o histórico existente não mudam (o gatilho do
+ * ciclo acrescenta o antes/depois). Cada vínculo aplicado é registrado em audit_log com ciclo,
+ * cadastro, código ERP, critério e data. Bloqueados permanecem pendentes.
+ */
+export const vincularCiclosSegurosFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ assinaturaVinculos: z.string().min(2) }))
+  .handler(async ({ data, context }) => {
+    const ctx = context as unknown as Ctx;
+    await assertAdmin(ctx);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { NEWLINE_COMPANY_ID: empresa } = await import("./newline-gateway");
+    const db = supabaseAdmin as Db;
+    const planos = await planejarTudo(db);
+    if (assinaturaVinculos(planos) !== data.assinaturaVinculos)
+      throw new Error(
+        "Os vínculos mudaram desde a prévia: gere uma nova prévia antes de vincular.",
+      );
+    let vinculados = 0;
+    const falhas: string[] = [];
+    for (const p of planos) {
+      for (const v of p.vinculos.vincular) {
+        const agora = new Date().toISOString();
+        // A condição impede alterar ciclo que, desde a prévia, foi vinculado ou confirmado.
+        const up = await db
+          .from("performance_goal_cycles")
+          .update({
+            client_id: v.client_id,
+            vinculo_confirmado_por: ctx.userId,
+            vinculo_confirmado_em: agora,
+            updated_by: ctx.userId,
+          })
+          .eq("id", v.cycle_id)
+          .eq("company_id", empresa)
+          .is("vinculo_confirmado_em", null)
+          .or(`client_id.is.null,client_id.eq.${v.client_id}`)
+          .select("id");
+        if (up.error) {
+          falhas.push(`${p.nome} · ${v.razao_social}: ${up.error.message}`);
+          continue;
+        }
+        if (!up.data?.length) {
+          falhas.push(`${p.nome} · ${v.razao_social}: ciclo alterado desde a prévia`);
+          continue;
+        }
+        vinculados++;
+        const log = await db.from("audit_log").insert({
+          action: AUDITORIA_VINCULO_AUTOMATICO,
+          user_id: ctx.userId,
+          metadata: {
+            company_id: empresa,
+            representative_id: p.representativeId,
+            representante: p.nome,
+            cycle_id: v.cycle_id,
+            ciclo: v.razao_social,
+            inicio: v.inicio,
+            fim: v.fim,
+            client_id: v.client_id,
+            cadastro: v.cadastro_razao_social,
+            codigo_erp: v.codigo_erp,
+            criterio: v.criterio,
+            so_confirmou: v.soConfirmar,
+            vinculado_em: agora,
+          },
+        });
+        if (log.error)
+          falhas.push(
+            `${p.nome} · ${v.razao_social}: vinculado, mas o registro de auditoria falhou (${log.error.message}); o histórico do ciclo guarda o antes/depois`,
+          );
+      }
+    }
+    return { vinculados, falhas };
   });

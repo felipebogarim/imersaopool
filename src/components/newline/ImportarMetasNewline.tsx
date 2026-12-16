@@ -10,7 +10,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   aplicarImportacaoMetasFn,
   previaImportacaoMetasFn,
+  vincularCiclosSegurosFn,
 } from "@/lib/metas-importacao.functions";
+import { planilhaConferenciaVinculos, resumoBloqueios } from "@/lib/metas-importacao";
 
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const mes = (d: string) => `${d.slice(5, 7)}/${d.slice(0, 4)}`;
@@ -18,23 +20,14 @@ const mes = (d: string) => `${d.slice(5, 7)}/${d.slice(0, 4)}`;
 export function ImportarMetasNewline() {
   const previaFn = useServerFn(previaImportacaoMetasFn);
   const aplicarFn = useServerFn(aplicarImportacaoMetasFn);
+  const vincularFn = useServerFn(vincularCiclosSegurosFn);
   const [previa, setPrevia] = useState<Awaited<ReturnType<typeof previaFn>> | null>(null);
   const [carregando, setCarregando] = useState(false);
-  /** Ciclos conferidos e marcados pelo gestor, um a um; nada vem marcado. */
-  const [selecionados, setSelecionados] = useState<ReadonlySet<string>>(new Set());
-  const alternar = (id: string) =>
-    setSelecionados((prev) => {
-      const n = new Set(prev);
-      if (n.has(id)) n.delete(id);
-      else n.add(id);
-      return n;
-    });
 
   async function gerar() {
     setCarregando(true);
     try {
       setPrevia(await previaFn());
-      setSelecionados(new Set());
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Falha ao gerar a prévia");
     } finally {
@@ -42,31 +35,27 @@ export function ImportarMetasNewline() {
     }
   }
 
-  async function vincular() {
+  async function vincularSeguros() {
     if (!previa) return;
-    const nv = selecionados.size;
+    const nv = previa.planos.reduce((s, p) => s + p.vinculos.vincular.length, 0);
+    const nb = previa.planos.reduce((s, p) => s + p.vinculos.pendentes.length, 0);
     if (
       !window.confirm(
-        `Vincular ao cadastro os ${nv} ciclo(s) conferido(s) e marcado(s)? Metas, períodos e ciclos não são alterados e nenhum ciclo é importado.`,
+        `Vincular automaticamente ${nv} ciclo(s) com vínculo seguro, de todos os representantes?\n\n` +
+          "Só o cadastro do ciclo é gravado; metas, vigências, origens, comentários e histórico não mudam. " +
+          `Cada vínculo fica registrado na auditoria. ${nb} ciclo(s) bloqueado(s) continuam pendentes.`,
       )
     )
       return;
     setCarregando(true);
     try {
-      const r = await aplicarFn({
-        data: {
-          assinatura: previa.assinatura,
-          somenteVinculos: true,
-          vinculosSelecionados: [...selecionados],
-        },
-      });
+      const r = await vincularFn({ data: { assinaturaVinculos: previa.assinaturaVinculos } });
       if (r.falhas.length)
         toast.warning(
           `${r.vinculados} ciclo(s) vinculado(s); ${r.falhas.length} falha(s): ${r.falhas.slice(0, 3).join(" | ")}`,
         );
       else toast.success(`${r.vinculados} ciclo(s) vinculado(s) ao cadastro`);
       setPrevia(await previaFn());
-      setSelecionados(new Set());
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Falha ao vincular");
     } finally {
@@ -74,32 +63,32 @@ export function ImportarMetasNewline() {
     }
   }
 
+  function baixarConferencia() {
+    if (!previa) return;
+    const blob = new Blob([planilhaConferenciaVinculos(previa.planos)], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `conferencia-vinculos-ciclos-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   async function importar() {
     if (!previa) return;
     const total = previa.planos.reduce((s, p) => s + p.plano.importar.length, 0);
-    const nv = selecionados.size;
-    if (
-      !window.confirm(
-        `Importar ${total} ciclo(s) de metas` +
-          (nv ? ` e vincular ${nv} ciclo(s) conferido(s) e marcado(s)?` : "?"),
-      )
-    )
-      return;
+    if (!window.confirm(`Importar ${total} ciclo(s) de metas?`)) return;
     setCarregando(true);
     try {
-      const r = await aplicarFn({
-        data: { assinatura: previa.assinatura, vinculosSelecionados: [...selecionados] },
-      });
+      const r = await aplicarFn({ data: { assinatura: previa.assinatura } });
       if (r.falhas.length)
         toast.warning(
-          `${r.ciclos} ciclo(s) importados, ${r.vinculados} vinculado(s); ${r.falhas.length} falha(s): ${r.falhas.slice(0, 3).join(" | ")}`,
+          `${r.ciclos} ciclo(s) importados; ${r.falhas.length} falha(s): ${r.falhas.slice(0, 3).join(" | ")}`,
         );
-      else
-        toast.success(
-          `${r.ciclos} ciclo(s) e ${r.itens} meta(s) importados; ${r.vinculados} ciclo(s) vinculado(s)`,
-        );
+      else toast.success(`${r.ciclos} ciclo(s) e ${r.itens} meta(s) importados`);
       setPrevia(await previaFn());
-      setSelecionados(new Set());
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Falha ao importar");
     } finally {
@@ -108,7 +97,8 @@ export function ImportarMetasNewline() {
   }
 
   const total = previa?.planos.reduce((s, p) => s + p.plano.importar.length, 0) ?? 0;
-  const totalVinculos = selecionados.size;
+  const totalVinculos = previa?.planos.reduce((s, p) => s + p.vinculos.vincular.length, 0) ?? 0;
+  const bloqueados = previa?.planos.flatMap((p) => p.vinculos.pendentes) ?? [];
   return (
     <Card>
       <CardHeader>
@@ -129,18 +119,46 @@ export function ImportarMetasNewline() {
             {carregando && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
             Gerar prévia
           </Button>
-          <Button
-            variant="outline"
-            onClick={vincular}
-            disabled={carregando || !previa || !totalVinculos}
-          >
-            Vincular {totalVinculos ? `${totalVinculos} ciclo(s) marcado(s)` : "ciclos marcados"}
-          </Button>
-          <Button onClick={importar} disabled={carregando || !previa || !(total + totalVinculos)}>
+          <Button onClick={importar} disabled={carregando || !previa || !total}>
             Importar {total ? `${total} ciclo(s)` : ""}
-            {totalVinculos ? ` · vincular ${totalVinculos}` : ""}
           </Button>
         </div>
+        {previa && (
+          <div className="rounded-lg border border-emerald-300 bg-emerald-50/40 p-3 space-y-2 dark:bg-emerald-950/20">
+            <div className="flex flex-wrap items-center gap-2">
+              <strong>Vínculo dos ciclos existentes ao cadastro</strong>
+              <Badge variant="secondary">{totalVinculos} seguro(s)</Badge>
+              <Badge variant="outline">{bloqueados.length} bloqueado(s)</Badge>
+              <div className="ml-auto flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={baixarConferencia}
+                  disabled={!bloqueados.length}
+                >
+                  Planilha de conferência manual
+                </Button>
+                <Button size="sm" onClick={vincularSeguros} disabled={carregando || !totalVinculos}>
+                  Vincular automaticamente os seguros
+                </Button>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Seguro: nome exato do ciclo, um único cadastro PoolFlux com código ERP válido no
+              Newline, sem conflito; em grupo, agrupamento confirmado e cadastro do próprio
+              consolidador. Sem vínculo, a Performance não usa as metas do ciclo.
+            </p>
+            {bloqueados.length > 0 && (
+              <ul className="text-xs">
+                {resumoBloqueios(bloqueados).map(([motivo, n]) => (
+                  <li key={motivo}>
+                    <span className="tabular-nums">{n}</span> · {motivo}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {previa?.planos.map((p) => (
           <div key={p.representativeId} className="rounded-lg border p-3 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -176,36 +194,15 @@ export function ImportarMetasNewline() {
             {(p.vinculos.vincular.length > 0 || p.vinculos.pendentes.length > 0) && (
               <details>
                 <summary className="cursor-pointer text-xs text-emerald-700">
-                  Ciclos existentes sem cadastro vinculado: {p.vinculos.vincular.length} a vincular
-                  {p.vinculos.pendentes.length
-                    ? ` · ${p.vinculos.pendentes.length} sem identificação segura`
-                    : ""}{" "}
-                  (sem vínculo, a Performance não usa as metas do ciclo)
+                  Ciclos sem cadastro vinculado: {p.vinculos.vincular.length} seguro(s) ·{" "}
+                  {p.vinculos.pendentes.length} bloqueado(s)
                 </summary>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  O ciclo guarda só a razão social: a ligação com o cadastro é pelo nome idêntico.
-                  Confira cada ciclo (cliente, cadastro, código ERP e prova) e marque apenas os que
-                  aprovar; os não marcados continuam pendentes.
-                </p>
                 <ul className="mt-1 space-y-1 text-xs">
                   {p.vinculos.vincular.map((v) => (
                     <li key={v.cycle_id}>
-                      <label className="flex cursor-pointer items-start gap-2">
-                        <input
-                          type="checkbox"
-                          className="mt-0.5"
-                          checked={selecionados.has(v.cycle_id)}
-                          onChange={() => alternar(v.cycle_id)}
-                          disabled={carregando}
-                        />
-                        <span>
-                          <strong>{v.razao_social}</strong> ({mes(v.inicio)} a {mes(v.fim)}) →{" "}
-                          {v.cadastro_razao_social ?? "cadastro sem razão social"} · ERP{" "}
-                          {v.codigo_erp ?? "—"}
-                          {v.soConfirmar ? " · confirmar o cadastro já indicado" : ""}
-                          <span className="block text-muted-foreground">Prova: {v.prova}</span>
-                        </span>
-                      </label>
+                      <strong>{v.razao_social}</strong> ({mes(v.inicio)} a {mes(v.fim)}) →{" "}
+                      {v.cadastro_razao_social ?? "cadastro sem razão social"} · ERP {v.codigo_erp}
+                      <span className="block text-muted-foreground">Critério: {v.criterio}</span>
                     </li>
                   ))}
                   {p.vinculos.pendentes.map((x, i) => (

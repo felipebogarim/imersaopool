@@ -133,46 +133,64 @@ export interface VinculoDeCiclo {
   client_id: string;
   /** O ciclo já apontava para este cadastro; só falta confirmar o vínculo. */
   soConfirmar: boolean;
-  /** Cadastro PoolFlux proposto, para a conferência ciclo a ciclo. */
   cadastro_razao_social: string | null;
+  codigo_erp: string;
+  /** Critério que torna o vínculo seguro (registrado na auditoria de cada vínculo aplicado). */
+  criterio: string;
+}
+
+/** Ciclo sem vínculo comprovado: fica pendente e vai para a conferência manual. */
+export interface BloqueioVinculo extends PendenciaImportacao {
+  cycle_id: string;
+  ciclo: string;
+  inicio: string;
+  fim: string;
+  /** Cadastro que seria proposto, quando houver (para a conferência manual). */
+  client_id_proposto: string | null;
+  cadastro_proposto: string | null;
   codigo_erp: string | null;
-  /**
-   * Prova do vínculo. O ciclo só guarda a razão social: a ligação ciclo → cadastro é sempre pelo
-   * nome idêntico; a prova diz o que confirma o lado do cadastro (grupo/código confirmado ou só o
-   * nome). Por isso o vínculo é aplicado apenas ciclo a ciclo, com a seleção do gestor.
-   */
-  prova: string;
 }
 
 export interface PlanoVinculos {
+  /** Vínculos seguros: aplicáveis em lote. */
   vincular: VinculoDeCiclo[];
-  pendentes: PendenciaImportacao[];
+  /** Bloqueados, com o motivo: permanecem pendentes. */
+  pendentes: BloqueioVinculo[];
 }
 
-/**
- * Vínculo dos ciclos existentes do módulo Metas ao cadastro PoolFlux, para a Performance usar suas
- * metas (a precedência oficial só aceita ciclo com cadastro confirmado). A linha de cada ciclo é a
- * da carteira (mesmo nome usado pela Performance): o ciclo guarda só a razão social, então a
- * ligação ciclo → linha é pelo nome idêntico, e o cadastro vem dos códigos ERP da linha. É uma
- * proposta para conferência: nada é vinculado sem a seleção explícita de cada ciclo.
- * Ciclo já vinculado a outro cadastro não é alterado.
- */
-/** Rótulo da prova do vínculo proposto (o que além do nome idêntico sustenta o cadastro). */
-export function provaDoVinculo(
+/** Critério do vínculo seguro, a partir do vínculo (confiável) da linha. */
+export function criterioDoVinculo(
   vinculo: Pick<LinhaNewline["vinculo"], "status" | "motivo">,
+  codigoErp: string,
   cicloJaApontava: boolean,
 ): string {
   const base =
     vinculo.status === "grupo_confirmado"
-      ? `nome idêntico ao consolidador; grupo confirmado (${vinculo.motivo})`
+      ? `nome exato do consolidador ${codigoErp}; agrupamento confirmado`
       : vinculo.motivo === "vínculo de cliente confirmado no PoolFlux"
-        ? "nome idêntico ao cadastro; código confirmado no PoolFlux"
+        ? `nome exato do cadastro; código ${codigoErp} confirmado no PoolFlux`
         : /individual/.test(vinculo.motivo)
-          ? "nome idêntico ao consolidador; cadastro individual confirmado"
-          : "somente nome idêntico ao cadastro (código ERP único)";
+          ? `nome exato do consolidador ${codigoErp}; cadastro individual confirmado`
+          : `nome exato de um único cadastro PoolFlux; código ERP ${codigoErp}`;
   return cicloJaApontava ? `${base}; o ciclo já apontava para este cadastro` : base;
 }
 
+const MOTIVO_STATUS: Record<string, string> = {
+  grupo_pendente: "grupo pendente de confirmação",
+  ambigua: "nome ou cadastro ambíguo",
+  provavel: "só o nome coincide com um cliente Newline, sem cadastro PoolFlux",
+  nao_encontrada: "nenhum cadastro com o nome exato do ciclo",
+  conflito: "código disputado por outra linha ou reservado por agrupamento",
+};
+
+/**
+ * Vínculo dos ciclos existentes do módulo Metas ao cadastro PoolFlux, para a Performance usar suas
+ * metas. O ciclo guarda só a razão social: a ligação ciclo → linha é pelo nome exato (normalizado),
+ * e o cadastro vem dos códigos ERP da linha. Seguro só quando: linha com vínculo confiável (cadastro
+ * único, grupo confirmado ou decisão confirmada), um único cadastro com código ERP válido no Newline,
+ * em grupo o cadastro do próprio consolidador, ciclo sem outro cadastro e cadastro não disputado por
+ * outro nome de ciclo. O resto fica pendente com o motivo. Ciclo já confirmado não entra.
+ */
 export function planejarVinculosDeCiclos(args: {
   ciclos: readonly CicloSemVinculo[];
   /** Nome da linha da carteira de cada ciclo (o mesmo de baseDaCarteira). */
@@ -183,47 +201,144 @@ export function planejarVinculosDeCiclos(args: {
   consolidadorDe: ReadonlyMap<number, number>;
 }): PlanoVinculos {
   const porCodigo = cadastrosPorCodigo(args.clientesPF);
+  const pfPorId = new Map(args.clientesPF.map((c) => [c.id, c]));
   const vincular: VinculoDeCiclo[] = [];
-  const pendentes: PendenciaImportacao[] = [];
+  const pendentes: BloqueioVinculo[] = [];
+  const bloquear = (
+    c: CicloSemVinculo,
+    nome: string,
+    motivo: string,
+    proposto: CadastroPF | null = null,
+  ) =>
+    pendentes.push({
+      cycle_id: c.id,
+      ciclo: nome,
+      razao_social: `${nome} (${c.inicio.slice(0, 7)})`,
+      inicio: c.inicio,
+      fim: c.fim,
+      motivo: `ciclo sem vínculo: ${motivo}`,
+      client_id_proposto: proposto?.id ?? null,
+      cadastro_proposto: proposto?.razao_social ?? null,
+      codigo_erp: proposto?.codigo_erp == null ? null : String(proposto.codigo_erp),
+    });
+
+  // Nomes (normalizados) de ciclo já ligados a cada cadastro: confirmados e propostos.
+  const nomesDoCadastro = new Map<string, Set<string>>();
+  const ligar = (clientId: string, nome: string) =>
+    nomesDoCadastro.set(clientId, (nomesDoCadastro.get(clientId) ?? new Set()).add(nome));
+  for (const c of args.ciclos)
+    if (c.client_id && c.vinculo_confirmado_em)
+      ligar(c.client_id, args.normalizar(args.nomeDoCiclo(c)));
+
+  const propostos: { c: CicloSemVinculo; nome: string; v: VinculoDeCiclo }[] = [];
   for (const c of [...args.ciclos].sort((a, b) =>
     (a.cliente_key + a.inicio).localeCompare(b.cliente_key + b.inicio),
   )) {
     if (c.client_id && c.vinculo_confirmado_em) continue;
     const nome = args.nomeDoCiclo(c);
-    const rot = `${nome} (${c.inicio.slice(0, 7)})`;
     const linha = args.linhaPorNome.get(args.normalizar(nome));
-    if (!linha || !VINCULO_CONFIAVEL.has(linha.vinculo.status)) {
-      pendentes.push({
-        razao_social: rot,
-        motivo: `ciclo sem vínculo: ${linha ? `vínculo da linha não confiável (${linha.vinculo.motivo})` : "linha não encontrada"}`,
-      });
+    if (!linha) {
+      bloquear(c, nome, "linha não encontrada");
+      continue;
+    }
+    if (!VINCULO_CONFIAVEL.has(linha.vinculo.status)) {
+      bloquear(
+        c,
+        nome,
+        `vínculo da linha não confiável: ${MOTIVO_STATUS[linha.vinculo.status] ?? linha.vinculo.status} (${linha.vinculo.motivo})`,
+      );
       continue;
     }
     const escolha = cadastroDaLinha(linha, porCodigo, args.consolidadorDe);
     if ("motivo" in escolha) {
-      pendentes.push({ razao_social: rot, motivo: `ciclo sem vínculo: ${escolha.motivo}` });
+      bloquear(c, nome, escolha.motivo);
       continue;
     }
-    if (c.client_id && c.client_id !== escolha.cliente.id) {
-      pendentes.push({
-        razao_social: rot,
-        motivo: "ciclo aponta para outro cadastro PoolFlux: revisar no módulo Metas",
-      });
+    const cliente = escolha.cliente;
+    const cod = codigo(cliente.codigo_erp);
+    if (!cod || !args.consolidadorDe.has(cod)) {
+      bloquear(c, nome, "código ERP do cadastro inválido ou ausente no Newline", cliente);
       continue;
     }
-    vincular.push({
+    if (linha.vinculo.status === "grupo_confirmado" && args.consolidadorDe.get(cod) !== cod) {
+      bloquear(c, nome, "grupo sem cadastro PoolFlux do próprio consolidador", cliente);
+      continue;
+    }
+    if (c.client_id && c.client_id !== cliente.id) {
+      bloquear(
+        c,
+        nome,
+        `ciclo aponta para outro cadastro PoolFlux (${pfPorId.get(c.client_id)?.razao_social ?? c.client_id})`,
+        cliente,
+      );
+      continue;
+    }
+    const v: VinculoDeCiclo = {
       cycle_id: c.id,
       razao_social: nome,
       inicio: c.inicio,
       fim: c.fim,
-      client_id: escolha.cliente.id,
-      soConfirmar: c.client_id === escolha.cliente.id,
-      cadastro_razao_social: escolha.cliente.razao_social ?? null,
-      codigo_erp: escolha.cliente.codigo_erp == null ? null : String(escolha.cliente.codigo_erp),
-      prova: provaDoVinculo(linha.vinculo, c.client_id === escolha.cliente.id),
-    });
+      client_id: cliente.id,
+      soConfirmar: c.client_id === cliente.id,
+      cadastro_razao_social: cliente.razao_social ?? null,
+      codigo_erp: String(cod),
+      criterio: criterioDoVinculo(linha.vinculo, String(cod), c.client_id === cliente.id),
+    };
+    propostos.push({ c, nome, v });
+    ligar(cliente.id, args.normalizar(nome));
+  }
+  for (const { c, nome, v } of propostos) {
+    const nomes = nomesDoCadastro.get(v.client_id)!;
+    if (nomes.size > 1)
+      bloquear(
+        c,
+        nome,
+        `cadastro disputado por ${nomes.size} nomes de ciclo diferentes`,
+        pfPorId.get(v.client_id) ?? null,
+      );
+    else vincular.push(v);
   }
   return { vincular, pendentes };
+}
+
+/**
+ * Entre representantes: o mesmo cadastro proposto para ciclos com nomes diferentes (ou já ligado a
+ * outro nome) deixa de ser seguro em todos eles.
+ */
+export function bloquearCadastrosDisputados<T extends { vinculos: PlanoVinculos }>(
+  planos: readonly T[],
+  normalizar: (s: string) => string,
+  confirmados: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
+): T[] {
+  const nomes = new Map<string, Set<string>>();
+  for (const [id, ns] of confirmados) nomes.set(id, new Set(ns));
+  for (const p of planos)
+    for (const v of p.vinculos.vincular)
+      nomes.set(v.client_id, (nomes.get(v.client_id) ?? new Set()).add(normalizar(v.razao_social)));
+  return planos.map((p) => {
+    const disputados = p.vinculos.vincular.filter((v) => (nomes.get(v.client_id)?.size ?? 0) > 1);
+    if (!disputados.length) return p;
+    return {
+      ...p,
+      vinculos: {
+        vincular: p.vinculos.vincular.filter((v) => !disputados.includes(v)),
+        pendentes: [
+          ...p.vinculos.pendentes,
+          ...disputados.map((v) => ({
+            cycle_id: v.cycle_id,
+            ciclo: v.razao_social,
+            razao_social: `${v.razao_social} (${v.inicio.slice(0, 7)})`,
+            inicio: v.inicio,
+            fim: v.fim,
+            motivo: `ciclo sem vínculo: cadastro disputado por ${nomes.get(v.client_id)!.size} nomes de ciclo (entre representantes)`,
+            client_id_proposto: v.client_id,
+            cadastro_proposto: v.cadastro_razao_social,
+            codigo_erp: v.codigo_erp,
+          })),
+        ],
+      },
+    };
+  });
 }
 
 export function planejarImportacao(args: {
@@ -379,4 +494,75 @@ export function planejarImportacao(args: {
     return false;
   });
   return { periodo, importar: finais, pendentes, divergencias, semMeta };
+}
+
+/** Motivo resumido (sem o detalhe entre parênteses) para a contagem dos bloqueados. */
+export function motivoResumido(motivo: string): string {
+  return motivo
+    .replace(/^ciclo sem vínculo: /, "")
+    .replace(/\s*\(.*\)\s*$/, "")
+    .replace(/ por \d+ nomes/, " por mais de um nome");
+}
+
+/** Contagem dos bloqueados por motivo, do mais frequente ao menos frequente. */
+export function resumoBloqueios(
+  pendentes: readonly Pick<BloqueioVinculo, "motivo">[],
+): [string, number][] {
+  const m = new Map<string, number>();
+  for (const p of pendentes) {
+    const k = motivoResumido(p.motivo);
+    m.set(k, (m.get(k) ?? 0) + 1);
+  }
+  return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "pt-BR"));
+}
+
+const celulaCsv = (v: string | null | undefined) => {
+  const t = String(v ?? "");
+  return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+
+/**
+ * Planilha de conferência manual (CSV com ";" e BOM, abre no Excel): ciclos bloqueados com o motivo
+ * e, quando houver, o cadastro que seria proposto. Nada é gravado.
+ */
+export function planilhaConferenciaVinculos(
+  planos: readonly { nome: string; codRepresentante: number; vinculos: PlanoVinculos }[],
+): string {
+  const cab = [
+    "representante",
+    "cod_representante",
+    "cycle_id",
+    "cliente_do_ciclo",
+    "inicio",
+    "fim",
+    "motivo_resumido",
+    "motivo",
+    "client_id_proposto",
+    "cadastro_proposto",
+    "codigo_erp",
+    "decisao",
+    "observacao",
+  ];
+  const linhas = planos.flatMap((p) =>
+    p.vinculos.pendentes.map((b) =>
+      [
+        p.nome,
+        String(p.codRepresentante),
+        b.cycle_id,
+        b.ciclo,
+        b.inicio,
+        b.fim,
+        motivoResumido(b.motivo),
+        b.motivo,
+        b.client_id_proposto,
+        b.cadastro_proposto,
+        b.codigo_erp,
+        "",
+        "",
+      ]
+        .map(celulaCsv)
+        .join(";"),
+    ),
+  );
+  return "\uFEFF" + [cab.join(";"), ...linhas].join("\r\n") + "\r\n";
 }
