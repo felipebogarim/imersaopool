@@ -36,7 +36,15 @@ import {
 } from "@/lib/categoria-oficial";
 
 export type ApuracaoCategoria = {
-  janela: { tipo: TipoRevisao; vigenteDesde: string; inicio: string; fim: string; meses: number };
+  janela: {
+    tipo: TipoRevisao;
+    vigenteDesde: string;
+    inicio: string;
+    fim: string;
+    meses: number;
+    /** Janeiro: sem mês fechado no ano, a janela é o ano anterior fechado. */
+    anoAnteriorFechado?: boolean;
+  };
   apuracao: ApuracaoReal;
 };
 
@@ -72,7 +80,9 @@ function CategoriaOficial({
   const mesesRevisao = 12;
   const real = apuracao?.apuracao.valor ?? null;
   const dist = distanciaAoPiso(cad, real, mesesRevisao, PISOS_CATEGORIA);
-  const janela = prox ? `${mesBR(prox.inicio)} a ${mesBR(prox.fim)}` : null;
+  const janela = prox
+    ? `${mesBR(prox.inicio)} a ${mesBR(prox.fim)}${prox.anoAnteriorFechado ? ", ano anterior" : ""}`
+    : null;
   return (
     <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
       <Campo

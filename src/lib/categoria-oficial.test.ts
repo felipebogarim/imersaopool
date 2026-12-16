@@ -7,6 +7,7 @@ import {
   reversaoPermitida,
   distanciaAoPiso,
   janelaApuradaAte,
+  janelaEstadoCategoria,
   janelaRevisao,
   proximaRevisao,
   combinarFechamentoAnual,
@@ -185,6 +186,27 @@ describe("apuração real para a faixa de categoria", () => {
       vigenteDesde: "2026-07-01",
     });
     expect(janelaApuradaAte("2027-01-05")).toBeNull();
+  });
+
+  it("estado da categoria: em janeiro usa o ano anterior fechado; depois, o ano corrente", () => {
+    expect(janelaEstadoCategoria("2027-01-05")).toEqual({
+      tipo: "anual",
+      vigenteDesde: "2028-01-01",
+      inicio: "2026-01-01",
+      fim: "2026-12-01",
+      meses: 12,
+      anoAnteriorFechado: true,
+    });
+    expect(janelaEstadoCategoria("2027-02-01")).toMatchObject({
+      inicio: "2027-01-01",
+      fim: "2027-01-01",
+      meses: 1,
+      anoAnteriorFechado: false,
+    });
+    expect(janelaEstadoCategoria("2026-12-13")).toMatchObject({
+      fim: "2026-11-01",
+      anoAnteriorFechado: false,
+    });
   });
 
   it("linha Newline: faturamento real total; sigilo e pendência não mostram R$", () => {

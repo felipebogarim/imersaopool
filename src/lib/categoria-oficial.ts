@@ -268,6 +268,33 @@ export function janelaApuradaAte(
 }
 
 /**
+ * Janela do estado atual da categoria: as competências fechadas do ano ({@link janelaApuradaAte}).
+ * Em janeiro, sem mês fechado no ano, usa o ano anterior fechado (jan–dez) até haver um mês apurado;
+ * vigenteDesde continua sendo a próxima revisão anual (1º/jan do ano seguinte).
+ */
+export function janelaEstadoCategoria(hojeISO: string): {
+  tipo: TipoRevisao;
+  vigenteDesde: string;
+  inicio: string;
+  fim: string;
+  meses: number;
+  anoAnteriorFechado: boolean;
+} {
+  const j = janelaApuradaAte(hojeISO);
+  if (j) return { ...j, anoAnteriorFechado: false };
+  const anterior = Number(hojeISO.slice(0, 4)) - 1;
+  const r = janelaRevisao("anual", anterior);
+  return {
+    tipo: "anual",
+    vigenteDesde: janelaRevisao("anual", anterior + 1).vigenteDesde,
+    inicio: r.inicio,
+    fim: r.fim,
+    meses: r.meses,
+    anoAnteriorFechado: true,
+  };
+}
+
+/**
  * Apuração real de uma linha da Performance Newline: todo o faturamento oficial conciliado da linha
  * (famílias + valor sem família), nunca média ou projeção. Resultado sigiloso (usuário sem acesso
  * a valores) não tem R$: fica indisponível, com o motivo.

@@ -299,7 +299,9 @@ export function MetasPainel({
     ? janelaCat
       ? `Faturamento real ${MES[Number(janelaCat.inicio.slice(5, 7)) - 1]} a ${
           MES[Number(janelaCat.fim.slice(5, 7)) - 1]
-        }/${janelaCat.fim.slice(0, 4)}`
+        }/${janelaCat.fim.slice(0, 4)}${
+          janelaCat.anoAnteriorFechado ? " (ano anterior fechado)" : ""
+        }`
       : "Sem competência fechada no ano"
     : cliente.periodoLabel;
   const summary = useMemo(() => summarizeDrafts(drafts), [drafts]);

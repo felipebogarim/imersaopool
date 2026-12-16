@@ -23,7 +23,7 @@ import type { LinhaPeriodo, Periodo } from "@/lib/performance-newline-periodo";
 import type { MetasBiBackendRow } from "@/lib/performance-metas-bi";
 import {
   apuracaoDaLinhaNewline,
-  janelaApuradaAte,
+  janelaEstadoCategoria,
   type ApuracaoReal,
 } from "@/lib/categoria-oficial";
 
@@ -179,21 +179,21 @@ export function aplicarNewlineNoBiMetas(
 
 /**
  * Faturamento real do cliente na janela da próxima revisão oficial de categoria (competências
- * fechadas), independente do período de análise escolhido. Só representantes Newline; Excel: null
+ * fechadas; em janeiro, o ano anterior fechado), independente do período de análise escolhido. Só representantes Newline; Excel: null
  * (a planilha não traz faturamento real mês a mês para certificar a classificação).
  */
 export function useApuracaoCategoria(repId: string | null, razaoSocial: string | null) {
-  const janela = janelaApuradaAte(new Date().toISOString().slice(0, 10));
+  const janela = janelaEstadoCategoria(new Date().toISOString().slice(0, 10));
   return useQuery({
     queryKey: ["performance-metas", "apuracao-categoria", repId, razaoSocial, janela?.fim ?? null],
     enabled: !!repId && !!razaoSocial,
     queryFn: async (): Promise<{
-      janela: NonNullable<typeof janela>;
+      janela: typeof janela;
       apuracao: ApuracaoReal;
       /** Média mensal por portfólio na mesma janela (detalhe do estado atual da categoria). */
       portfolios: MediaCliente | null;
     } | null> => {
-      if (!repId || !razaoSocial || !janela) return null;
+      if (!repId || !razaoSocial) return null;
       const f = await fonteVerificada(repId);
       if (!f || f.fonte !== "newline") return null;
       const d = await carregarPeriodoNewline(repId, {
