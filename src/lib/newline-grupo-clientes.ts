@@ -5,7 +5,11 @@ export type CadastroNewline = {
   consolidador: number | string | null;
   consolidador_nome: string | null;
 };
-export type DecisaoGrupo = { cod_cliente: number | string; agrupamento: string | null };
+export type DecisaoGrupo = {
+  cod_cliente: number | string;
+  agrupamento: string | null;
+  observacao?: string | null;
+};
 export type ClientePool = {
   codigo_erp: string | null;
   cod_representante: string | null;
@@ -25,6 +29,7 @@ export type LinhaGrupoCliente = {
   representantes: string[];
   situacao: "grupo_confirmado" | "individual_confirmado" | "pendente";
   membros: number;
+  observacao: string | null;
 };
 const chave = (x: unknown) => String(x ?? "").trim();
 
@@ -54,6 +59,7 @@ export function montarGruposClientes(
     );
   for (const g of grupos) for (const c of g.membros ?? []) acrescentar(c.codigo, c.representante);
   const porConsolidador = new Map(decisoes.map((d) => [chave(d.cod_cliente), d.agrupamento]));
+  const observacoes = new Map(decisoes.map((d) => [chave(d.cod_cliente), d.observacao ?? null]));
   const totais = new Map<string, number>();
   for (const c of cadastros) {
     const k = chave(c.consolidador) || chave(c.codigo);
@@ -75,6 +81,7 @@ export function montarGruposClientes(
         ),
         situacao: ag === "grupo_confirmado" || ag === "individual_confirmado" ? ag : "pendente",
         membros: totais.get(consolidador) ?? 1,
+        observacao: observacoes.get(codigo) ?? null,
       };
     })
     .sort(

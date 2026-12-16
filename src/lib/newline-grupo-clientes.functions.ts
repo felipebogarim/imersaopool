@@ -3,6 +3,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
   montarGruposClientes,
   type ClientePool,
+  type DecisaoGrupo,
   type RepresentanteCadastro,
   type RepresentanteCodigo,
 } from "./newline-grupo-clientes";
@@ -35,7 +36,11 @@ export const listarGruposClientes = createServerFn({ method: "POST" })
     }
     const [clientesNl, decisoes, clientes, reps, codigos, grupos] = await Promise.all([
       db.rpc("newline_svc_clientes", { _company: empresa }),
-      db.rpc("newline_svc_decisoes", { _company: empresa }),
+      todas<DecisaoGrupo>(
+        "newline_client_links",
+        "cod_cliente,agrupamento,observacao",
+        "cod_cliente",
+      ),
       todas<ClientePool>("clients", "id,codigo_erp,cod_representante,representative_id"),
       todas<RepresentanteCadastro>("representatives", "id,nome"),
       todas<RepresentanteCodigo>(
@@ -48,12 +53,12 @@ export const listarGruposClientes = createServerFn({ method: "POST" })
         _somente_pendentes: false,
       }),
     ]);
-    if (clientesNl.error || decisoes.error)
+    if (clientesNl.error)
       throw new Error("Falha ao consultar os cadastros ou as decisões de agrupamento.");
     return {
       linhas: montarGruposClientes(
         clientesNl.data ?? [],
-        decisoes.data ?? [],
+        decisoes,
         clientes,
         codigos,
         reps,
