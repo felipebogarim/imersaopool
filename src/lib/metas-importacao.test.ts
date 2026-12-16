@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   bloquearCadastrosDisputados,
+  conteudoAssinaturaVinculos,
+  itensDoLote,
+  sha256,
   planejarImportacao,
   planejarVinculosDeCiclos,
   planilhaConferenciaVinculos,
@@ -341,6 +344,60 @@ describe("importação das metas das planilhas para o módulo Metas", () => {
       expect(ls).toHaveLength(4);
       expect(ls[0]).toMatch(/^representante;cod_representante;cycle_id;cliente_do_ciclo/);
       expect(ls.some((l) => l.includes('"NAO; EXISTE"'))).toBe(true);
+    });
+  });
+  describe("concorrência do lote de vínculos", () => {
+    const vinculos = {
+      vincular: [
+        {
+          cycle_id: "c1",
+          razao_social: "B",
+          inicio: "2026-07-01",
+          fim: "2026-12-01",
+          client_id: "c200",
+          soConfirmar: false,
+          cadastro_razao_social: "B",
+          codigo_erp: "200",
+          criterio: "nome exato de um único cadastro PoolFlux; código ERP 200",
+        },
+      ],
+      pendentes: [],
+    };
+    const planos = [{ representativeId: "r1", nome: "Rep", vinculos }];
+    const dec = [
+      {
+        cod_cliente: 200,
+        status: "confirmada",
+        agrupamento: "individual_confirmado",
+        client_id: null,
+      },
+      { cod_cliente: 100, status: "confirmada", agrupamento: "grupo_confirmado", client_id: null },
+    ];
+
+    it("assinatura muda com qualquer decisão de agrupamento (alterada, nova ou removida), não com a ordem", async () => {
+      const a = await sha256(conteudoAssinaturaVinculos(planos, dec));
+      expect(a).toMatch(/^[0-9a-f]{64}$/);
+      expect(await sha256(conteudoAssinaturaVinculos(planos, [...dec].reverse()))).toBe(a);
+      const alterada = [{ ...dec[0] }, { ...dec[1], agrupamento: "pendente" }];
+      expect(await sha256(conteudoAssinaturaVinculos(planos, alterada))).not.toBe(a);
+      const nova = [...dec, { cod_cliente: 300, status: "ambigua", agrupamento: null }];
+      expect(await sha256(conteudoAssinaturaVinculos(planos, nova))).not.toBe(a);
+      expect(await sha256(conteudoAssinaturaVinculos(planos, dec.slice(1)))).not.toBe(a);
+      const cadastro = [{ ...dec[0], client_id: "c200" }, dec[1]];
+      expect(await sha256(conteudoAssinaturaVinculos(planos, cadastro))).not.toBe(a);
+    });
+
+    it("itens do lote levam ciclo, cadastro, ERP e critério para a auditoria", () => {
+      expect(itensDoLote(planos)).toEqual([
+        expect.objectContaining({
+          cycle_id: "c1",
+          client_id: "c200",
+          codigo_erp: "200",
+          criterio: expect.stringContaining("nome exato"),
+          representante: "Rep",
+          so_confirmou: false,
+        }),
+      ]);
     });
   });
 });

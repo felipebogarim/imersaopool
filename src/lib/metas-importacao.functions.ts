@@ -5,13 +5,18 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import type { CicloSemVinculo, PlanoImportacao, PlanoVinculos } from "./metas-importacao";
+import type {
+  CicloSemVinculo,
+  DecisaoLida,
+  PlanoImportacao,
+  PlanoVinculos,
+} from "./metas-importacao";
 
 type Ctx = {
   supabase: {
     rpc: (
       fn: string,
-      a: Record<string, unknown>,
+      a?: Record<string, unknown>,
     ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
   };
   userId: string;
@@ -52,13 +57,14 @@ type CicloLido = {
     | null;
 };
 
+/**
+ * Administrador interno com a empresa Newline ativa, verificado com o cliente do próprio usuário.
+ * Chamado antes de qualquer acesso com a conta de serviço (supabaseAdmin).
+ */
 async function assertAdmin(context: Ctx) {
-  const { data, error } = await context.supabase.rpc("has_role", {
-    _user_id: context.userId,
-    _role: "admin",
-  });
-  if (error) throw new Error(error.message);
-  if (!data) throw new Error("Acesso negado: apenas administradores");
+  const { NEWLINE_COMPANY_ID } = await import("./newline-gateway");
+  const { exigirAdminNewline } = await import("./newline-admin-acesso");
+  return exigirAdminNewline(context, NEWLINE_COMPANY_ID);
 }
 
 async function rpcAdmin(db: Db, fn: string, args: Record<string, unknown>) {
@@ -68,6 +74,12 @@ async function rpcAdmin(db: Db, fn: string, args: Record<string, unknown>) {
 }
 
 async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
+  return (await planejarTudoComDecisoes(db)).planos;
+}
+
+async function planejarTudoComDecisoes(
+  db: Db,
+): Promise<{ planos: PlanoRepresentante[]; decisoes: DecisaoLida[] }> {
   const { NEWLINE_COMPANY_ID: empresa } = await import("./newline-gateway");
   const { planejarImportacao, planejarVinculosDeCiclos, bloquearCadastrosDisputados } =
     await import("./metas-importacao");
@@ -225,9 +237,10 @@ async function planejarTudo(db: Db): Promise<PlanoRepresentante[]> {
       itensSemAceite,
     });
   }
-  return bloquearCadastrosDisputados(out, normTexto, confirmados).sort((a, b) =>
+  const planos = bloquearCadastrosDisputados(out, normTexto, confirmados).sort((a, b) =>
     a.nome.localeCompare(b.nome, "pt-BR"),
   );
+  return { planos, decisoes };
 }
 
 function assinatura(planos: PlanoRepresentante[]): string {
@@ -244,11 +257,11 @@ export const previaImportacaoMetasFn = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     await assertAdmin(context as unknown as Ctx);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const planos = await planejarTudo(supabaseAdmin as Db);
+    const { planos, decisoes } = await planejarTudoComDecisoes(supabaseAdmin as Db);
     return {
       planos,
       assinatura: assinatura(planos),
-      assinaturaVinculos: assinaturaVinculos(planos),
+      assinaturaVinculos: await assinaturaVinculos(planos, decisoes),
     };
   });
 
@@ -323,91 +336,55 @@ export const aplicarImportacaoMetasFn = createServerFn({ method: "POST" })
     return { ciclos, itens, falhas };
   });
 
-/** Assinatura só dos vínculos seguros: a importação pendente não impede vincular. */
-function assinaturaVinculos(planos: PlanoRepresentante[]): string {
-  return JSON.stringify(
-    planos.map((p) => [
-      p.representativeId,
-      p.vinculos.vincular.map((v) => [v.cycle_id, v.client_id, v.codigo_erp, v.criterio]),
-    ]),
-  );
+/** Assinatura dos vínculos seguros e das decisões de agrupamento usadas (a importação não entra). */
+async function assinaturaVinculos(
+  planos: PlanoRepresentante[],
+  decisoes: DecisaoLida[],
+): Promise<string> {
+  const { conteudoAssinaturaVinculos, sha256 } = await import("./metas-importacao");
+  return sha256(conteudoAssinaturaVinculos(planos, decisoes));
 }
 
 export const AUDITORIA_VINCULO_AUTOMATICO = "metas_vinculo_ciclo_automatico";
+export const RPC_VINCULO_LOTE = "metas_vincular_ciclos_lote";
 
 /**
  * "Vincular automaticamente os seguros": aplica, numa confirmação única, todos os vínculos seguros
- * da prévia (recalculada aqui e comparada pela assinatura). Grava só o cadastro do ciclo e quem/quando
- * confirmou; metas, vigências, origens, comentários e o histórico existente não mudam (o gatilho do
- * ciclo acrescenta o antes/depois). Cada vínculo aplicado é registrado em audit_log com ciclo,
- * cadastro, código ERP, critério e data. Bloqueados permanecem pendentes.
+ * da prévia. Ordem: (1) administrador da empresa Newline, antes de qualquer acesso com a conta de
+ * serviço; (2) prévia recalculada e assinatura conferida (vínculos + todas as decisões de
+ * agrupamento); (3) uma única transação no banco (metas_vincular_ciclos_lote) que congela as
+ * decisões, confere que são as da prévia, vincula os ciclos e registra a auditoria — qualquer
+ * divergência desfaz o lote inteiro. Sem essa função instalada, nada é gravado.
  */
 export const vincularCiclosSegurosFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(z.object({ assinaturaVinculos: z.string().min(2) }))
+  .inputValidator(z.object({ assinaturaVinculos: z.string().regex(/^[0-9a-f]{64}$/) }))
   .handler(async ({ data, context }) => {
     const ctx = context as unknown as Ctx;
-    await assertAdmin(ctx);
+    const empresa = await assertAdmin(ctx);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { NEWLINE_COMPANY_ID: empresa } = await import("./newline-gateway");
     const db = supabaseAdmin as Db;
-    const planos = await planejarTudo(db);
-    if (assinaturaVinculos(planos) !== data.assinaturaVinculos)
+    const { planos, decisoes } = await planejarTudoComDecisoes(db);
+    if ((await assinaturaVinculos(planos, decisoes)) !== data.assinaturaVinculos)
       throw new Error(
-        "Os vínculos mudaram desde a prévia: gere uma nova prévia antes de vincular.",
+        "Os vínculos ou as decisões de agrupamento mudaram desde a prévia: nada foi gravado. Gere uma nova prévia.",
       );
-    let vinculados = 0;
-    const falhas: string[] = [];
-    for (const p of planos) {
-      for (const v of p.vinculos.vincular) {
-        const agora = new Date().toISOString();
-        // A condição impede alterar ciclo que, desde a prévia, foi vinculado ou confirmado.
-        const up = await db
-          .from("performance_goal_cycles")
-          .update({
-            client_id: v.client_id,
-            vinculo_confirmado_por: ctx.userId,
-            vinculo_confirmado_em: agora,
-            updated_by: ctx.userId,
-          })
-          .eq("id", v.cycle_id)
-          .eq("company_id", empresa)
-          .is("vinculo_confirmado_em", null)
-          .or(`client_id.is.null,client_id.eq.${v.client_id}`)
-          .select("id");
-        if (up.error) {
-          falhas.push(`${p.nome} · ${v.razao_social}: ${up.error.message}`);
-          continue;
-        }
-        if (!up.data?.length) {
-          falhas.push(`${p.nome} · ${v.razao_social}: ciclo alterado desde a prévia`);
-          continue;
-        }
-        vinculados++;
-        const log = await db.from("audit_log").insert({
-          action: AUDITORIA_VINCULO_AUTOMATICO,
-          user_id: ctx.userId,
-          metadata: {
-            company_id: empresa,
-            representative_id: p.representativeId,
-            representante: p.nome,
-            cycle_id: v.cycle_id,
-            ciclo: v.razao_social,
-            inicio: v.inicio,
-            fim: v.fim,
-            client_id: v.client_id,
-            cadastro: v.cadastro_razao_social,
-            codigo_erp: v.codigo_erp,
-            criterio: v.criterio,
-            so_confirmou: v.soConfirmar,
-            vinculado_em: agora,
-          },
-        });
-        if (log.error)
-          falhas.push(
-            `${p.nome} · ${v.razao_social}: vinculado, mas o registro de auditoria falhou (${log.error.message}); o histórico do ciclo guarda o antes/depois`,
-          );
-      }
+    const { itensDoLote, decisoesCanonicas } = await import("./metas-importacao");
+    const itens = itensDoLote(planos);
+    if (!itens.length) return { vinculados: 0, falhas: [] as string[] };
+    const r = await db.rpc(RPC_VINCULO_LOTE, {
+      _company: empresa,
+      _ator: ctx.userId,
+      _vinculos: itens,
+      _decisoes: decisoesCanonicas(decisoes),
+    });
+    if (r.error) {
+      const ausente = /could not find the function|does not exist/i.test(r.error.message);
+      throw new Error(
+        ausente
+          ? "A vinculação transacional ainda não está instalada no banco (SQL pendente 20261216150000_metas_vincular_ciclos_lote). Nenhum vínculo foi gravado."
+          : `${r.error.message} Nenhum vínculo foi gravado.`,
+      );
     }
-    return { vinculados, falhas };
+    return { vinculados: Number(r.data?.vinculados ?? 0), falhas: [] as string[] };
   });

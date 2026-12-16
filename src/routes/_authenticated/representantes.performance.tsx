@@ -1,6 +1,7 @@
-// Performance dos representantes: fonte única é a integração Newline (faturamento oficial) com as
-// metas do módulo Metas. Não há mais planilhas nem versões; representante sem código Newline ativo
-// aparece como "sem vínculo com a integração".
+// Performance dos representantes: fonte oficial é a integração Newline (faturamento oficial) com as
+// metas do módulo Metas. Não há envio, edição nem exclusão de planilhas; as versões históricas de
+// planilha podem ser consultadas, somente leitura e rotuladas como não oficiais. Representante sem
+// código Newline ativo aparece como "sem vínculo com a integração".
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -13,6 +14,19 @@ import { AcoesSugeridasDialog } from "@/components/AcoesSugeridasDialog";
 import { BISection } from "@/components/BISection";
 import { PerformanceNewlinePainel } from "@/components/newline/PerformanceNewlinePainel";
 import { fonteDoRepresentante } from "@/lib/performance-newline-cliente";
+import {
+  rotuloVersaoHistorica,
+  versaoHistoricaAtiva,
+  type EscolhaHistorica,
+  type VersaoHistorica,
+} from "@/lib/performance-historico-selecao";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 export const Route = createFileRoute("/_authenticated/representantes/performance")({
   head: () => ({ meta: [{ title: "Performance — Representantes" }] }),
@@ -43,6 +57,7 @@ export function PerformancePageContent() {
   const setRepId = (id: string) =>
     navigate({ to: "/representantes/performance", search: { rep: id || undefined } });
   const [acoesOpen, setAcoesOpen] = useState(false);
+  const [historico, setHistorico] = useState<EscolhaHistorica>(null);
 
   const { data: reps = [], isLoading: loadingReps } = useQuery({
     queryKey: ["perf-reps"],
@@ -75,6 +90,22 @@ export function PerformancePageContent() {
     retry: 1,
     queryFn: () => fonteDoRepresentante(repId),
   });
+  // Versões históricas de planilha (somente consulta).
+  const { data: versoes = [], error: erroVersoes } = useQuery({
+    queryKey: ["perf-versoes-historicas", repId],
+    enabled: !!repId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("rep_performance_uploads")
+        .select("id, periodo_label, created_at, substituida_em")
+        .eq("representative_id", repId)
+        .order("periodo_fim", { ascending: false, nullsFirst: false })
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as VersaoHistorica[];
+    },
+  });
+  const versaoHistorica = versaoHistoricaAtiva(historico, repId, versoes);
   const repNome = reps.find((r) => r.id === repId)?.nome ?? "";
   const lista = [...reps].sort((a, b) => {
     const va = codigos?.has(a.id) ? 0 : 1;
@@ -201,18 +232,73 @@ export function PerformancePageContent() {
         </div>
       ) : (
         <div className="p-4 sm:p-8 space-y-6">
-          <PerformanceNewlinePainel
-            repId={repId}
-            repNome={repNome}
-            equipe={fonteRep.nivel === "equipe"}
-            atualizacao={fonteRep.atualizacao ?? "sem_permissao"}
-            motivoBloqueio={fonteRep.motivo ?? null}
-          />
-          <BISection
-            repId={repId}
-            repName={repNome}
-            defaultOpen={!!search.bi && repId === search.rep}
-          />
+          {(versoes.length > 0 || erroVersoes) && (
+            <div className="max-w-xl">
+              <label
+                htmlFor="fonte-performance"
+                className="text-xs uppercase tracking-wider text-muted-foreground"
+              >
+                Fonte da Performance
+              </label>
+              <Select
+                value={versaoHistorica?.id ?? "newline-atual"}
+                onValueChange={(id) => setHistorico(id === "newline-atual" ? null : { repId, id })}
+              >
+                <SelectTrigger id="fonte-performance" className="mt-1">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="newline-atual">
+                    Integração Newline — período selecionado
+                  </SelectItem>
+                  {versoes.map((v) => (
+                    <SelectItem key={v.id} value={v.id}>
+                      Planilha histórica: {rotuloVersaoHistorica(v)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {erroVersoes && (
+                <p role="alert" className="mt-2 text-sm text-destructive">
+                  Não foi possível carregar o histórico de versões.
+                </p>
+              )}
+            </div>
+          )}
+          {versaoHistorica ? (
+            <>
+              <div
+                role="status"
+                className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm"
+              >
+                Consulta de versão histórica de planilha ({rotuloVersaoHistorica(versaoHistorica)}),
+                somente leitura. Indicadores e categoria desta versão vêm da planilha e não são
+                oficiais; a Performance oficial é a da integração Newline.
+              </div>
+              <BISection
+                key={versaoHistorica.id}
+                repId={repId}
+                repName={repNome}
+                versionId={versaoHistorica.id}
+                defaultOpen
+              />
+            </>
+          ) : (
+            <>
+              <PerformanceNewlinePainel
+                repId={repId}
+                repNome={repNome}
+                equipe={fonteRep.nivel === "equipe"}
+                atualizacao={fonteRep.atualizacao ?? "sem_permissao"}
+                motivoBloqueio={fonteRep.motivo ?? null}
+              />
+              <BISection
+                repId={repId}
+                repName={repNome}
+                defaultOpen={!!search.bi && repId === search.rep}
+              />
+            </>
+          )}
         </div>
       )}
 

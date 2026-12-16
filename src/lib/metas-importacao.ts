@@ -566,3 +566,67 @@ export function planilhaConferenciaVinculos(
   );
   return "\uFEFF" + [cab.join(";"), ...linhas].join("\r\n") + "\r\n";
 }
+
+/** Decisão de vínculo/agrupamento Newline como a prévia a leu (newline_client_links). */
+export interface DecisaoLida {
+  cod_cliente: number;
+  status: string | null;
+  agrupamento: string | null;
+  client_id?: string | null;
+}
+
+/** Decisões em forma canônica (ordenadas, campos normalizados): o que a transação confere. */
+export function decisoesCanonicas(decisoes: readonly DecisaoLida[]) {
+  return [...decisoes]
+    .map((d) => ({
+      cod_cliente: Number(d.cod_cliente),
+      status: d.status ?? null,
+      agrupamento: d.agrupamento ?? null,
+      client_id: d.client_id ?? null,
+    }))
+    .sort((a, b) => a.cod_cliente - b.cod_cliente);
+}
+
+/**
+ * Conteúdo da assinatura da vinculação em lote: os vínculos seguros e TODAS as decisões de
+ * agrupamento lidas. Qualquer decisão alterada desde a prévia muda a assinatura e impede o lote.
+ */
+export function conteudoAssinaturaVinculos(
+  planos: readonly { representativeId: string; vinculos: PlanoVinculos }[],
+  decisoes: readonly DecisaoLida[],
+): string {
+  return JSON.stringify([
+    planos.map((p) => [
+      p.representativeId,
+      p.vinculos.vincular.map((v) => [v.cycle_id, v.client_id, v.codigo_erp, v.criterio]),
+    ]),
+    decisoesCanonicas(decisoes).map((d) => [d.cod_cliente, d.status, d.agrupamento, d.client_id]),
+  ]);
+}
+
+/** SHA-256 em hexadecimal (Web Crypto: servidor e testes). */
+export async function sha256(texto: string): Promise<string> {
+  const buf = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(texto));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Itens do lote enviados à transação (metas_vincular_ciclos_lote), com os dados da auditoria. */
+export function itensDoLote(
+  planos: readonly { representativeId: string; nome: string; vinculos: PlanoVinculos }[],
+) {
+  return planos.flatMap((p) =>
+    p.vinculos.vincular.map((v) => ({
+      cycle_id: v.cycle_id,
+      client_id: v.client_id,
+      codigo_erp: v.codigo_erp,
+      criterio: v.criterio,
+      ciclo: v.razao_social,
+      cadastro: v.cadastro_razao_social,
+      inicio: v.inicio,
+      fim: v.fim,
+      representative_id: p.representativeId,
+      representante: p.nome,
+      so_confirmou: v.soConfirmar,
+    })),
+  );
+}

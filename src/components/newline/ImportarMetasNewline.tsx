@@ -43,7 +43,8 @@ export function ImportarMetasNewline() {
       !window.confirm(
         `Vincular automaticamente ${nv} ciclo(s) com vínculo seguro, de todos os representantes?\n\n` +
           "Só o cadastro do ciclo é gravado; metas, vigências, origens, comentários e histórico não mudam. " +
-          `Cada vínculo fica registrado na auditoria. ${nb} ciclo(s) bloqueado(s) continuam pendentes.`,
+          `Cada vínculo fica registrado na auditoria. ${nb} ciclo(s) bloqueado(s) continuam pendentes.\n\n` +
+          "O lote é gravado numa única transação: se alguma decisão de agrupamento ou ciclo mudou desde a prévia, nada é gravado.",
       )
     )
       return;
