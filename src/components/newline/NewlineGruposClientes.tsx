@@ -58,7 +58,7 @@ export function NewlineGruposClientes() {
     refetchOnWindowFocus: true,
     refetchInterval: 30_000,
   });
-  const linhas = q.data?.linhas ?? LINHAS_VAZIAS;
+  const linhas = q.isError ? LINHAS_VAZIAS : (q.data?.linhas ?? LINHAS_VAZIAS);
   const reps = useMemo(
     () =>
       [...new Set(linhas.flatMap((x) => x.representantes))].sort((a, b) =>
