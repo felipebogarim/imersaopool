@@ -5189,6 +5189,254 @@ export type Database = {
         }
         Relationships: []
       }
+      newline_client_links: {
+        Row: {
+          agrupamento: string
+          atualizado_em: string
+          atualizado_por: string | null
+          client_id: string | null
+          cod_cliente: number
+          company_id: string
+          observacao: string | null
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          agrupamento?: string
+          atualizado_em?: string
+          atualizado_por?: string | null
+          client_id?: string | null
+          cod_cliente: number
+          company_id: string
+          observacao?: string | null
+          status?: string
+        }
+        Update: {
+          agrupamento?: string
+          atualizado_em?: string
+          atualizado_por?: string | null
+          client_id?: string | null
+          cod_cliente?: number
+          company_id?: string
+          observacao?: string | null
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "newline_client_links_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "newline_client_links_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      newline_config: {
+        Row: {
+          ativo: boolean
+          atualizado_em: string
+          atualizado_por: string | null
+          company_id: string
+          regra_entrega_futura: string
+          sincronizacao_automatica: boolean
+        }
+        ComputedFields: never
+        Insert: {
+          ativo?: boolean
+          atualizado_em?: string
+          atualizado_por?: string | null
+          company_id: string
+          regra_entrega_futura?: string
+          sincronizacao_automatica?: boolean
+        }
+        Update: {
+          ativo?: boolean
+          atualizado_em?: string
+          atualizado_por?: string | null
+          company_id?: string
+          regra_entrega_futura?: string
+          sincronizacao_automatica?: boolean
+        }
+        Relationships: [
+          {
+            foreignKeyName: "newline_config_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: true
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      newline_rep_codigos: {
+        Row: {
+          atualizado_em: string
+          atualizado_por: string | null
+          cod_representante: number
+          company_id: string
+          nome: string | null
+          tipo: string
+          tipo_definido_por: string
+        }
+        ComputedFields: never
+        Insert: {
+          atualizado_em?: string
+          atualizado_por?: string | null
+          cod_representante: number
+          company_id: string
+          nome?: string | null
+          tipo?: string
+          tipo_definido_por?: string
+        }
+        Update: {
+          atualizado_em?: string
+          atualizado_por?: string | null
+          cod_representante?: number
+          company_id?: string
+          nome?: string | null
+          tipo?: string
+          tipo_definido_por?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "newline_rep_codigos_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      newline_rep_map: {
+        Row: {
+          ativo: boolean
+          atualizado_em: string
+          atualizado_por: string | null
+          cod_representante: number
+          company_id: string
+          criterio: string
+          representative_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          ativo?: boolean
+          atualizado_em?: string
+          atualizado_por?: string | null
+          cod_representante: number
+          company_id: string
+          criterio?: string
+          representative_id: string
+        }
+        Update: {
+          ativo?: boolean
+          atualizado_em?: string
+          atualizado_por?: string | null
+          cod_representante?: number
+          company_id?: string
+          criterio?: string
+          representative_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "newline_rep_map_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "newline_rep_map_representative_id_fkey"
+            columns: ["representative_id"]
+            isOneToOne: false
+            referencedRelation: "representatives"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      newline_sync_runs: {
+        Row: {
+          clientes_gravados: number | null
+          cod_representante: number | null
+          company_id: string
+          competencia_fim: string
+          competencia_inicio: string
+          erros: NonNullable<Json>
+          finalizado_em: string | null
+          id: string
+          iniciado_em: string | null
+          itens_alterados: number | null
+          itens_ausentes: number | null
+          itens_gravados: number | null
+          linhas_lidas: number | null
+          resultado: NonNullable<Json>
+          solicitado_em: string
+          solicitado_por: string | null
+          status: string
+          tipo: string
+          uploads_regenerados: number | null
+          worker: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          clientes_gravados?: number | null
+          cod_representante?: number | null
+          company_id: string
+          competencia_fim: string
+          competencia_inicio: string
+          erros?: NonNullable<Json>
+          finalizado_em?: string | null
+          id?: string
+          iniciado_em?: string | null
+          itens_alterados?: number | null
+          itens_ausentes?: number | null
+          itens_gravados?: number | null
+          linhas_lidas?: number | null
+          resultado?: NonNullable<Json>
+          solicitado_em?: string
+          solicitado_por?: string | null
+          status?: string
+          tipo: string
+          uploads_regenerados?: number | null
+          worker?: string | null
+        }
+        Update: {
+          clientes_gravados?: number | null
+          cod_representante?: number | null
+          company_id?: string
+          competencia_fim?: string
+          competencia_inicio?: string
+          erros?: NonNullable<Json>
+          finalizado_em?: string | null
+          id?: string
+          iniciado_em?: string | null
+          itens_alterados?: number | null
+          itens_ausentes?: number | null
+          itens_gravados?: number | null
+          linhas_lidas?: number | null
+          resultado?: NonNullable<Json>
+          solicitado_em?: string
+          solicitado_por?: string | null
+          status?: string
+          tipo?: string
+          uploads_regenerados?: number | null
+          worker?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "newline_sync_runs_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       own_products: {
         Row: {
           categoria: string | null
@@ -5427,6 +5675,106 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      performance_data_source: {
+        Row: {
+          alterado_em: string
+          alterado_por: string | null
+          company_id: string
+          fonte: string
+          representative_id: string
+          upload_manual_id: string | null
+          upload_newline_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          alterado_em?: string
+          alterado_por?: string | null
+          company_id: string
+          fonte?: string
+          representative_id: string
+          upload_manual_id?: string | null
+          upload_newline_id?: string | null
+        }
+        Update: {
+          alterado_em?: string
+          alterado_por?: string | null
+          company_id?: string
+          fonte?: string
+          representative_id?: string
+          upload_manual_id?: string | null
+          upload_newline_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "performance_data_source_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "performance_data_source_representative_id_fkey"
+            columns: ["representative_id"]
+            isOneToOne: true
+            referencedRelation: "representatives"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "performance_data_source_upload_manual_id_fkey"
+            columns: ["upload_manual_id"]
+            isOneToOne: false
+            referencedRelation: "rep_performance_uploads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "performance_data_source_upload_newline_id_fkey"
+            columns: ["upload_newline_id"]
+            isOneToOne: false
+            referencedRelation: "rep_performance_uploads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      performance_data_source_log: {
+        Row: {
+          alterado_em: string
+          alterado_por: string | null
+          company_id: string
+          fonte_anterior: string | null
+          fonte_nova: string
+          id: string
+          motivo: string | null
+          representative_id: string
+          upload_ativado: string | null
+          upload_desativado: string[] | null
+        }
+        ComputedFields: never
+        Insert: {
+          alterado_em?: string
+          alterado_por?: string | null
+          company_id: string
+          fonte_anterior?: string | null
+          fonte_nova: string
+          id?: string
+          motivo?: string | null
+          representative_id: string
+          upload_ativado?: string | null
+          upload_desativado?: string[] | null
+        }
+        Update: {
+          alterado_em?: string
+          alterado_por?: string | null
+          company_id?: string
+          fonte_anterior?: string | null
+          fonte_nova?: string
+          id?: string
+          motivo?: string | null
+          representative_id?: string
+          upload_ativado?: string | null
+          upload_desativado?: string[] | null
+        }
+        Relationships: []
       }
       performance_goal_ai_suggestions: {
         Row: {
@@ -9194,6 +9542,16 @@ export type Database = {
           status: string
         }[]
       }
+      get_newline_carteira: {
+        Args: {
+          _fim: string
+          _inicio: string
+          _representative_id: string
+          _upload_id?: string
+        }
+        Returns: Json
+      }
+      get_newline_performance: { Args: { _upload_id: string }; Returns: Json }
       get_performance_goal_categoria_base: {
         Args: { _row_id: string }
         Returns: Json
@@ -9457,6 +9815,229 @@ export type Database = {
           source_queue: string
         }
         Returns: number
+      }
+      newline_admin_overview: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      newline_apply_source: {
+        Args: {
+          _fonte: string
+          _motivo?: string
+          _representative_id: string
+          _upload_id?: string
+        }
+        Returns: Json
+      }
+      newline_consolidadores: {
+        Args: { _cod_representante?: number; _somente_pendentes?: boolean }
+        Returns: Json
+      }
+      newline_request_sync: {
+        Args: {
+          _cod_representante?: number
+          _fim: string
+          _inicio: string
+          _tipo: string
+        }
+        Returns: string
+      }
+      newline_set_client_link: {
+        Args: {
+          _agrupamento: string
+          _client_id?: string
+          _cod_cliente: number
+          _observacao?: string
+          _status: string
+        }
+        Returns: undefined
+      }
+      newline_set_config: {
+        Args: { _regra_entrega_futura: string }
+        Returns: undefined
+      }
+      newline_set_rep_map: {
+        Args: {
+          _ativo?: boolean
+          _cod_representante: number
+          _representative_id: string
+        }
+        Returns: undefined
+      }
+      newline_set_rep_tipo: {
+        Args: { _cod_representante: number; _tipo: string }
+        Returns: undefined
+      }
+      newline_svc_auto_enabled: { Args: { _company: string }; Returns: boolean }
+      newline_svc_auto_map_reps: { Args: { _company: string }; Returns: Json }
+      newline_svc_base_upload: { Args: { _upload_id: string }; Returns: Json }
+      newline_svc_certificar_recorte: {
+        Args: {
+          _cod_representante: number
+          _company: string
+          _competencia: string
+          _extraido_em: string
+          _itens: Json
+          _sha256: string
+        }
+        Returns: Json
+      }
+      newline_svc_claim_runs: {
+        Args: { _worker: string }
+        Returns: {
+          clientes_gravados: number | null
+          cod_representante: number | null
+          company_id: string
+          competencia_fim: string
+          competencia_inicio: string
+          erros: NonNullable<Json>
+          finalizado_em: string | null
+          id: string
+          iniciado_em: string | null
+          itens_alterados: number | null
+          itens_ausentes: number | null
+          itens_gravados: number | null
+          linhas_lidas: number | null
+          resultado: NonNullable<Json>
+          solicitado_em: string
+          solicitado_por: string | null
+          status: string
+          tipo: string
+          uploads_regenerados: number | null
+          worker: string | null
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "newline_sync_runs"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      newline_svc_classificar_reps: {
+        Args: { _company: string }
+        Returns: number
+      }
+      newline_svc_clientes: { Args: { _company: string }; Returns: Json }
+      newline_svc_clientes_pf: {
+        Args: { _cod_representante: number; _representative_id: string }
+        Returns: Json
+      }
+      newline_svc_create_run: {
+        Args: {
+          _cod_representante?: number
+          _company: string
+          _fim: string
+          _inicio: string
+          _tipo: string
+          _worker: string
+        }
+        Returns: {
+          clientes_gravados: number | null
+          cod_representante: number | null
+          company_id: string
+          competencia_fim: string
+          competencia_inicio: string
+          erros: NonNullable<Json>
+          finalizado_em: string | null
+          id: string
+          iniciado_em: string | null
+          itens_alterados: number | null
+          itens_ausentes: number | null
+          itens_gravados: number | null
+          linhas_lidas: number | null
+          resultado: NonNullable<Json>
+          solicitado_em: string
+          solicitado_por: string | null
+          status: string
+          tipo: string
+          uploads_regenerados: number | null
+          worker: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "newline_sync_runs"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      newline_svc_decisoes: { Args: { _company: string }; Returns: Json }
+      newline_svc_entrega_futura: {
+        Args: {
+          _cod_representante: number
+          _company: string
+          _fim: string
+          _inicio: string
+        }
+        Returns: {
+          cod_cliente: number
+          competencia: string
+          entrega_futura: string
+          filial: number
+          pedidos: string
+          tipo_doc: number
+          valor: number
+        }[]
+      }
+      newline_svc_fat_agregado: {
+        Args: {
+          _cod_representante: number
+          _company: string
+          _fim: string
+          _inicio: string
+          _regra?: string
+        }
+        Returns: {
+          cod_cliente: number
+          competencia: string
+          familia: string
+          itens: number
+          valor: number
+        }[]
+      }
+      newline_svc_finish_run: {
+        Args: { _resumo: Json; _run: string; _status: string }
+        Returns: undefined
+      }
+      newline_svc_ingest_clientes: {
+        Args: { _clientes: Json; _company: string }
+        Returns: Json
+      }
+      newline_svc_ingest_itens: {
+        Args: { _company: string; _itens: Json; _run: string }
+        Returns: Json
+      }
+      newline_svc_mark_absent: {
+        Args: {
+          _cod_representante?: number
+          _company: string
+          _fim: string
+          _inicio: string
+          _run: string
+        }
+        Returns: number
+      }
+      newline_svc_monthly_goals: {
+        Args: { _competencia: string; _upload_id: string }
+        Returns: Json
+      }
+      newline_svc_reps_newline: {
+        Args: { _company: string }
+        Returns: {
+          cod_representante: number
+          representative_id: string
+          upload_manual_id: string
+        }[]
+      }
+      newline_svc_store_upload: { Args: { _payload: Json }; Returns: Json }
+      newline_svc_totais: {
+        Args: { _company: string; _fim: string; _inicio: string }
+        Returns: {
+          cod_representante: number
+          competencia: string
+          itens: number
+          notas: number
+          valor: number
+        }[]
       }
       performance_goal_ai_comparaveis: {
         Args: { _cat: string; _company: string; _key: string; _regiao: string }
