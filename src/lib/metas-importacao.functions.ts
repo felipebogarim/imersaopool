@@ -244,6 +244,11 @@ export const aplicarImportacaoMetasFn = createServerFn({ method: "POST" })
       assinatura: z.string().min(2),
       /** Só vincula os ciclos existentes ao cadastro; não cria ciclos nem metas. */
       somenteVinculos: z.boolean().optional(),
+      /**
+       * Ciclos cujo vínculo o gestor conferiu e marcou, um a um. Só eles são vinculados; sem
+       * seleção, nenhum ciclo existente é vinculado (a ligação ciclo → cadastro é pelo nome).
+       */
+      vinculosSelecionados: z.array(z.string().uuid()).max(2000).optional(),
     }),
   )
   .handler(async ({ data, context }) => {
@@ -263,8 +268,17 @@ export const aplicarImportacaoMetasFn = createServerFn({ method: "POST" })
     const agora = new Date().toISOString();
     // Vínculo dos ciclos existentes: só preenche o cadastro (metas e períodos não mudam). A condição
     // impede alterar ciclo que, desde a prévia, foi vinculado ou confirmado por outra pessoa.
+    const selecionados = new Set(data.vinculosSelecionados ?? []);
+    const propostos = new Set(planos.flatMap((p) => p.vinculos.vincular.map((v) => v.cycle_id)));
+    const fora = [...selecionados].filter((id) => !propostos.has(id));
+    if (fora.length)
+      throw new Error(
+        `${fora.length} ciclo(s) selecionado(s) não estão na prévia atual: gere uma nova prévia.`,
+      );
+    if (data.somenteVinculos && !selecionados.size)
+      throw new Error("Selecione ao menos um ciclo conferido para vincular.");
     for (const p of planos) {
-      for (const v of p.vinculos.vincular) {
+      for (const v of p.vinculos.vincular.filter((x) => selecionados.has(x.cycle_id))) {
         const up = await db
           .from("performance_goal_cycles")
           .update({

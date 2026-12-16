@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planejarImportacao, planejarVinculosDeCiclos } from "./metas-importacao";
+import { planejarImportacao, planejarVinculosDeCiclos, provaDoVinculo } from "./metas-importacao";
 import type { BaseUpload } from "./newline-performance";
 
 const base = (rows: BaseUpload["rows"], ini = "2026-01-01", fim = "2026-06-01"): BaseUpload => ({
@@ -252,6 +252,31 @@ describe("importação das metas das planilhas para o módulo Metas", () => {
         ["2", "c200", true],
       ]);
       expect(p.pendentes).toEqual([]);
+      // a prova sempre explicita que o ciclo se liga ao cadastro pelo nome
+      expect(porId[0].prova).toMatch(/^nome idêntico ao consolidador; grupo confirmado/);
+      expect(porId[1].prova).toMatch(/o ciclo já apontava para este cadastro$/);
+      expect(porId[0].codigo_erp).toBe("100");
+    });
+
+    it("prova: só nome, código confirmado e cadastro individual", () => {
+      expect(
+        provaDoVinculo(
+          { status: "confirmada", motivo: "nome → cadastro PoolFlux com código ERP único" },
+          false,
+        ),
+      ).toBe("somente nome idêntico ao cadastro (código ERP único)");
+      expect(
+        provaDoVinculo(
+          { status: "confirmada", motivo: "vínculo de cliente confirmado no PoolFlux" },
+          false,
+        ),
+      ).toBe("nome idêntico ao cadastro; código confirmado no PoolFlux");
+      expect(
+        provaDoVinculo(
+          { status: "confirmada", motivo: "consolidador 5 confirmado como cadastro individual" },
+          false,
+        ),
+      ).toBe("nome idêntico ao consolidador; cadastro individual confirmado");
     });
 
     it("não toca ciclo já confirmado nem ciclo apontando para outro cadastro; sem identificação fica pendente", () => {

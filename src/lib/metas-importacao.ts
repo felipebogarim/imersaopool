@@ -67,7 +67,12 @@ const codigo = (v: string | number | null | undefined) => {
   return Number.isInteger(n) && n > 0 ? n : null;
 };
 
-type CadastroPF = { id: string; codigo_erp: string | number | null; categoria?: string | null };
+type CadastroPF = {
+  id: string;
+  codigo_erp: string | number | null;
+  categoria?: string | null;
+  razao_social?: string | null;
+};
 
 function cadastrosPorCodigo<T extends CadastroPF>(cadastros: readonly T[]): Map<number, T[]> {
   const m = new Map<number, T[]>();
@@ -128,6 +133,15 @@ export interface VinculoDeCiclo {
   client_id: string;
   /** O ciclo já apontava para este cadastro; só falta confirmar o vínculo. */
   soConfirmar: boolean;
+  /** Cadastro PoolFlux proposto, para a conferência ciclo a ciclo. */
+  cadastro_razao_social: string | null;
+  codigo_erp: string | null;
+  /**
+   * Prova do vínculo. O ciclo só guarda a razão social: a ligação ciclo → cadastro é sempre pelo
+   * nome idêntico; a prova diz o que confirma o lado do cadastro (grupo/código confirmado ou só o
+   * nome). Por isso o vínculo é aplicado apenas ciclo a ciclo, com a seleção do gestor.
+   */
+  prova: string;
 }
 
 export interface PlanoVinculos {
@@ -138,9 +152,27 @@ export interface PlanoVinculos {
 /**
  * Vínculo dos ciclos existentes do módulo Metas ao cadastro PoolFlux, para a Performance usar suas
  * metas (a precedência oficial só aceita ciclo com cadastro confirmado). A linha de cada ciclo é a
- * da carteira (mesmo nome usado pela Performance); o cadastro vem do código ERP da linha, nunca do
- * nome. Ciclo já vinculado a outro cadastro não é alterado.
+ * da carteira (mesmo nome usado pela Performance): o ciclo guarda só a razão social, então a
+ * ligação ciclo → linha é pelo nome idêntico, e o cadastro vem dos códigos ERP da linha. É uma
+ * proposta para conferência: nada é vinculado sem a seleção explícita de cada ciclo.
+ * Ciclo já vinculado a outro cadastro não é alterado.
  */
+/** Rótulo da prova do vínculo proposto (o que além do nome idêntico sustenta o cadastro). */
+export function provaDoVinculo(
+  vinculo: Pick<LinhaNewline["vinculo"], "status" | "motivo">,
+  cicloJaApontava: boolean,
+): string {
+  const base =
+    vinculo.status === "grupo_confirmado"
+      ? `nome idêntico ao consolidador; grupo confirmado (${vinculo.motivo})`
+      : vinculo.motivo === "vínculo de cliente confirmado no PoolFlux"
+        ? "nome idêntico ao cadastro; código confirmado no PoolFlux"
+        : /individual/.test(vinculo.motivo)
+          ? "nome idêntico ao consolidador; cadastro individual confirmado"
+          : "somente nome idêntico ao cadastro (código ERP único)";
+  return cicloJaApontava ? `${base}; o ciclo já apontava para este cadastro` : base;
+}
+
 export function planejarVinculosDeCiclos(args: {
   ciclos: readonly CicloSemVinculo[];
   /** Nome da linha da carteira de cada ciclo (o mesmo de baseDaCarteira). */
@@ -186,6 +218,9 @@ export function planejarVinculosDeCiclos(args: {
       fim: c.fim,
       client_id: escolha.cliente.id,
       soConfirmar: c.client_id === escolha.cliente.id,
+      cadastro_razao_social: escolha.cliente.razao_social ?? null,
+      codigo_erp: escolha.cliente.codigo_erp == null ? null : String(escolha.cliente.codigo_erp),
+      prova: provaDoVinculo(linha.vinculo, c.client_id === escolha.cliente.id),
     });
   }
   return { vincular, pendentes };
