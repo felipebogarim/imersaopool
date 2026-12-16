@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/AppShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { NewlineGruposClientes } from "@/components/newline/NewlineGruposClientes";
 import { NewlineAgrupamentos } from "@/components/newline/NewlineAgrupamentos";
 import { NewlineExecucoes, type Run } from "@/components/newline/NewlineExecucoes";
 import { ImportarMetasNewline } from "@/components/newline/ImportarMetasNewline";
@@ -135,6 +136,7 @@ function IntegracaoNewlinePage() {
             </TabsTrigger>
             <TabsTrigger value="agrupamentos">Agrupamentos</TabsTrigger>
             <TabsTrigger value="metas">Importar metas</TabsTrigger>
+            <TabsTrigger value="grupos-clientes">Grupo de clientes</TabsTrigger>
           </TabsList>
           <TabsContent value="execucoes">
             <NewlineExecucoes runs={runs} pendente={!!ov?.execucao_pendente} onChange={carregar} />
@@ -147,6 +149,9 @@ function IntegracaoNewlinePage() {
           </TabsContent>
           <TabsContent value="metas">
             <ImportarMetasNewline />
+          </TabsContent>
+          <TabsContent value="grupos-clientes">
+            <NewlineGruposClientes />
           </TabsContent>
         </Tabs>
       </div>
