@@ -147,7 +147,58 @@ describe("consolidadoresDe", () => {
       valor: 100,
       valorCorporativo: 30,
       representantes: ["Ana"],
+      porRepresentante: null,
+      reconciliado: null,
     });
     expect(g.membros.map((m) => m.codigo)).toEqual(["1", "2"]);
+  });
+
+  it("divide o faturado do grupo pelo representante da nota e confere que soma o total", () => {
+    const cad = (codigo: number) => ({
+      codigo,
+      razao: `C${codigo}`,
+      cnpj: null,
+      consolidador: 1,
+      consolidador_nome: "Grupo",
+    });
+    const linhas = montarGruposClientes(
+      [cad(1), cad(2)],
+      [],
+      [],
+      [{ cod_representante: 10, nome: "Ana" }],
+      [],
+      [
+        {
+          membros: [
+            {
+              codigo: 1,
+              representante: null,
+              valor: 70.1,
+              por_representante: [
+                { cod_representante: 10, valor: 50 },
+                { cod_representante: 20, valor: "20.1" },
+              ],
+            },
+            {
+              codigo: 2,
+              representante: null,
+              valor: 30.2,
+              por_representante: [
+                { cod_representante: 20, valor: 30 },
+                { cod_representante: null, valor: 0.2 },
+              ],
+            },
+          ],
+        },
+      ],
+    );
+    const [g] = consolidadoresDe(linhas);
+    expect(g.valor).toBeCloseTo(100.3, 10);
+    expect(g.porRepresentante).toEqual([
+      { cod_representante: 20, representante: "Representante 20", valor: 50.1 },
+      { cod_representante: 10, representante: "Ana", valor: 50 },
+      { cod_representante: null, representante: "Sem representante", valor: 0.2 },
+    ]);
+    expect(g.reconciliado).toBe(true);
   });
 });

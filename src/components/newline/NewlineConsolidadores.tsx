@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BadgeCorporativo } from "@/components/newline/NewlineGruposClientes";
 import { listarGruposClientes } from "@/lib/newline-grupo-clientes.functions";
-import { consolidadoresDe } from "@/lib/newline-grupo-clientes";
+import { consolidadoresDe, type ConsolidadorComposicao } from "@/lib/newline-grupo-clientes";
 
 const brl = (v: number) =>
   v.toLocaleString("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
@@ -51,9 +51,11 @@ export function NewlineConsolidadores() {
           <div>
             <h2 className="font-semibold">Composição dos consolidadores</h2>
             <p className="text-sm text-muted-foreground">
-              O agrupamento vem do código consolidador do ERP: a Performance soma automaticamente
-              todos os cadastros do consolidador. Vendas de cadastros corporativos entram no total e
-              ficam identificadas. Esta tela é só de consulta.
+              Faturamento corporativo: todas as notas do grupo oficial do ERP (código consolidador),
+              de qualquer representante. Na Performance, cada nota conta para o representante
+              registrado nela, e as metas ficam com o representante do ciclo. Ao abrir um grupo, a
+              divisão por representante mostra que as partes somam o total. Vendas de cadastros
+              corporativos entram no total e ficam identificadas. Esta tela é só de consulta.
             </p>
           </div>
           <Button variant="outline" onClick={() => void q.refetch()} disabled={q.isFetching}>
@@ -175,12 +177,52 @@ export function NewlineConsolidadores() {
                         <td className="px-3 py-1.5 text-xs">{m.representantes.join(" / ")}</td>
                       </tr>
                     ))}
+                  {aberto === g.codigo && (
+                    <tr className="border-t border-border/40 bg-muted/20">
+                      <td />
+                      <td colSpan={6} className="px-3 py-2 pl-6 text-xs">
+                        <DivisaoPorRepresentante g={g} />
+                      </td>
+                    </tr>
+                  )}
                 </Fragment>
               ))
             )}
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+/** Parte do faturado do grupo que cabe a cada representante da nota (Performance comercial). */
+function DivisaoPorRepresentante({ g }: { g: ConsolidadorComposicao }) {
+  if (!g.porRepresentante)
+    return (
+      <span className="text-muted-foreground">
+        Divisão por representante indisponível: falta aplicar o SQL pendente
+        20261216210000_newline_consolidadores_por_representante.
+      </span>
+    );
+  return (
+    <div className="space-y-1">
+      <div className="font-medium">Faturado por representante da nota (Performance)</div>
+      <ul className="flex flex-wrap gap-x-4 gap-y-1">
+        {g.porRepresentante.map((p) => (
+          <li key={String(p.cod_representante)} className="tabular-nums">
+            {p.representante}: {brl(p.valor)}
+          </li>
+        ))}
+      </ul>
+      {g.reconciliado ? (
+        <div className="text-emerald-700 dark:text-emerald-400">
+          Reconciliado: as partes somam o total corporativo de {brl(g.valor)}.
+        </div>
+      ) : (
+        <div role="alert" className="text-destructive">
+          As partes não somam o total corporativo de {brl(g.valor)}: verifique o faturamento.
+        </div>
+      )}
     </div>
   );
 }

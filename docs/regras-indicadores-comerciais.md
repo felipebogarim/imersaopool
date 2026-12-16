@@ -68,6 +68,23 @@ Fonte compartilhada: `src/lib/indicadores-comerciais.ts` (motor por período em
   futuro "com/sem corporativo". Sem acesso a valores, a parte corporativa não é enviada.
 - A Performance de cada representante soma só as notas emitidas por ele, inclusive dentro do grupo.
 
+**Regra definitiva de atribuição (16/12/2026):**
+
+| Visão | Regra |
+|---|---|
+| Faturamento corporativo | Todas as notas somam no grupo oficial do ERP (consolidador), de qualquer representante. |
+| Performance comercial | Cada nota pertence ao representante registrado nela. Troca de carteira não move notas antigas. |
+| Metas | Ficam no representante responsável pelo ciclo. Não há redistribuição automática. |
+
+- **Reconciliação:** a soma das partes por representante da nota é exatamente o total corporativo do
+  grupo; cada nota fica em uma única parte. Notas sem representante entram no corporativo e em
+  nenhuma Performance (parte "Sem representante"). Entrega futura com as duas pernas conta só a de
+  faturamento, nas duas visões. Implementado em `src/lib/newline-reconciliacao.ts`, exibido em
+  Integração Newline → Consolidadores e auditável pelo bloco G de
+  `supabase/sql-pendente/20261216200500_auditoria_agrupamentos_consolidador.sql`.
+- Representante que fatura um grupo sem ter ciclo de meta para ele vê o faturamento como cliente sem
+  meta; a meta não migra.
+
 Exceções legítimas (apresentação ou outra métrica, nunca outro atingimento):
 
 - **Sigilo:** perfis sem acesso a valores recebem metas como pesos relativos; atingimento e farol são

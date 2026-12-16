@@ -10,8 +10,9 @@
 --      Antes, só consolidador, status, representante ou CNPJ abriam.
 --   4. newline_svc_clientes devolve também grupo e corporativo. O motor já reconhece o
 --      corporativo pela categoria; com isto, passa a usar a marca do banco.
---   5. newline_svc_fat_consolidado: faturamento por consolidador × cadastro × corporativo.
---      Serve de base para o filtro futuro "com/sem vendas corporativas". Ninguém a chama ainda.
+--   5. newline_svc_fat_consolidado: faturamento por consolidador × cadastro × representante da
+--      nota × corporativo. Sem representante = visão corporativa; com = Performance. Serve de base
+--      para a reconciliação e para o filtro futuro "com/sem vendas corporativas".
 -- Idempotente; tudo numa transação.
 
 BEGIN;
@@ -78,16 +79,34 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, new
   FROM newline_private.clientes WHERE company_id = _company;
 $$;
 
--- 5. Faturamento por consolidador. Mesma base e mesma regra de entrega futura de
---    newline_svc_fat_agregado. Código faturado sem cadastro: consolidador = o próprio código,
---    corporativo = false, sem_cadastro = true.
-CREATE OR REPLACE FUNCTION public.newline_svc_fat_consolidado(_company uuid, _cod_representante integer, _inicio date, _fim date, _regra text DEFAULT 'faturamento')
-RETURNS TABLE (consolidador integer, cod_cliente integer, corporativo boolean, sem_cadastro boolean, competencia date, familia text, valor numeric)
+-- 5. Faturamento por consolidador com o representante registrado na nota. Mesma base e mesma
+--    regra de entrega futura de newline_svc_fat_agregado.
+--    _cod_representante NULL = faturamento corporativo (todas as notas do grupo oficial);
+--    informado = só as notas daquele representante (Performance comercial).
+--    Cada linha de fat_itens tem um único representante: a soma por representante reconcilia com o
+--    total corporativo, sem duplicidade. Código faturado sem cadastro: consolidador = o próprio
+--    código, corporativo = false, sem_cadastro = true.
+DROP FUNCTION IF EXISTS public.newline_svc_fat_consolidado(uuid, integer, date, date, text);
+CREATE FUNCTION public.newline_svc_fat_consolidado(_company uuid, _cod_representante integer, _inicio date, _fim date, _regra text DEFAULT 'faturamento')
+RETURNS TABLE (consolidador integer, cod_cliente integer, cod_representante integer, corporativo boolean, sem_cadastro boolean, competencia date, familia text, valor numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, newline_private AS $$
-  SELECT COALESCE(c.consolidador, a.cod_cliente), a.cod_cliente, COALESCE(c.corporativo, false), c.codigo IS NULL,
-         a.competencia, a.familia, a.valor
-  FROM public.newline_svc_fat_agregado(_company, _cod_representante, _inicio, _fim, _regra) a
-  LEFT JOIN newline_private.clientes c ON c.company_id = _company AND c.codigo = a.cod_cliente;
+  WITH base AS (
+    SELECT f.* FROM newline_private.fat_itens f
+    WHERE f.company_id = _company
+      AND (_cod_representante IS NULL OR f.cod_representante = _cod_representante)
+      AND f.competencia BETWEEN date_trunc('month', _inicio)::date AND _fim AND f.ausente_na_origem_em IS NULL
+  ), pares AS (
+    SELECT filial, pedidos FROM newline_private.fat_itens
+    WHERE company_id = _company AND entrega_futura IS NOT NULL AND ausente_na_origem_em IS NULL
+    GROUP BY filial, pedidos HAVING count(DISTINCT entrega_futura) = 2
+  )
+  SELECT COALESCE(c.consolidador, b.cod_cliente), b.cod_cliente, b.cod_representante,
+         COALESCE(c.corporativo, false), c.codigo IS NULL, b.competencia, b.familia, sum(b.valor_mercadoria)
+  FROM base b
+  LEFT JOIN newline_private.clientes c ON c.company_id = _company AND c.codigo = b.cod_cliente
+  WHERE NOT (b.entrega_futura = CASE WHEN _regra = 'remessa' THEN 'simples_faturamento' ELSE 'remessa' END
+             AND EXISTS (SELECT 1 FROM pares p WHERE p.filial = b.filial AND p.pedidos = b.pedidos))
+  GROUP BY 1, 2, 3, 4, 5, 6, 7;
 $$;
 
 REVOKE ALL ON FUNCTION public.newline_svc_ingest_clientes(uuid, jsonb) FROM PUBLIC, anon, authenticated;
