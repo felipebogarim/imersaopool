@@ -362,14 +362,12 @@ describe("decisões de agrupamento refletidas no período (caso ROVA, Norberto)"
     expect(linhasExportacao(d).rows).toHaveLength(1);
   });
 
-  it("decisão reaberta (pendente): a linha sai dos indicadores, BI e exportações", () => {
+  it("sem decisão manual (pendente): o consolidador do ERP soma o grupo do mesmo jeito", () => {
     const d = periodo("pendente");
-    expect(d.resultado.linhas[0].pendente).toBe(true);
-    expect(d.resultado.clientes_pendentes).toBe(1);
-    expect(linhasExportacao(d).rows).toHaveLength(0);
-    expect(
-      calculateRepresentativeBI(versaoVirtual("norberto", d), linhasBI(d)).clientes_pendentes,
-    ).toBe(1);
+    expect(d.resultado.linhas[0].pendente).toBe(false);
+    expect(d.resultado.linhas[0].total.realizado).toBe(200);
+    expect(d.resultado.clientes_pendentes).toBe(0);
+    expect(linhasExportacao(d).rows).toHaveLength(1);
   });
 
   it("sem acesso financeiro: a resposta não carrega nenhum valor em R$", () => {
@@ -379,5 +377,77 @@ describe("decisões de agrupamento refletidas no período (caso ROVA, Norberto)"
     expect(json).not.toMatch(/"realizado":200\b/);
     expect(s.linhas[0].total.meta).toBeCloseTo(1_000_000, 0);
     expect(s.linhas[0].valor_sem_familia).toBe(0);
+  });
+});
+
+describe("vendas corporativas no período (consolidador do ERP)", () => {
+  const comps = ["2026-01-01"];
+  const clientesNL = [
+    {
+      codigo: 10,
+      razao: "LOJA MATRIZ",
+      fantasia: null,
+      consolidador: 10,
+      consolidador_nome: "LOJA MATRIZ",
+      status: "A",
+      categoria: "Gold",
+    },
+    {
+      codigo: 11,
+      razao: "HOTEL CLIENTE",
+      fantasia: null,
+      consolidador: 10,
+      consolidador_nome: "LOJA MATRIZ",
+      status: "A",
+      categoria: "Corporativo",
+    },
+  ];
+  const base = {
+    id: "b",
+    periodo_label: "Jan 2026",
+    periodo_inicio: "2026-01-01",
+    periodo_fim: "2026-01-31",
+    familias: ["PERFIL"],
+    rows: [{ ordem: 1, razao_social: "LOJA MATRIZ", categoria: null, metas: { PERFIL: 100 } }],
+  };
+  function periodo() {
+    const res = montarPerformanceNewline({
+      base,
+      competencias: comps,
+      clientesPF: [],
+      clientesNL,
+      agregados: [
+        { cod_cliente: 10, competencia: comps[0], familia: "PERFIL", valor: 70 },
+        { cod_cliente: 11, competencia: comps[0], familia: "PERFIL", valor: 30 },
+      ],
+      modalidade: "realizado",
+    });
+    return calcularPerformancePeriodo({
+      linhas: res.linhas,
+      familias: ["PERFIL"],
+      competencias: comps,
+      metaDe: criarResolvedorMetas(
+        { ...base, modalidade: "realizado", familias: ["PERFIL"] },
+        [],
+        res.linhas,
+      ),
+    });
+  }
+
+  it("o total do grupo inclui o corporativo, identificado à parte", () => {
+    const l = periodo().linhas[0];
+    expect(l.total.realizado).toBe(100);
+    expect(l.consolidador).toBe(10);
+    expect(l.corporativo).toMatchObject({
+      cod_clientes: [11],
+      total: 30,
+      realizado: { PERFIL: 30 },
+    });
+  });
+
+  it("sem acesso a R$, a parte corporativa não é enviada", () => {
+    const s = sanitizarResultado(periodo());
+    expect(s.linhas[0].corporativo).toBeUndefined();
+    expect(JSON.stringify(s)).not.toMatch(/"total":30\b/);
   });
 });

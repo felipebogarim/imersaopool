@@ -14,6 +14,7 @@ import {
   VINCULO_CONFIAVEL,
   type LinhaNewline,
   type Modalidade,
+  type VendasCorporativas,
 } from "./newline-performance";
 
 import { somaNewline } from "./newline-valores";
@@ -325,8 +326,15 @@ export interface LinhaPeriodo {
   categoria_fonte?: "cadastro_erp" | "cadastro_poolflux" | "planilha" | "nao_informada";
   status_vinculo: string;
   motivo_vinculo: string;
-  /** Códigos de cliente Newline da linha (agrupamento confirmado: todos os cadastros do grupo). */
+  /** Códigos de cliente Newline da linha (grupo: todos os cadastros do consolidador do ERP). */
   cod_clientes: number[];
+  /** Código consolidador do ERP que define o grupo da linha (null: sem vínculo confiável). */
+  consolidador?: number | null;
+  /**
+   * Vendas de cadastros corporativos do grupo: JÁ SOMADAS ao realizado da linha, identificadas para
+   * um filtro futuro "com/sem corporativo". Ausente quando não há; nunca enviado sem acesso a R$.
+   */
+  corporativo?: VendasCorporativas;
   /** Vínculo não confiável: fora dos totais (mesma regra do BI). */
   pendente: boolean;
   familias: Record<string, CelulaPeriodo>;
@@ -437,6 +445,8 @@ export function calcularPerformancePeriodo(args: {
       status_vinculo: l.vinculo.status,
       motivo_vinculo: l.vinculo.motivo,
       cod_clientes: [...l.vinculo.cod_clientes],
+      consolidador: pendente ? null : (l.consolidador ?? null),
+      ...(!pendente && l.corporativo ? { corporativo: l.corporativo } : {}),
       pendente,
       familias: fams,
       total,
@@ -481,7 +491,7 @@ export function sanitizarResultado(res: ResultadoPeriodo): ResultadoPeriodo & { 
       origem_meta: c.origem_meta,
     });
   };
-  const linhas = res.linhas.map((l) => {
+  const linhas = res.linhas.map(({ corporativo: _corporativo, ...l }) => {
     const familias = Object.fromEntries(res.familias.map((f) => [f, cel(l.familias[f])]));
     return {
       ...l,

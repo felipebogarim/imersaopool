@@ -266,7 +266,7 @@ describe("importação das metas das planilhas para o módulo Metas", () => {
         ["2", "c200", "200", true],
         ["3", "c200", "200", false],
       ]);
-      expect(v[0].criterio).toBe("nome exato do consolidador 100; agrupamento confirmado");
+      expect(v[0].criterio).toBe("grupo do consolidador 100 no ERP; cadastro do próprio consolidador");
       expect(v[1].criterio).toMatch(/o ciclo já apontava para este cadastro$/);
       expect(v[2].criterio).toBe("nome exato de um único cadastro PoolFlux; código ERP 200");
     });

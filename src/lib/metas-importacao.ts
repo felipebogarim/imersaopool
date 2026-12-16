@@ -166,7 +166,7 @@ export function criterioDoVinculo(
 ): string {
   const base =
     vinculo.status === "grupo_confirmado"
-      ? `nome exato do consolidador ${codigoErp}; agrupamento confirmado`
+      ? `grupo do consolidador ${codigoErp} no ERP; cadastro do próprio consolidador`
       : vinculo.motivo === "vínculo de cliente confirmado no PoolFlux"
         ? `nome exato do cadastro; código ${codigoErp} confirmado no PoolFlux`
         : /individual/.test(vinculo.motivo)
@@ -176,11 +176,11 @@ export function criterioDoVinculo(
 }
 
 const MOTIVO_STATUS: Record<string, string> = {
-  grupo_pendente: "grupo pendente de confirmação",
+  grupo_pendente: "grupo pendente de confirmação (regra anterior ao consolidador)",
   ambigua: "nome ou cadastro ambíguo",
   provavel: "só o nome coincide com um cliente Newline, sem cadastro PoolFlux",
   nao_encontrada: "nenhum cadastro com o nome exato do ciclo",
-  conflito: "código disputado por outra linha ou reservado por agrupamento",
+  conflito: "consolidador ou código disputado por outra linha, ou reservado por vínculo ambíguo",
 };
 
 /**

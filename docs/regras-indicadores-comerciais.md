@@ -45,11 +45,28 @@ Fonte compartilhada: `src/lib/indicadores-comerciais.ts` (motor por período em
 
 | Indicador | Regra |
 | --- | --- |
-| Faturamento realizado | Faturamento oficial conciliado (Newline, `VALOR_MERCADORIA` por item de NF) das competências do período, por vínculo confirmado (código ERP/consolidador, nunca por nome). |
+| Faturamento realizado | Faturamento oficial conciliado (Newline, `VALOR_MERCADORIA` por item de NF) das competências do período, por vínculo confirmado (código ERP/consolidador, nunca por nome). Grupo = **código consolidador** do ERP (ver 3.1). |
 | Meta oficial | Σ metas mensais oficiais das competências; cliente/família sem meta em algum mês do período fica sem meta. Carteira homologada (Basso): só metas com aceite comprovado. |
 | Atingimento | Σ realizado com meta ÷ Σ meta. Nunca média de percentuais. Sem meta: sem atingimento. |
 | Farol | Faixas únicas de `performance-farol.ts` (`statusFromRatio`): ≤0 sem compra; <50% abaixo; <70% pode melhorar; <90% próximo; ≤100% ótimo; >100% excelente. |
 | Ponderação | Totais por cliente, família, representante ou empresa são somas das mesmas células (Σ/Σ). |
+
+### 3.1 Agrupamento de clientes (consolidador do ERP)
+
+- O grupo é o `CONSOLIDADOR` de `VW_DIM_CLIENTES`. O cliente vinculado a qualquer cadastro do
+  consolidador soma automaticamente todos os cadastros dele; não há decisão manual de somar ou
+  separar. Decisões antigas de agrupamento (`individual_confirmado`, `pendente`) ficam sem efeito
+  no cálculo.
+- O vínculo da linha da carteira continua sendo pelo código: cadastro PoolFlux (`codigo_erp`),
+  vínculo confirmado em `newline_client_links.client_id` ou nome exato do próprio consolidador.
+  Nunca por similaridade. Se um nome cair em dois consolidadores, a linha fica ambígua.
+- Um consolidador entra em uma única linha por representante. Se várias linhas caem no mesmo
+  consolidador, fica a que tem o nome do consolidador; sem ela, todas ficam em conflito.
+- Cadastro marcado como `ambigua` reserva o consolidador inteiro (sem soma parcial).
+- **Vendas corporativas:** cadastros com grupo ou categoria `Corporativo` no ERP. Entram no total do
+  grupo e ficam identificadas à parte (`corporativo` na linha da Performance), para um filtro
+  futuro "com/sem corporativo". Sem acesso a valores, a parte corporativa não é enviada.
+- A Performance de cada representante soma só as notas emitidas por ele, inclusive dentro do grupo.
 
 Exceções legítimas (apresentação ou outra métrica, nunca outro atingimento):
 

@@ -119,7 +119,7 @@ describe("montarPerformanceNewline", () => {
     expect(alfa.metas).toEqual({ PERFIL: 1000 });
   });
 
-  it("mantém pendentes o grupo sem confirmação e os nomes ambíguos, sem reaproveitar seus códigos", () => {
+  it("soma automaticamente o consolidador do ERP, sem decisão manual; nomes ambíguos ficam pendentes", () => {
     const r = montarPerformanceNewline({
       base,
       competencias: comp,
@@ -128,31 +128,78 @@ describe("montarPerformanceNewline", () => {
       clientesNL: nl,
     });
     const beta = r.linhas.find((l) => l.razao_social === "GRUPO BETA")!;
-    expect(beta.vinculo.status).toBe("grupo_pendente");
-    expect(beta.media).toEqual({});
+    expect(beta.vinculo).toMatchObject({ status: "grupo_confirmado", cod_clientes: [2, 3] });
+    expect(beta.consolidador).toBe(2);
+    expect(beta.media).toEqual({ PERFIL: 200 });
+    // GAMA: dois cadastros PoolFlux (4 e 5) sem cadastro ERP → consolidadores distintos → ambígua.
     expect(r.linhas.find((l) => l.razao_social === "GAMA")!.vinculo.status).toBe("ambigua");
-    expect(
-      r.linhas.some(
-        (l) => l.vinculo.cod_clientes.includes(2) || l.vinculo.cod_clientes.includes(3),
-      ),
-    ).toBe(false);
-    expect(r.diagnostico.codigos_pendentes).toEqual([2, 3]);
-    expect(r.diagnostico.total_codigos_pendentes).toBe(600);
+    expect(r.diagnostico.codigos_pendentes).toEqual([]);
   });
 
-  it("grupo reaberto (decisão pendente gravada no consolidador) continua pendente e reservado", () => {
+  it("decisão antiga de agrupamento (pendente ou individual) não separa o consolidador", () => {
+    for (const agrupamento of ["pendente", "individual_confirmado"] as const) {
+      const r = montarPerformanceNewline({
+        base,
+        competencias: comp,
+        agregados: ag,
+        clientesPF: pf,
+        clientesNL: nl,
+        decisoes: [{ cod_cliente: 2, status: "confirmada", agrupamento }],
+      });
+      const beta = r.linhas.find((l) => l.razao_social === "GRUPO BETA")!;
+      expect(beta.vinculo).toMatchObject({ status: "grupo_confirmado", cod_clientes: [2, 3] });
+    }
+  });
+
+  it("cadastros do mesmo consolidador com nomes diferentes caem no mesmo grupo", () => {
+    const r = montarPerformanceNewline({
+      base: { ...base, rows: [{ ...base.rows[1], razao_social: "BETA FILIAL" }] },
+      competencias: comp,
+      agregados: ag,
+      clientesPF: [{ id: "f", razao_social: "BETA FILIAL", nome_fantasia: null, codigo_erp: "3" }],
+      clientesNL: nl,
+    });
+    const linha = r.linhas.find((l) => l.razao_social === "BETA FILIAL")!;
+    expect(linha.vinculo).toMatchObject({ status: "grupo_confirmado", cod_clientes: [2, 3] });
+  });
+
+  it("vendas corporativas somam no grupo e ficam identificadas à parte", () => {
+    const nlCorp: ClienteNL[] = nl.map((c) =>
+      c.codigo === 3 ? { ...c, categoria: "Corporativo", grupo: "Corporativo" } : c,
+    );
+    const r = montarPerformanceNewline({
+      base,
+      competencias: comp,
+      agregados: ag,
+      clientesPF: pf,
+      clientesNL: nlCorp,
+      modalidade: "realizado",
+    });
+    const beta = r.linhas.find((l) => l.razao_social === "GRUPO BETA")!;
+    expect(beta.realizado).toEqual({ PERFIL: 600 });
+    expect(beta.corporativo).toEqual({
+      cod_clientes: [3],
+      realizado: { PERFIL: 300 },
+      valor_sem_familia: 0,
+      total: 300,
+    });
+    expect(r.linhas.find((l) => l.razao_social === "ALFA LTDA")!.corporativo).toBeUndefined();
+    expect(r.diagnostico.total_corporativo).toBe(300);
+  });
+
+  it("cadastro ambíguo reserva o consolidador inteiro, sem soma parcial", () => {
     const r = montarPerformanceNewline({
       base,
       competencias: comp,
       agregados: ag,
       clientesPF: pf,
       clientesNL: nl,
-      decisoes: [{ cod_cliente: 2, status: "pendente", agrupamento: "pendente" }],
+      decisoes: [{ cod_cliente: 3, status: "ambigua", agrupamento: "pendente" }],
     });
     const beta = r.linhas.find((l) => l.razao_social === "GRUPO BETA")!;
-    expect(beta.vinculo.status).toBe("grupo_pendente");
-    expect(r.diagnostico.codigos_pendentes).toEqual([2, 3]);
+    expect(beta.vinculo.status).toBe("ambigua");
     expect(r.linhas.some((l) => l.vinculo.cod_clientes.includes(2))).toBe(false);
+    expect(r.diagnostico.codigos_pendentes).toEqual([2, 3]);
   });
 
   it("vínculo marcado explicitamente como ambíguo bloqueia o código", () => {
@@ -198,7 +245,7 @@ describe("montarPerformanceNewline", () => {
     expect(r.diagnostico.total_newline).toBe(1672);
     expect(r.diagnostico.total_sem_familia).toBe(77);
     expect(r.diagnostico.total_sem_cliente).toBe(5);
-    expect(r.diagnostico.total_atribuido).toBe(990);
+    expect(r.diagnostico.total_atribuido).toBe(1590); // ALFA 900 + grupo BETA 600 + novo 90
   });
 
   it("compara célula a célula apenas linhas com vínculo confiável", () => {
@@ -210,8 +257,8 @@ describe("montarPerformanceNewline", () => {
       clientesNL: nl,
     });
     const c = compararComBase(base, r);
-    expect(c.total).toBe(1);
-    expect(c.dentro).toBe(1);
+    expect(c.total).toBe(2); // ALFA e o grupo BETA (consolidador); GAMA ambígua fica fora
+    expect(c.dentro).toBe(2);
     expect(c.dif_pct).toBe(0);
   });
 
@@ -345,35 +392,59 @@ it("atribui os quatro códigos ROVA à linha consolidada mesmo com uma filial an
     base: { ...base, rows: linhas },
     competencias: [comp[0]],
     clientesPF: membros.map(([codigo, razao_social]) => ({
-      id: String(codigo), codigo_erp: String(codigo), razao_social, nome_fantasia: null,
+      id: String(codigo),
+      codigo_erp: String(codigo),
+      razao_social,
+      nome_fantasia: null,
     })),
     clientesNL: membros.map(([codigo, razao]) => ({
-      codigo, razao, fantasia: null, consolidador: 5026, consolidador_nome: membros[1][1],
-      status: "A", categoria: null,
+      codigo,
+      razao,
+      fantasia: null,
+      consolidador: 5026,
+      consolidador_nome: membros[1][1],
+      status: "A",
+      categoria: null,
     })),
     decisoes: [{ cod_cliente: 5026, status: "confirmada", agrupamento: "grupo_confirmado" }],
-    agregados: membros.map(([cod_cliente]) => ({ cod_cliente, competencia: comp[0], familia: "PERFIL", valor: 10 })),
+    agregados: membros.map(([cod_cliente]) => ({
+      cod_cliente,
+      competencia: comp[0],
+      familia: "PERFIL",
+      valor: 10,
+    })),
   });
   expect(r.linhas).toHaveLength(2);
   expect(r.linhas[0].vinculo.status).toBe("conflito");
   expect(r.linhas[1]).toMatchObject({
     vinculo: { status: "grupo_confirmado", cod_clientes: [4832, 5026, 6001, 6003] },
-    realizado: { PERFIL: 40 }, metas: { PERFIL: 30 },
+    realizado: { PERFIL: 40 },
+    metas: { PERFIL: 30 },
   });
   expect(r.diagnostico.total_atribuido).toBe(40);
 });
 
 it("usa o vínculo explícito pela identidade PoolFlux e não reaproveita código ambíguo", () => {
   const r = montarPerformanceNewline({
-    base: { ...base, rows: [{ ordem: 1, razao_social: "CADASTRO VALIDADO", categoria: null, metas: {} }] },
+    base: {
+      ...base,
+      rows: [{ ordem: 1, razao_social: "CADASTRO VALIDADO", categoria: null, metas: {} }],
+    },
     competencias: [comp[0]],
-    clientesPF: [{ id: "cliente", codigo_erp: null, razao_social: "CADASTRO VALIDADO", nome_fantasia: null }],
+    clientesPF: [
+      { id: "cliente", codigo_erp: null, razao_social: "CADASTRO VALIDADO", nome_fantasia: null },
+    ],
     clientesNL: nl,
     decisoes: [
       { cod_cliente: 1, client_id: "cliente", status: "confirmada", agrupamento: "pendente" },
       { cod_cliente: 3, status: "ambigua", agrupamento: "pendente" },
     ],
-    agregados: [1, 3].map((cod_cliente) => ({ cod_cliente, competencia: comp[0], familia: "PERFIL", valor: 10 })),
+    agregados: [1, 3].map((cod_cliente) => ({
+      cod_cliente,
+      competencia: comp[0],
+      familia: "PERFIL",
+      valor: 10,
+    })),
   });
   expect(r.linhas).toHaveLength(1);
   expect(r.linhas[0].vinculo.cod_clientes).toEqual([1]);

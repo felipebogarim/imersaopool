@@ -2,6 +2,10 @@
 // faturamento real da Newline, usando as metas do upload-base (manual) do PoolFlux.
 // Regras: metas continuam no PoolFlux; o realizado vem só de clientes com vínculo confiável;
 // cada código de cliente entra em no máximo uma linha; pendências ficam identificadas.
+// Agrupamento: o CÓDIGO CONSOLIDADOR do cadastro ERP (VW_DIM_CLIENTES.CONSOLIDADOR) define o grupo.
+// Um cliente vinculado a qualquer cadastro do consolidador soma todos os cadastros dele,
+// automaticamente; não há decisão manual de "somar ou não". Vendas dos cadastros corporativos
+// (grupo/categoria "Corporativo" no ERP) entram no total do grupo e ficam identificadas à parte.
 import { NEWLINE_FAMILIAS, familiaDoUpload, normTexto, type NewlineFamilia } from "./newline-fat";
 
 import { centavosNewline, somarCentavos } from "./newline-valores";
@@ -44,6 +48,27 @@ export interface ClienteNL {
   consolidador_nome: string | null;
   status: string | null;
   categoria: string | null;
+  /** GRUPO_CLIENTE do ERP (G1, G2+, Corporativo...), quando a fonte o traz. */
+  grupo?: string | null;
+  /** Cadastro corporativo já marcado na fonte (coluna derivada no banco). */
+  corporativo?: boolean | null;
+}
+
+/** Cadastro corporativo do ERP: grupo ou categoria "Corporativo" (ou a marca já derivada no banco). */
+export function cadastroCorporativo(
+  c: Pick<ClienteNL, "categoria" | "grupo" | "corporativo"> | undefined,
+) {
+  if (!c) return false;
+  if (c.corporativo != null) return c.corporativo === true;
+  return normTexto(c.grupo) === "CORPORATIVO" || normTexto(c.categoria) === "CORPORATIVO";
+}
+
+/** Vendas corporativas contidas no realizado da linha (já somadas ao total; base para filtro). */
+export interface VendasCorporativas {
+  cod_clientes: number[];
+  realizado: Record<string, number>;
+  valor_sem_familia: number;
+  total: number;
 }
 export type Agrupamento = "grupo_confirmado" | "individual_confirmado" | "pendente";
 export interface LinkDecisao {
@@ -92,6 +117,10 @@ export interface LinhaNewline {
   media: Record<string, number>;
   mensal: Record<string, Record<string, number>>; // familia -> competencia -> valor
   valor_sem_familia: number;
+  /** Parte do realizado vinda de cadastros corporativos do grupo (ausente quando não há). */
+  corporativo?: VendasCorporativas;
+  /** Código consolidador do ERP que define o grupo da linha (null: sem vínculo). */
+  consolidador?: number | null;
   vinculo: { status: StatusVinculo; cod_clientes: number[]; motivo: string };
 }
 export interface ResultadoNewline {
@@ -106,6 +135,8 @@ export interface ResultadoNewline {
     total_sem_cliente: number;
     total_codigos_pendentes: number;
     codigos_pendentes: number[];
+    /** Faturamento de cadastros corporativos atribuído a linhas (com e sem família; já somado). */
+    total_corporativo: number;
     familias_fora_do_upload: string[];
     linhas_por_status: Record<string, number>;
   };
@@ -217,84 +248,80 @@ export function montarPerformanceNewline(args: {
     [...decisao.values()].filter((d) => d.status === "ambigua").map((d) => d.cod_cliente),
   );
 
-  function vincular(nome: string): LinhaNewline["vinculo"] {
+  const consolidadorDe = (codigo: number) => nl.get(codigo)?.consolidador ?? codigo;
+  const membrosDe = (cs: number) => [...(membros.get(cs) ?? [cs])].sort((a, b) => a - b);
+
+  function vincular(nome: string): LinhaNewline["vinculo"] & { consolidador: number | null } {
     const n = normTexto(nome);
-    const grupos = [...(consoPorNome.get(n) ?? [])];
     const explicitos = explicitosPorNome.get(n);
     const cands = [...(explicitos ?? pfPorNome.get(n) ?? [])];
-    // Só um "ambigua" explícito bloqueia o código. "pendente" é o estado padrão da tabela de vínculos
-    // (inclusive quando o administrador reabre a decisão de um grupo no código do consolidador) e não
-    // pode tirar a linha do fluxo de agrupamento nem liberar os códigos reservados do grupo.
+    const semGrupo = (v: LinhaNewline["vinculo"]) => ({ ...v, consolidador: null });
+    // Só um "ambigua" explícito bloqueia o código. "pendente" é o estado padrão da tabela de vínculos.
     for (const c of cands) {
       const d = decisao.get(c);
       if (d && d.status === "ambigua")
-        return {
+        return semGrupo({
           status: "ambigua",
           cod_clientes: [],
           motivo: `vínculo do código ${c} marcado como ${d.status}`,
-        };
+        });
     }
-    if (grupos.length > 1)
-      return {
+    // O grupo é o consolidador do ERP: dos cadastros que casam pelo código (cadastro PoolFlux ou
+    // vínculo confirmado) e do nome exato do próprio consolidador. Sem similaridade de nome.
+    const consolidadores = new Set<number>([
+      ...cands.map(consolidadorDe),
+      ...(consoPorNome.get(n) ?? []),
+    ]);
+    if (consolidadores.size > 1)
+      return semGrupo({
         status: "ambigua",
         cod_clientes: [],
-        motivo: `nome corresponde a ${grupos.length} consolidadores`,
-      };
-    if (grupos.length === 1) {
-      const cs = grupos[0];
-      const ms = [...(membros.get(cs) ?? [])].sort((a, b) => a - b);
-      const ag = decisao.get(cs)?.agrupamento ?? "pendente";
-      if (ag === "grupo_confirmado" && ms.some((m) => decisao.get(m)?.status === "ambigua")) {
+        motivo: `nome corresponde a ${consolidadores.size} consolidadores (${[...consolidadores]
+          .sort((a, b) => a - b)
+          .join(", ")})`,
+      });
+    if (consolidadores.size === 1) {
+      const [cs] = [...consolidadores];
+      const ms = membrosDe(cs);
+      const bloqueado = ms.find((m) => decisao.get(m)?.status === "ambigua");
+      if (bloqueado !== undefined) {
         ms.forEach((m) => reservadosPendentes.add(m));
-        return {
+        return semGrupo({
           status: "ambigua",
           cod_clientes: [],
-          motivo: `grupo ${cs} contém vínculo ambíguo`,
-        };
+          motivo: `consolidador ${cs} contém vínculo ambíguo (código ${bloqueado})`,
+        });
       }
-      if (ag === "grupo_confirmado")
+      if (ms.length > 1)
         return {
           status: "grupo_confirmado",
           cod_clientes: ms,
-          motivo: `consolidador ${cs} confirmado como grupo (${ms.length} cadastros)`,
+          motivo: `consolidador ${cs} do ERP (${ms.length} cadastros)`,
+          consolidador: cs,
         };
-      if (ag === "individual_confirmado" && cands.length === 1)
-        return {
-          status: "confirmada",
-          cod_clientes: cands,
-          motivo: `consolidador ${cs} confirmado como cadastro individual`,
-        };
-      ms.forEach((m) => reservadosPendentes.add(m));
-      return {
-        status: "grupo_pendente",
-        cod_clientes: [],
-        motivo: `nome do consolidador ${cs} (${ms.length} cadastros); composição histórica não confirmada`,
-      };
-    }
-    if (cands.length === 1)
       return {
         status: "confirmada",
-        cod_clientes: cands,
+        cod_clientes: ms,
         motivo: explicitos
           ? "vínculo de cliente confirmado no PoolFlux"
           : "nome → cadastro PoolFlux com código ERP único",
+        consolidador: cs,
       };
-    if (cands.length > 1)
-      return {
-        status: "ambigua",
-        cod_clientes: [],
-        motivo: `${cands.length} cadastros PoolFlux com o mesmo nome`,
-      };
+    }
     const porNomeNL = args.clientesNL.filter(
       (c) => normTexto(c.razao) === n || normTexto(c.fantasia) === n,
     );
     if (porNomeNL.length === 1)
-      return {
+      return semGrupo({
         status: "provavel",
         cod_clientes: [],
         motivo: `só o nome coincide com o código ${porNomeNL[0].codigo} (sem cadastro PoolFlux)`,
-      };
-    return { status: "nao_encontrada", cod_clientes: [], motivo: "sem cadastro correspondente" };
+      });
+    return semGrupo({
+      status: "nao_encontrada",
+      cod_clientes: [],
+      motivo: "sem cadastro correspondente",
+    });
   }
 
   function valores(cods: number[]) {
@@ -302,69 +329,93 @@ export function montarPerformanceNewline(args: {
     const media: Record<string, number> = {};
     const mensal: Record<string, Record<string, number>> = {};
     let semFam = 0;
+    const corp = { cods: [] as number[], fam: {} as Record<string, number>, semFam: 0, total: 0 };
     for (const c of cods) {
       const e = porCodigo.get(c);
       if (!e) continue;
+      const ehCorp = cadastroCorporativo(nl.get(c));
+      if (ehCorp) {
+        corp.cods.push(c);
+        corp.semFam = somarCentavos(corp.semFam, e.semFam);
+        corp.total = somarCentavos(corp.total, e.semFam);
+      }
       semFam = somarCentavos(semFam, e.semFam);
       for (const [f, m] of e.fam) {
         for (const [comp, v] of m) {
           mensal[f] = mensal[f] ?? {};
           mensal[f][comp] = somarCentavos(mensal[f][comp] ?? 0, v);
           realizado[f] = somarCentavos(realizado[f] ?? 0, v);
+          if (ehCorp) {
+            corp.fam[f] = somarCentavos(corp.fam[f] ?? 0, v);
+            corp.total = somarCentavos(corp.total, v);
+          }
         }
       }
     }
+    const corporativo: VendasCorporativas | undefined = corp.cods.length
+      ? {
+          cod_clientes: corp.cods,
+          realizado: Object.fromEntries(Object.entries(corp.fam).map(([f, v]) => [f, v / 100])),
+          valor_sem_familia: corp.semFam / 100,
+          total: corp.total / 100,
+        }
+      : undefined;
     for (const f of Object.keys(realizado)) {
       media[f] = realizado[f] / (100 * competencias.length);
       realizado[f] /= 100;
       for (const comp of Object.keys(mensal[f])) mensal[f][comp] /= 100;
     }
-    return { realizado, media, mensal, semFam: semFam / 100 };
+    return { realizado, media, mensal, semFam: semFam / 100, corporativo };
   }
 
   const linhas: LinhaNewline[] = [];
   const baseOrdenada = [...base.rows].sort((a, b) => a.ordem - b.ordem);
-  const propostas = baseOrdenada.map((row) => ({ row, vinculo: vincular(row.razao_social) }));
-  const ocupacoesGrupo = new Map<number, number>();
-  for (const { vinculo } of propostas) {
-    if (vinculo.status !== "grupo_confirmado") continue;
-    for (const codigo of vinculo.cod_clientes)
-      ocupacoesGrupo.set(codigo, (ocupacoesGrupo.get(codigo) ?? 0) + 1);
+  const propostas = baseOrdenada.map((row) => {
+    const { consolidador, ...vinculo } = vincular(row.razao_social);
+    return { row, vinculo: vinculo as LinhaNewline["vinculo"], consolidador };
+  });
+  // Cada consolidador entra em uma única linha. Se várias linhas da carteira caem no mesmo
+  // consolidador, fica a que tem o nome do próprio consolidador (grupo canônico, mesmo que uma filial
+  // apareça antes); sem uma única canônica, todas ficam em conflito e o grupo é reservado.
+  const nomeCanonico = (cs: number) =>
+    normTexto(nl.get(cs)?.consolidador_nome ?? nl.get(membrosDe(cs)[0])?.consolidador_nome);
+  const porConsolidador = new Map<number, typeof propostas>();
+  for (const p of propostas) {
+    if (p.consolidador == null || !VINCULO_CONFIAVEL.has(p.vinculo.status)) continue;
+    porConsolidador.set(p.consolidador, [...(porConsolidador.get(p.consolidador) ?? []), p]);
   }
-  for (const [codigo, qtd] of ocupacoesGrupo) {
-    if (qtd > 1) reservadosPendentes.add(codigo);
+  for (const [cs, ps] of porConsolidador) {
+    if (ps.length === 1) continue;
+    const canonicas = ps.filter((p) => normTexto(p.row.razao_social) === nomeCanonico(cs));
+    const vencedora = canonicas.length === 1 ? canonicas[0] : null;
+    if (!vencedora) membrosDe(cs).forEach((m) => reservadosPendentes.add(m));
+    for (const p of ps) {
+      if (p === vencedora) continue;
+      p.vinculo = {
+        status: "conflito",
+        cod_clientes: [],
+        motivo: `consolidador ${cs} em mais de uma linha da carteira`,
+      };
+      p.consolidador = null;
+    }
   }
-  // O grupo canônico tem prioridade sobre uma filial que apareça antes na planilha.
   for (const proposta of propostas) {
     const v = proposta.vinculo;
-    if (v.status !== "grupo_confirmado") continue;
-    if (v.cod_clientes.some((c) => reservadosPendentes.has(c))) {
-      v.cod_clientes.forEach((c) => reservadosPendentes.add(c));
+    if (!VINCULO_CONFIAVEL.has(v.status)) continue;
+    if (v.cod_clientes.some((c) => usados.has(c) || reservadosPendentes.has(c))) {
       proposta.vinculo = {
         status: "conflito",
         cod_clientes: [],
-        motivo: "grupo confirmado em mais de uma linha",
+        motivo: "código atribuído a outra linha ou reservado por vínculo ambíguo",
       };
-    } else {
-      v.cod_clientes.forEach((c) => usados.add(c));
-    }
+      proposta.consolidador = null;
+    } else v.cod_clientes.forEach((c) => usados.add(c));
   }
-  for (const { row: r, vinculo } of propostas) {
-    let v = vinculo;
-    if (v.status !== "grupo_confirmado") {
-      if (v.cod_clientes.some((c) => usados.has(c) || reservadosPendentes.has(c))) {
-        v = {
-          status: "conflito",
-          cod_clientes: [],
-          motivo: "código atribuído a outra linha ou reservado para decisão de agrupamento",
-        };
-      }
-      v.cod_clientes.forEach((c) => usados.add(c));
-    }
+  for (const { row: r, vinculo: v, consolidador } of propostas) {
     const confiavel = VINCULO_CONFIAVEL.has(v.status);
     const val = confiavel
       ? valores(v.cod_clientes)
-      : { realizado: {}, media: {}, mensal: {}, semFam: 0 };
+      : { realizado: {}, media: {}, mensal: {}, semFam: 0, corporativo: undefined };
     if (confiavel) {
       // vínculo confiável sem venda numa família com meta: o realizado real é zero (farol "sem compra")
       for (const [f, m] of Object.entries(r.metas ?? {})) {
@@ -397,26 +448,43 @@ export function montarPerformanceNewline(args: {
       media: modalidade === "media" ? val.media : {},
       mensal: val.mensal,
       valor_sem_familia: val.semFam,
+      ...(val.corporativo ? { corporativo: val.corporativo } : {}),
+      consolidador: confiavel ? consolidador : null,
       vinculo: v,
     });
   }
 
   // clientes com faturamento e sem linha no upload-base (sem meta)
   let ordem = baseOrdenada.reduce((m, r) => Math.max(m, r.ordem), 0);
-  const extras = [...porCodigo.keys()]
-    .filter((c) => !usados.has(c) && !reservadosPendentes.has(c))
-    .sort((a, b) => a - b);
-  for (const c of extras) {
-    const val = valores([c]);
+  // Faturados sem linha na carteira: uma linha por consolidador do ERP, com os cadastros livres dele.
+  const extrasPorConsolidador = new Map<number, number[]>();
+  for (const c of [...porCodigo.keys()].sort((a, b) => a - b)) {
+    if (usados.has(c) || reservadosPendentes.has(c)) continue;
+    const cs = consolidadorDe(c);
+    // Consolidador com cadastro marcado como ambíguo fica inteiro reservado (sem soma parcial).
+    if (membrosDe(cs).some((m) => decisao.get(m)?.status === "ambigua")) {
+      membrosDe(cs).forEach((m) => reservadosPendentes.add(m));
+      continue;
+    }
+    extrasPorConsolidador.set(cs, [...(extrasPorConsolidador.get(cs) ?? []), c]);
+  }
+  for (const [cs, cods] of [...extrasPorConsolidador].sort((a, b) => a[0] - b[0])) {
+    const val = valores(cods);
     if (!Object.keys(val.realizado).length && !val.semFam) continue;
-    usados.add(c);
-    const pf = pfPorCodigo.get(c);
-    const cad = nl.get(c);
+    cods.forEach((c) => usados.add(c));
+    const principal = cods.includes(cs) ? cs : cods[0];
+    const pf = pfPorCodigo.get(cs) ?? pfPorCodigo.get(principal);
+    const cad = nl.get(cs) ?? nl.get(principal);
+    const grupo = cods.length > 1;
     linhas.push({
-      razao_social: pf?.razao_social || cad?.razao || `CLIENTE NEWLINE ${c}`,
+      razao_social:
+        pf?.razao_social ||
+        (grupo ? nl.get(principal)?.consolidador_nome : null) ||
+        cad?.razao ||
+        `CLIENTE NEWLINE ${principal}`,
       ...(() => {
         const o = resolverCategoriaOficial({
-          erp: categoriaErpDosCodigos(args.clientesNL, [c]),
+          erp: categoriaErpDosCodigos(args.clientesNL, cods),
           cadastro: pf?.categoria ?? null,
         });
         return {
@@ -435,15 +503,25 @@ export function montarPerformanceNewline(args: {
       media: modalidade === "media" ? val.media : {},
       mensal: val.mensal,
       valor_sem_familia: val.semFam,
+      ...(val.corporativo ? { corporativo: val.corporativo } : {}),
+      consolidador: nl.has(principal) ? cs : null,
       vinculo: {
         status: "confirmada_sem_meta",
-        cod_clientes: [c],
-        motivo: "faturado pelo representante; sem linha/meta no upload-base",
+        cod_clientes: cods,
+        motivo: grupo
+          ? `faturado pelo representante; consolidador ${cs} do ERP (${cods.length} cadastros), sem meta`
+          : "faturado pelo representante; sem linha/meta no upload-base",
       },
     });
   }
 
   let atribuido = 0;
+  let corporativoAtribuido = 0;
+  for (const l of linhas)
+    corporativoAtribuido = somarCentavos(
+      corporativoAtribuido,
+      Math.round((l.corporativo?.total ?? 0) * 100),
+    );
   for (const l of linhas)
     for (const c of l.vinculo.cod_clientes) {
       const e = porCodigo.get(c);
@@ -474,6 +552,7 @@ export function montarPerformanceNewline(args: {
       total_sem_cliente: semCliente / 100,
       total_codigos_pendentes: totPend / 100,
       codigos_pendentes: pendentes,
+      total_corporativo: corporativoAtribuido / 100,
       familias_fora_do_upload: [...familiasFora],
       linhas_por_status: porStatus,
     },
