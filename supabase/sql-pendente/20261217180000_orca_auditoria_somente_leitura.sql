@@ -17,6 +17,9 @@
 --      se o cliente abandonar); no PG17, transaction_timeout de 120 s como segunda barreira.
 
 BEGIN;
+-- CREATE POLICY exige lock exclusivo: se alguma tabela estiver ocupada, falha em 3 s (tudo desfeito;
+-- basta reaplicar) em vez de enfileirar e travar as consultas do app enquanto espera.
+SET LOCAL lock_timeout = '3s';
 
 -- 0. Pré-condições (nada é alterado se falharem)
 DO $$
