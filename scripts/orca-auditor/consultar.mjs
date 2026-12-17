@@ -77,10 +77,11 @@ async function verificar() {
   for (const [nome, sql, deveFuncionar] of provas) {
     const r = await consultar(sql);
     const funcionou = r.status === 200;
-    const certo = funcionou === deveFuncionar;
+    // Recusa válida só quando o banco recusa (422); 5xx/4xx da rota não provam o bloqueio.
+    const certo = deveFuncionar ? funcionou : r.status === 422;
     ok &&= certo;
     console.log(
-      `${certo ? "ok   " : "FALHA"} ${nome}: ${funcionou ? JSON.stringify(r.linhas) : r.error}`,
+      `${certo ? "ok   " : "FALHA"} ${nome}: ${funcionou ? JSON.stringify(r.linhas) : `${r.status} ${r.error}`}`,
     );
   }
   if (!ok) process.exit(1);
