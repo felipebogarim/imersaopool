@@ -4,6 +4,7 @@ import {
   ORCA_AUDITORIA_CORPO_MAXIMO,
   ORCA_AUDITORIA_LIMITE_LINHAS,
   ORCA_AUDITORIA_PATH,
+  ORCA_AUDITORIA_REVISAO,
   ORCA_AUDITORIA_TEMPO_MS,
   assinaturaAuditoriaConfere,
   consultaAuditoria,
@@ -24,7 +25,11 @@ export type DependenciasAuditoria = {
 const resposta = (status: number, corpo: unknown) =>
   new Response(JSON.stringify(corpo), {
     status,
-    headers: { "content-type": "application/json", "cache-control": "no-store" },
+    headers: {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+      "x-orca-auditoria-revisao": ORCA_AUDITORIA_REVISAO,
+    },
   });
 
 const rpcPadrao: Rpc = async (fn, args, sinal) => {
@@ -105,7 +110,9 @@ export async function handleOrcaAuditoriaRequest(
     return resposta(200, data);
   } catch (e) {
     if (sinal.aborted) return resposta(504, { error: "tempo esgotado (60 s)" });
-    console.error("[orca-auditoria]", e instanceof Error ? `${e.name}: ${e.message}` : "erro");
-    return resposta(500, { error: "falha ao executar a auditoria" });
+    // Só chega aqui requisição com assinatura válida: o detalhe vai apenas ao Orca e ao log.
+    const detalhe = (e instanceof Error ? `${e.name}: ${e.message}` : "erro").slice(0, 300);
+    console.error("[orca-auditoria]", detalhe);
+    return resposta(500, { error: "falha ao executar a auditoria", detalhe });
   }
 }

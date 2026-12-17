@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   ORCA_AUDITORIA_CHAVE_PUBLICA,
   ORCA_AUDITORIA_PATH,
+  ORCA_AUDITORIA_REVISAO,
   assinaturaAuditoriaConfere,
   mensagemAssinada,
   sha256Hex,
@@ -167,7 +168,33 @@ describe("canal de auditoria somente leitura do Orca", () => {
       agora: () => AGORA,
     });
     expect(r.status).toBe(200);
+    expect(r.headers.get("x-orca-auditoria-revisao")).toBe(ORCA_AUDITORIA_REVISAO);
     expect(await r.json()).toEqual({ linhas: [{ via: "cliente" }], truncado: false });
+  });
+
+  it("falha inesperada após a assinatura: 500 com detalhe só para o Orca", async () => {
+    const r = await handleOrcaAuditoriaRequest(await requisicao(corpo), {
+      ...bancoSimulado(),
+      rpc: async () => {
+        throw new TypeError("quebrou");
+      },
+    });
+    expect(r.status).toBe(500);
+    expect(await r.json()).toEqual({
+      error: "falha ao executar a auditoria",
+      detalhe: "TypeError: quebrou",
+    });
+    const sem = await handleOrcaAuditoriaRequest(
+      await requisicao(corpo, { chave: outra.privateKey }),
+      {
+        ...bancoSimulado(),
+        rpc: async () => {
+          throw new TypeError("quebrou");
+        },
+      },
+    );
+    expect(sem.status).toBe(401);
+    expect(await sem.json()).toEqual({ error: "não autorizado" });
   });
 
   it("a chave pública publicada no app é uma chave Ed25519 válida", async () => {

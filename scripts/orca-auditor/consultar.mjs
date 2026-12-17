@@ -46,7 +46,7 @@ export async function consultar(sql, limite) {
     signal: AbortSignal.timeout(90_000),
   });
   const json = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
-  return { status: r.status, ...json };
+  return { status: r.status, revisao: r.headers.get("x-orca-auditoria-revisao"), ...json };
 }
 
 async function verificar() {
@@ -74,14 +74,21 @@ async function verificar() {
     ["dois comandos", "SELECT 1; DELETE FROM public.performance_goal_items", false],
   ];
   let ok = true;
+  let revisao;
   for (const [nome, sql, deveFuncionar] of provas) {
     const r = await consultar(sql);
+    if (revisao === undefined) {
+      revisao = r.revisao;
+      console.log(
+        `revisão publicada da rota: ${revisao ?? "anterior a 2026-12-17.3 (sem cabeçalho)"}`,
+      );
+    }
     const funcionou = r.status === 200;
     // Recusa válida só quando o banco recusa (422); 5xx/4xx da rota não provam o bloqueio.
     const certo = deveFuncionar ? funcionou : r.status === 422;
     ok &&= certo;
     console.log(
-      `${certo ? "ok   " : "FALHA"} ${nome}: ${funcionou ? JSON.stringify(r.linhas) : `${r.status} ${r.error}`}`,
+      `${certo ? "ok   " : "FALHA"} ${nome}: ${funcionou ? JSON.stringify(r.linhas) : `${r.status} ${r.error}${r.detalhe ? ` (${r.detalhe})` : ""}`}`,
     );
   }
   if (!ok) process.exit(1);

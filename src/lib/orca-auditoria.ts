@@ -13,6 +13,8 @@ export const ORCA_AUDITORIA_PATH = "/api/public/orca-auditoria";
 /** Chave pública Ed25519 (32 bytes, base64). A privada correspondente fica só na VPS. */
 export const ORCA_AUDITORIA_CHAVE_PUBLICA = "iS5HNVdprhfQV+yDvJPTd9GRozugQsJshbrr+ndS2LY=";
 export const ORCA_AUDITORIA_VERSAO = "ORCA-AUDITORIA-V1";
+/** Revisão do código da rota, devolvida no cabeçalho x-orca-auditoria-revisao (conferir o Publish). */
+export const ORCA_AUDITORIA_REVISAO = "2026-12-17.3";
 export const ORCA_AUDITORIA_JANELA_MS = 5 * 60 * 1000;
 export const ORCA_AUDITORIA_CORPO_MAXIMO = 256 * 1024;
 export const ORCA_AUDITORIA_LIMITE_LINHAS = 20_000;
