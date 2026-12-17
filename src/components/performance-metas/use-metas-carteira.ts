@@ -57,6 +57,8 @@ export type CarteiraRow = {
   periodoLabel: string | null;
   /** Newline sem atingimento: o motivo (pendência, sem meta, falha de consulta). */
   situacao: string | null;
+  /** True enquanto os indicadores Newline ainda estão sendo carregados em lote. */
+  indicadoresCarregando: boolean;
 };
 
 type InvestigacoesClient = {
@@ -207,16 +209,31 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
         const metasIaPainelCount = revStatus?.iaPainel ?? 0;
 
         const nl = repId ? newline?.get(repId) : undefined;
-        const base = {
-          totalPct: sanitizeRatio(r.total_pct),
-          familiaPct: (r.familia_pct ?? {}) as Record<string, number | null>,
-          metasStatus: (r.metas_status ?? {}) as Record<string, FarolStatus | null>,
-          categoria: r.categoria,
-          fonte: "planilha" as const,
-          periodoLabel: upload?.periodo_label ?? null,
-          situacao: null as string | null,
-        };
-        const ind = nl ? indicadoresNewline(nl, r.razao_social, r.categoria) : base;
+        const aguardandoNewline = loadingNewline && !newline;
+        const base = aguardandoNewline
+          ? {
+              totalPct: null,
+              familiaPct: {} as Record<string, number | null>,
+              metasStatus: {} as Record<string, FarolStatus | null>,
+              categoria: r.categoria,
+              fonte: "planilha" as const,
+              periodoLabel: null,
+              situacao: null as string | null,
+              indicadoresCarregando: true,
+            }
+          : {
+              totalPct: sanitizeRatio(r.total_pct),
+              familiaPct: (r.familia_pct ?? {}) as Record<string, number | null>,
+              metasStatus: (r.metas_status ?? {}) as Record<string, FarolStatus | null>,
+              categoria: r.categoria,
+              fonte: "planilha" as const,
+              periodoLabel: upload?.periodo_label ?? null,
+              situacao: null as string | null,
+              indicadoresCarregando: false,
+            };
+        const ind = nl
+          ? { ...indicadoresNewline(nl, r.razao_social, r.categoria), indicadoresCarregando: false }
+          : base;
 
         return {
           id: r.id,
@@ -233,7 +250,16 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
         };
       })
       .filter((r) => !restrictToRepIds || (r.repId != null && restrictToRepIds.includes(r.repId)));
-  }, [allRows, uploads, reps, restrictToRepIds, reviewedMap, investigacoes, newline]);
+  }, [
+    allRows,
+    uploads,
+    reps,
+    restrictToRepIds,
+    reviewedMap,
+    investigacoes,
+    newline,
+    loadingNewline,
+  ]);
 
   const visibleReps = useMemo(
     () => (restrictToRepIds ? reps.filter((r) => restrictToRepIds.includes(r.id)) : reps),

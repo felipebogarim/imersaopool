@@ -5,6 +5,7 @@
 
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { limparCacheNewline } from "@/lib/performance-newline-cliente";
 import { useServerFn } from "@tanstack/react-start";
 import { Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -134,6 +135,7 @@ function MinimosMassaDialog({
       );
     } finally {
       setRodando(false);
+      limparCacheNewline();
       await queryClient.invalidateQueries({ queryKey: ["performance-metas"] });
     }
   };

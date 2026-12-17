@@ -16,6 +16,7 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { FAROL_CELL_CLASS, statusFromRatio } from "@/lib/performance-farol";
 import { sanitizeRatio } from "@/lib/performance-metrics";
+import { limparCacheNewline } from "@/lib/performance-newline-cliente";
 import { type CanonicalFamily } from "@/lib/client-bi-familias";
 import {
   BASE_FONTE_LABEL,
@@ -395,9 +396,9 @@ export function MetasPainel({
       setGoals(res.state);
       setDrafts((prev) => mergeSaved(prev, hydrated, role));
       setSavedDrafts((prev) => mergeSaved(prev, hydrated, role));
-      // BI Metas: a "meta atual" reflete a edição na próxima visualização.
-      void queryClient.invalidateQueries({ queryKey: ["performance-metas", "bi"] });
-      void queryClient.invalidateQueries({ queryKey: ["performance-metas", "historico"] });
+      // Invalida o cache curto Newline e as consultas do módulo Metas para refletir imediatamente.
+      limparCacheNewline();
+      void queryClient.invalidateQueries({ queryKey: ["performance-metas"] });
       toast.success(`${unsaved.length} portfólio(s) salvo(s).`, {
         description: `Meta do ${semestreMeta.titulo} (${semestreMeta.faixa}).`,
       });

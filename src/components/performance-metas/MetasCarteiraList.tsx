@@ -121,6 +121,19 @@ export function MetasCarteiraList({
   const [pagina, setPagina] = useState(0);
   const [mostrarTodos, setMostrarTodos] = useState(false);
 
+  useEffect(() => {
+    setPagina(0);
+  }, [
+    search,
+    repFilter,
+    categoryFilter,
+    familyFilter,
+    zeroFilter,
+    revisadoOnly,
+    ocultarInativos,
+    ocultarZero,
+  ]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter((r) => {
@@ -535,11 +548,22 @@ export function MetasCarteiraList({
                       <td
                         className={cn(
                           "px-2 sm:px-4 py-2.5 text-center font-bold border-r border-border/50 tabular-nums whitespace-nowrap",
-                          totalStatus && FAROL_CELL_CLASS[totalStatus],
+                          !row.indicadoresCarregando &&
+                            totalStatus &&
+                            FAROL_CELL_CLASS[totalStatus],
                         )}
-                        title={row.situacao ?? undefined}
+                        title={
+                          row.indicadoresCarregando
+                            ? "Carregando indicadores Newline…"
+                            : (row.situacao ?? undefined)
+                        }
                       >
-                        {row.totalPct == null && row.situacao ? (
+                        {row.indicadoresCarregando ? (
+                          <span
+                            className="inline-block h-4 w-10 animate-pulse rounded bg-muted"
+                            aria-label="Carregando indicador"
+                          />
+                        ) : row.totalPct == null && row.situacao ? (
                           <span
                             className="cursor-help text-muted-foreground underline decoration-dotted"
                             aria-label={row.situacao}
@@ -558,10 +582,14 @@ export function MetasCarteiraList({
                             key={f}
                             className={cn(
                               "px-3 py-2.5 text-center text-[10px] border-r border-border/50 tabular-nums font-bold",
-                              status && FAROL_CELL_CLASS[status],
+                              !row.indicadoresCarregando && status && FAROL_CELL_CLASS[status],
                             )}
                           >
-                            {fmtPct(ratio)}
+                            {row.indicadoresCarregando ? (
+                              <span className="inline-block h-3.5 w-8 animate-pulse rounded bg-muted" />
+                            ) : (
+                              fmtPct(ratio)
+                            )}
                           </td>
                         );
                       })}
