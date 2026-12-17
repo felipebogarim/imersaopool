@@ -1,23 +1,24 @@
 import {
+  NONCE_RE,
   ORCA_AUDITORIA_CHAVE_PUBLICA,
   ORCA_AUDITORIA_CORPO_MAXIMO,
   ORCA_AUDITORIA_LIMITE_LINHAS,
+  ORCA_AUDITORIA_PATH,
   ORCA_AUDITORIA_TEMPO_MS,
   assinaturaAuditoriaConfere,
   consultaAuditoria,
   dentroDaJanelaAuditoria,
-  type ConsultaAuditoria,
+  mensagemAssinada,
+  sha256Hex,
 } from "./orca-auditoria";
 
-type Executar = (
-  c: Required<ConsultaAuditoria>,
-  sinal: AbortSignal,
-) => Promise<{ data: unknown; error: { message: string } | null }>;
+type RespostaRpc = { data: unknown; error: { message: string } | null };
+type Rpc = (fn: string, args: Record<string, unknown>, sinal: AbortSignal) => Promise<RespostaRpc>;
 
 export type DependenciasAuditoria = {
   chavePublica?: string;
   agora?: () => number;
-  executar?: Executar;
+  rpc?: Rpc;
 };
 
 const resposta = (status: number, corpo: unknown) =>
@@ -26,24 +27,46 @@ const resposta = (status: number, corpo: unknown) =>
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });
 
+const rpcPadrao: Rpc = async (fn, args, sinal) => {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  // Funções fora dos tipos gerados; só a service_role as executa (ver o SQL da auditoria).
+  const rpc = supabaseAdmin.rpc as unknown as (
+    f: string,
+    a: Record<string, unknown>,
+  ) => { abortSignal: (s: AbortSignal) => Promise<RespostaRpc> };
+  return rpc(fn, args).abortSignal(sinal);
+};
+
 /** Executa uma consulta somente leitura assinada pelo Orca (ver orca-auditoria.ts). */
 export async function handleOrcaAuditoriaRequest(
   request: Request,
   deps: DependenciasAuditoria = {},
 ): Promise<Response> {
+  const rota = new URL(request.url).pathname;
+  if (request.method !== "POST" || rota !== ORCA_AUDITORIA_PATH) {
+    return resposta(405, { error: "método ou rota inválidos" });
+  }
   const declarado = Number(request.headers.get("content-length") ?? "0");
   if (declarado > ORCA_AUDITORIA_CORPO_MAXIMO)
     return resposta(413, { error: "corpo grande demais" });
   const timestamp = request.headers.get("x-orca-timestamp") ?? "";
+  const nonce = (request.headers.get("x-orca-nonce") ?? "").toLowerCase();
   const assinatura = request.headers.get("x-orca-signature") ?? "";
   const corpo = await request.text();
   if (corpo.length > ORCA_AUDITORIA_CORPO_MAXIMO)
     return resposta(413, { error: "corpo grande demais" });
-  if (!dentroDaJanelaAuditoria(timestamp, (deps.agora ?? Date.now)())) {
+  if (!NONCE_RE.test(nonce) || !dentroDaJanelaAuditoria(timestamp, (deps.agora ?? Date.now)())) {
     return resposta(401, { error: "não autorizado" });
   }
+  const mensagem = await mensagemAssinada({
+    metodo: request.method,
+    rota,
+    timestamp,
+    nonce,
+    corpo,
+  });
   const chave = deps.chavePublica ?? ORCA_AUDITORIA_CHAVE_PUBLICA;
-  if (!(await assinaturaAuditoriaConfere(chave, timestamp, corpo, assinatura))) {
+  if (!(await assinaturaAuditoriaConfere(chave, mensagem, assinatura))) {
     return resposta(401, { error: "não autorizado" });
   }
   let json: unknown;
@@ -55,29 +78,30 @@ export async function handleOrcaAuditoriaRequest(
   const v = consultaAuditoria.safeParse(json);
   if (!v.success) return resposta(400, { error: "corpo inválido: esperado { sql, limite? }" });
 
-  const executar: Executar =
-    deps.executar ??
-    (async (c, sinal) => {
-      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      // A função não está nos tipos gerados; ela roda como orca_leitor, travada em somente leitura.
-      const rpc = supabaseAdmin.rpc as unknown as (
-        fn: string,
-        args: Record<string, unknown>,
-      ) => { abortSignal: (s: AbortSignal) => ReturnType<Executar> };
-      return rpc("orca_auditoria_consultar", { p_sql: c.sql, p_limite: c.limite }).abortSignal(
-        sinal,
-      );
-    });
+  const rpc = deps.rpc ?? rpcPadrao;
   const sinal = AbortSignal.timeout(ORCA_AUDITORIA_TEMPO_MS);
   try {
-    const { data, error } = await executar(
-      { sql: v.data.sql, limite: v.data.limite ?? ORCA_AUDITORIA_LIMITE_LINHAS },
+    // Repetição: o nonce é registrado de forma atômica; já usado → recusado.
+    const reg = await rpc(
+      "orca_auditoria_registrar",
+      { p_nonce: nonce, p_sql_sha256: await sha256Hex(v.data.sql) },
+      sinal,
+    );
+    if (reg.error) return resposta(503, { error: "auditoria indisponível" });
+    if (reg.data !== true) return resposta(409, { error: "requisição repetida" });
+    const { data, error } = await rpc(
+      "orca_auditoria_consultar",
+      {
+        p_sql: v.data.sql,
+        p_nonce: nonce,
+        p_limite: v.data.limite ?? ORCA_AUDITORIA_LIMITE_LINHAS,
+      },
       sinal,
     );
     if (error) return resposta(422, { error: error.message });
     return resposta(200, data);
-  } catch (e) {
+  } catch {
     if (sinal.aborted) return resposta(504, { error: "tempo esgotado (60 s)" });
-    return resposta(500, { error: e instanceof Error ? e.message : "falha" });
+    return resposta(500, { error: "falha ao executar a auditoria" });
   }
 }

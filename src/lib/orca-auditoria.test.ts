@@ -1,6 +1,12 @@
-import { generateKeyPairSync, sign } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { assinaturaAuditoriaConfere, mensagemAssinada } from "./orca-auditoria";
+import {
+  ORCA_AUDITORIA_CHAVE_PUBLICA,
+  ORCA_AUDITORIA_PATH,
+  assinaturaAuditoriaConfere,
+  mensagemAssinada,
+  sha256Hex,
+} from "./orca-auditoria";
 import { handleOrcaAuditoriaRequest } from "./orca-auditoria.server";
 
 const par = generateKeyPairSync("ed25519");
@@ -10,94 +16,134 @@ const publica = par.publicKey
   .toString("base64");
 const outra = generateKeyPairSync("ed25519");
 const AGORA = 1_766_000_000_000;
+const URL_BASE = "https://app.exemplo";
 
-const requisicao = (corpo: string, opts: { ts?: number; chave?: typeof par.privateKey } = {}) => {
-  const ts = String(opts.ts ?? AGORA);
-  const assinatura = sign(
-    null,
-    Buffer.from(mensagemAssinada(ts, corpo)),
-    opts.chave ?? par.privateKey,
-  );
-  return new Request("https://x/api/public/orca-auditoria", {
-    method: "POST",
-    headers: { "x-orca-timestamp": ts, "x-orca-signature": assinatura.toString("base64") },
-    body: corpo,
-  });
+type Opcoes = {
+  ts?: number;
+  chave?: typeof par.privateKey;
+  nonce?: string;
+  metodoAssinado?: string;
+  rotaAssinada?: string;
+  rotaReal?: string;
+  corpoReal?: string;
 };
-type Resultado = { data: unknown; error: { message: string } | null };
-const deps = (
-  executar = vi.fn(
-    async (): Promise<Resultado> => ({ data: { linhas: [], truncado: false }, error: null }),
-  ),
-) => ({
-  chavePublica: publica,
-  agora: () => AGORA,
-  executar,
-});
+
+async function requisicao(corpo: string, o: Opcoes = {}) {
+  const ts = String(o.ts ?? AGORA);
+  const nonce = o.nonce ?? randomUUID();
+  const msg = await mensagemAssinada({
+    metodo: o.metodoAssinado ?? "POST",
+    rota: o.rotaAssinada ?? ORCA_AUDITORIA_PATH,
+    timestamp: ts,
+    nonce,
+    corpo,
+  });
+  const assinatura = sign(null, Buffer.from(msg), o.chave ?? par.privateKey).toString("base64");
+  return new Request(URL_BASE + (o.rotaReal ?? ORCA_AUDITORIA_PATH), {
+    method: "POST",
+    headers: { "x-orca-timestamp": ts, "x-orca-nonce": nonce, "x-orca-signature": assinatura },
+    body: o.corpoReal ?? corpo,
+  });
+}
+
+/** Banco simulado: registra nonces como o SQL (repetição → false) e devolve a consulta. */
+function bancoSimulado() {
+  const nonces = new Set<string>();
+  type Resp = { data: unknown; error: { message: string } | null };
+  const rpc = vi.fn(async (fn: string, args: Record<string, unknown>): Promise<Resp> => {
+    if (fn === "orca_auditoria_registrar") {
+      const n = String(args.p_nonce);
+      if (nonces.has(n)) return { data: false, error: null };
+      nonces.add(n);
+      return { data: true, error: null };
+    }
+    return { data: { linhas: [{ ok: 1 }], truncado: false }, error: null };
+  });
+  return { chavePublica: publica, agora: () => AGORA, rpc };
+}
+
+const corpo = JSON.stringify({ sql: "SELECT 1" });
 
 describe("canal de auditoria somente leitura do Orca", () => {
-  it("aceita consulta assinada e repassa só sql e limite à função do banco", async () => {
-    const d = deps();
-    const r = await handleOrcaAuditoriaRequest(requisicao(JSON.stringify({ sql: "SELECT 1" })), d);
+  it("aceita requisição assinada: registra o nonce com o hash do SQL e consulta", async () => {
+    const d = bancoSimulado();
+    const r = await handleOrcaAuditoriaRequest(await requisicao(corpo), d);
     expect(r.status).toBe(200);
-    expect(await r.json()).toEqual({ linhas: [], truncado: false });
-    expect(d.executar).toHaveBeenCalledWith(
-      { sql: "SELECT 1", limite: 20000 },
-      expect.any(AbortSignal),
-    );
+    expect(await r.json()).toEqual({ linhas: [{ ok: 1 }], truncado: false });
+    const [registro, consulta] = d.rpc.mock.calls;
+    expect(registro[0]).toBe("orca_auditoria_registrar");
+    expect(registro[1].p_sql_sha256).toBe(await sha256Hex("SELECT 1"));
+    expect(consulta[0]).toBe("orca_auditoria_consultar");
+    expect(consulta[1]).toMatchObject({
+      p_sql: "SELECT 1",
+      p_nonce: registro[1].p_nonce,
+      p_limite: 20000,
+    });
   });
 
-  it("recusa assinatura de outra chave, corpo alterado e horário fora da janela", async () => {
-    const corpo = JSON.stringify({ sql: "SELECT 1" });
-    const d = deps();
-    expect(
-      (await handleOrcaAuditoriaRequest(requisicao(corpo, { chave: outra.privateKey }), d)).status,
-    ).toBe(401);
-    const adulterada = requisicao(corpo);
-    const r2 = new Request(adulterada, { body: JSON.stringify({ sql: "SELECT 2" }) });
-    expect((await handleOrcaAuditoriaRequest(r2, d)).status).toBe(401);
-    expect(
-      (await handleOrcaAuditoriaRequest(requisicao(corpo, { ts: AGORA - 6 * 60_000 }), d)).status,
-    ).toBe(401);
-    expect(d.executar).not.toHaveBeenCalled();
+  it("recusa a repetição exata de uma requisição válida dentro da janela", async () => {
+    const d = bancoSimulado();
+    const req = await requisicao(corpo);
+    const copia = req.clone();
+    expect((await handleOrcaAuditoriaRequest(req, d)).status).toBe(200);
+    const r2 = await handleOrcaAuditoriaRequest(copia, d);
+    expect(r2.status).toBe(409);
+    expect(d.rpc.mock.calls.filter((c) => c[0] === "orca_auditoria_consultar")).toHaveLength(1);
+  });
+
+  it("a assinatura cobre método, rota, horário, nonce e corpo exato", async () => {
+    const d = bancoSimulado();
+    const casos = [
+      await requisicao(corpo, { chave: outra.privateKey }),
+      await requisicao(corpo, { metodoAssinado: "GET" }),
+      await requisicao(corpo, { rotaAssinada: "/api/public/newline-worker" }),
+      await requisicao(corpo, { corpoReal: JSON.stringify({ sql: "SELECT 2" }) }),
+      await requisicao(corpo, { ts: AGORA - 6 * 60_000 }),
+      await requisicao(corpo, { nonce: "nao-e-uuid" }),
+    ];
+    for (const req of casos) expect((await handleOrcaAuditoriaRequest(req, d)).status).toBe(401);
+    // nonce trocado depois da assinatura
+    const req = await requisicao(corpo);
+    const h = new Headers(req.headers);
+    h.set("x-orca-nonce", randomUUID());
+    const trocado = new Request(req.url, { method: "POST", headers: h, body: corpo });
+    expect((await handleOrcaAuditoriaRequest(trocado, d)).status).toBe(401);
+    // rota diferente da do canal
+    const outraRota = await requisicao(corpo, { rotaReal: "/api/public/outra" });
+    expect((await handleOrcaAuditoriaRequest(outraRota, d)).status).toBe(405);
+    expect(d.rpc).not.toHaveBeenCalled();
   });
 
   it("recusa corpo fora do formato e limite acima do máximo", async () => {
-    const d = deps();
+    const d = bancoSimulado();
     for (const c of [
       { sql: "" },
       { sql: "SELECT 1", extra: 1 },
       { sql: "SELECT 1", limite: 50000 },
     ]) {
-      expect((await handleOrcaAuditoriaRequest(requisicao(JSON.stringify(c)), d)).status).toBe(400);
+      expect(
+        (await handleOrcaAuditoriaRequest(await requisicao(JSON.stringify(c)), d)).status,
+      ).toBe(400);
     }
-    expect(d.executar).not.toHaveBeenCalled();
+    expect(d.rpc).not.toHaveBeenCalled();
   });
 
-  it("devolve o erro do banco (ex.: escrita recusada) sem detalhes internos adicionais", async () => {
-    const d = deps(
-      vi.fn(
-        async (): Promise<Resultado> => ({
-          data: null,
-          error: { message: "cannot execute UPDATE in a read-only transaction" },
-        }),
-      ),
+  it("devolve a recusa do banco (ex.: consulta fora do escopo) como 422", async () => {
+    const d = bancoSimulado();
+    d.rpc.mockImplementation(async (fn: string, _args: Record<string, unknown>) =>
+      fn === "orca_auditoria_registrar"
+        ? { data: true, error: null }
+        : { data: null, error: { message: "orca_auditoria: consulta bloqueada fora do escopo" } },
     );
-    const r = await handleOrcaAuditoriaRequest(requisicao(JSON.stringify({ sql: "SELECT 1" })), d);
+    const r = await handleOrcaAuditoriaRequest(await requisicao(corpo), d);
     expect(r.status).toBe(422);
-    expect((await r.json()).error).toMatch(/read-only/);
+    expect((await r.json()).error).toMatch(/fora do escopo/);
   });
 
   it("a chave pública publicada no app é uma chave Ed25519 válida", async () => {
-    const { ORCA_AUDITORIA_CHAVE_PUBLICA } = await import("./orca-auditoria");
     expect(Buffer.from(ORCA_AUDITORIA_CHAVE_PUBLICA, "base64")).toHaveLength(32);
     expect(
-      await assinaturaAuditoriaConfere(
-        ORCA_AUDITORIA_CHAVE_PUBLICA,
-        "1",
-        "x",
-        "A".repeat(86) + "==",
-      ),
+      await assinaturaAuditoriaConfere(ORCA_AUDITORIA_CHAVE_PUBLICA, "x", "A".repeat(86) + "=="),
     ).toBe(false);
   });
 });

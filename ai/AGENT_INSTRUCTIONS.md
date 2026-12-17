@@ -68,11 +68,15 @@ For broad audits, investigations, and repository-wide analysis:
 - Diagnostic, audit, reconciliation and validation queries run autonomously with
   `node scripts/orca-auditor/consultar.mjs` (`-c "SELECT ..."`, a `.sql` file with one SELECT/WITH,
   or `--verificar`). Do not ask the user to paste audit SQL into Lovable; run it and report.
-- Channel: Ed25519-signed HTTPS call (private key only on the VPS, `~/.config/poolflux/orca-auditoria.key`)
-  to `/api/public/orca-auditoria`, which calls `public.orca_auditoria_consultar` as role `orca_leitor`
-  (NOLOGIN, no BYPASSRLS, SELECT on an allowlist via its own RLS policies, transaction locked read-only,
-  aborted if anything was written). No service_role or admin credential on the VPS.
-- One statement per call (no `;` in the middle); max 20,000 rows, 2 concurrent queries, 60 s.
+- Channel: HTTPS (certificate validated) to `/api/public/orca-auditoria`, Ed25519 signature over
+  version, method, route, timestamp, nonce and body SHA-256 (private key only on the VPS,
+  `~/.config/poolflux/orca-auditoria.key`); the nonce is registered in the database (replay refused).
+- The query runs in `public.orca_auditoria_consultar` as `orca_leitor` (NOLOGIN, no BYPASSRLS), which
+  analyses the query tree and only allows granted business tables, a short catalog list and native,
+  non-volatile, non-blocklisted functions. App functions, vault, settings, pg_proc, dynamic SQL,
+  pg_net and similar are refused by design: rewrite the query instead of working around it.
+- One statement per call (no `;` in the middle); max 20,000 rows, 2 concurrent queries; a pg_cron
+  watchdog cancels queries over 60 s (the API may cut earlier).
 - Keep results with personal or commercial detail under `~/.local/state/poolflux/` (700/600).
 - Data changes, migrations, deletions, permission changes and publishing still require explicit
   authorization. Setup/revocation SQL: `supabase/sql-pendente/20261217180000_*` and `..180001_*`.
