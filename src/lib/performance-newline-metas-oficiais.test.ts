@@ -148,9 +148,13 @@ describe("precedência proposta das metas oficiais", () => {
       origem: "ciclo",
       fonte: "gestor",
     });
-    // meta padrão nunca é aplicada
+    // Meta padrão salva no ciclo também entra na Performance desde a sua vigência.
     const padrao = item({ origem: "padrao", meta_mensal: 900 });
-    expect(resolver([ciclo({ itens: [padrao] })], [amx])(amx, "Perfil", "2026-11-01")).toBeNull();
+    expect(resolver([ciclo({ itens: [padrao] })], [amx])(amx, "Perfil", "2026-11-01")).toEqual({
+      valor: 900,
+      origem: "ciclo",
+      fonte: "padrao",
+    });
 
     // renovação: o item copiado mantém a natureza (IA continua IA, sem virar decisão do gestor)
     const copia = item({

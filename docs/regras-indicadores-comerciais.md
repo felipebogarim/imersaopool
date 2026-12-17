@@ -46,7 +46,7 @@ Fonte compartilhada: `src/lib/indicadores-comerciais.ts` (motor por período em
 | Indicador | Regra |
 | --- | --- |
 | Faturamento realizado | Faturamento oficial conciliado (Newline, `VALOR_MERCADORIA` por item de NF) das competências do período, por vínculo confirmado (código ERP/consolidador, nunca por nome). Grupo = **código consolidador** do ERP (ver 3.1). |
-| Meta oficial | Σ metas mensais oficiais das competências; cliente/família sem meta em algum mês do período fica sem meta. Em cada mês e família vale a hierarquia da seção 3.2 (gestor > IA registrada > mínimo em massa). |
+| Meta oficial | Σ metas mensais oficiais das competências; cliente/família sem meta em algum mês do período fica sem meta. Em cada mês e família vale a hierarquia da seção 3.2 (gestor > IA registrada > mínimo em massa > padrão salvo). |
 | Atingimento | Σ realizado com meta ÷ Σ meta. Nunca média de percentuais. Sem meta: sem atingimento. |
 | Farol | Faixas únicas de `performance-farol.ts` (`statusFromRatio`): ≤0 sem compra; <50% abaixo; <70% pode melhorar; <90% próximo; ≤100% ótimo; >100% excelente. |
 | Ponderação | Totais por cliente, família, representante ou empresa são somas das mesmas células (Σ/Σ). |
@@ -106,7 +106,8 @@ Para cada cliente, família e competência, no ciclo vigente com vínculo confir
 | 1 | Decisão do gestor | `gestor`; `representante` (sugestão do representante adotada e gravada pelo gestor) | Check verde |
 | 2 | Sugestão individual da IA registrada | `ia` do painel ou do convite em massa | IA |
 | 3 | Mínimo da categoria aplicado em massa (provisório) | `ia` com a marca "Meta mínima da categoria aplicada em massa" | MÍN |
-| 4 | Sem meta | — | — |
+| 4 | Padrão salvo no ciclo | `padrao` | Referência padrão |
+| 5 | Sem meta | — | — |
 
 - A revisão do gestor é **facultativa**: sugestão da IA registrada vale para o cálculo sem aceite, por
   tempo indeterminado, até ser substituída por decisão do gestor. A hierarquia vale por família; revisar
@@ -115,8 +116,9 @@ Para cada cliente, família e competência, no ciclo vigente com vínculo confir
   competência e os meses anteriores mantêm a meta da época. IA posterior nunca substitui decisão do
   gestor em vigor. Item sem valor não é decisão; decisão do gestor com valor zero deixa a família sem
   meta (não recai na IA).
-- Não entram: meta padrão da categoria (`padrao`, referência de planejamento), sugestão isolada do
-  representante (`performance_goal_rep_suggestions`) e sugestão da IA apenas gerada
+- Na Performance, o padrão salvo no ciclo entra quando não há fonte superior, desde sua vigência;
+  referência exibida sem item salvo não cria meta. No Metas, o padrão não conta como revisão.
+- Não entram: sugestão isolada do representante (`performance_goal_rep_suggestions`) e sugestão da IA apenas gerada
   (`performance_goal_ai_suggestions`).
 - Renovação do semestre copia valor e origem: IA continua IA, gestor continua gestor.
 - Estado de revisão ≠ origem técnica: até 15/12/2026 o painel gravava a IA adotada como `ia`; esses

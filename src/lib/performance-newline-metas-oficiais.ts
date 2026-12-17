@@ -4,7 +4,7 @@
 //     pelo nome; a linha precisa conter o grupo oficial completo do consolidador;
 //   - dentro do ciclo vigente vale a hierarquia oficial (metas-hierarquia.ts): decisão do gestor >
 //     sugestão individual da IA registrada (sem exigir revisão) > mínimo em massa provisório;
-//     a meta padrão nunca é aplicada;
+//     a meta padrão registrada no ciclo é usada na ausência de fonte superior;
 //   - item com início fora do intervalo do ciclo nunca conta, nem é transportado para outro ciclo.
 // Nos meses do período da planilha-base, a planilha continua sendo a única fonte (inalterado).
 // A evidência de aceite (evidenciasDosCiclos) descreve o estado de revisão; não decide se a meta vale.

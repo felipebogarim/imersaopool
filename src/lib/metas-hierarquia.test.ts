@@ -71,6 +71,25 @@ describe("hierarquia das metas: gestor > IA registrada > mínimo em massa", () =
     expect(metaPorHierarquia([i("padrao", 5000, "2026-07-01")], "2026-08-01")).toBeNull();
   });
 
+  it("padrão salvo é usado apenas pela Performance, sem superar gestor ou aceitar origem desconhecida", () => {
+    const padrao = i("padrao", 5000, "2026-07-01");
+    expect(metaPorHierarquia([padrao], "2026-08-01")).toBeNull();
+    expect(metaPorHierarquia([padrao], "2026-08-01", { incluirPadraoSalvo: true })).toMatchObject({
+      fonte: "padrao",
+      valor: 5000,
+    });
+    expect(
+      metaPorHierarquia([padrao, i("gestor", 6000, "2026-07-01")], "2026-08-01", {
+        incluirPadraoSalvo: true,
+      }),
+    ).toMatchObject({ fonte: "gestor", valor: 6000 });
+    expect(
+      metaPorHierarquia([i("desconhecida", 5000, "2026-07-01")], "2026-08-01", {
+        incluirPadraoSalvo: true,
+      }),
+    ).toBeNull();
+  });
+
   it("10. revisão posterior vale só a partir da sua competência", () => {
     const itens = [i("ia", 900, "2026-07-01"), i("gestor", 1200, "2026-10-01")];
     expect(metaPorHierarquia(itens, "2026-09-01")).toMatchObject({ fonte: "ia", valor: 900 });
@@ -152,6 +171,50 @@ const ciclo = (p: Partial<CicloOficialBruto>): CicloOficialBruto => ({
 const comps = ["2026-11-01", "2026-12-01"];
 
 describe("Performance com a hierarquia oficial", () => {
+  it("padrões salvos geram farol mensal e em seleções para clientes individuais e grupos", () => {
+    const solo = linha("SOLO", [20]);
+    const grupo = linha("GRUPO", [10, 11], "grupo_confirmado");
+    const ciclos = [
+      ciclo({
+        client_id: "cad-solo",
+        itens: [item({ origem: "padrao", meta_mensal: 200, vigente_desde: "2026-10-01" })],
+      }),
+      ciclo({
+        client_id: "cad-grupo",
+        itens: [item({ origem: "padrao", meta_mensal: 100, vigente_desde: "2026-10-01" })],
+      }),
+    ];
+    const metaDe = criarResolvedorMetasOficiais(base, ciclos, [solo, grupo], identidade);
+    for (const competencias of [
+      ["2026-10-01"],
+      ["2026-11-01"],
+      ["2026-10-01", "2026-11-01"],
+      ["2026-10-01", "2026-12-01"],
+    ]) {
+      const resultado = calcularPerformancePeriodo({
+        linhas: [solo, grupo],
+        familias: ["Perfil"],
+        competencias,
+        metaDe,
+      });
+      expect(resultado.linhas[0].familias.Perfil.meta).toBe(200 * competencias.length);
+      expect(resultado.linhas[1].familias.Perfil.meta).toBe(100 * competencias.length);
+      expect(resultado.linhas[0].familias.Perfil.farol).not.toBeNull();
+      expect(resultado.linhas[1].familias.Perfil.farol).not.toBeNull();
+      expect(resultado.totais.total.meta).toBe(300 * competencias.length);
+    }
+    // Não inventa meta anterior à vigência nem para linhas sem identidade confiável.
+    expect(metaDe(solo, "Perfil", "2026-09-01")).toBeNull();
+    const semVinculo = linha("PENDENTE", [], "grupo_pendente");
+    expect(
+      criarResolvedorMetasOficiais(
+        base,
+        ciclos,
+        [semVinculo],
+        identidade,
+      )(semVinculo, "Perfil", "2026-11-01"),
+    ).toBeNull();
+  });
   it("3/4/15. revisão parcial: famílias revisadas usam o gestor, as demais seguem com IA", () => {
     const solo = linha("SOLO", [20]);
     const c = ciclo({

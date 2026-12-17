@@ -22,7 +22,7 @@ type MetaAplicavel = { valor: number; origem: OrigemMeta; fonte?: FonteMeta };
 
 /**
  * Meta aplicada a uma carteira (consolidador) numa família e competência: só o ciclo vigente com
- * vínculo confirmado; dentro dele, a hierarquia oficial (gestor > IA registrada > mínimo em massa),
+ * vínculo confirmado; dentro dele, a hierarquia (gestor > IA > mínimo em massa > padrão salvo),
  * com itens que começam dentro do ciclo. Sem ciclo aplicável, vale a meta histórica (planilha).
  */
 export function selecionarMetaAplicavel({
@@ -62,6 +62,7 @@ export function selecionarMetaAplicavel({
         comentario_gestor: i.comentario ?? null,
       })),
     mes,
+    { incluirPadraoSalvo: true },
   );
   if (!escolhida) return historica;
   // Decisão em vigor com valor zero (ou inválido): sem meta, sem recair em fonte inferior.
