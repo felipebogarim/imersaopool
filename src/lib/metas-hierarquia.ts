@@ -8,7 +8,8 @@
 //   2. sugestão individual da IA registrada como item (`ia`): painel ou convite em massa. Vale sem
 //      revisão; a revisão do gestor é facultativa;
 //   3. mínimo por categoria aplicado em massa (`ia` + marca): referência provisória;
-//   4. sem meta. A meta padrão (`padrao`) é referência de planejamento e nunca é aplicada.
+//   4. na Performance, item padrão já salvo no ciclo, quando não há fonte superior;
+//      os indicadores de revisão do Metas não contam o padrão como revisão.
 // Em cada nível vale a versão mais recente já em vigor no mês (vigente_desde <= mês): uma revisão
 // vale a partir da sua competência e os meses anteriores mantêm a meta que valia. Uma sugestão
 // posterior nunca substitui uma decisão do gestor em vigor. Sugestões apenas geradas
@@ -22,7 +23,7 @@ export const MARCA_IA_CONVITE_MASSA = "Sugestão IA aceita no convite em massa a
 /** Nível do item na hierarquia. */
 export type ClasseMeta = "gestor" | "ia" | "minimo_massa" | "padrao";
 /** Fonte da meta aplicada (o que a Performance usa). */
-export type FonteMeta = Exclude<ClasseMeta, "padrao">;
+export type FonteMeta = ClasseMeta;
 /** Registro da sugestão de IA: o estado de revisão não é comprovável para `ia_painel`. */
 export type RegistroIa = "painel" | "convite_massa";
 
@@ -59,16 +60,18 @@ const mes = (d: string) => `${d.slice(0, 7)}-01`;
  * Meta aplicada no mês pela hierarquia. `itens` são os do ciclo vigente (uma família). Itens sem
  * valor (meta_mensal null) não são decisão e são ignorados. O valor devolvido pode ser 0: decisão
  * do gestor de meta zero (não recai na IA); quem consome trata <= 0 como sem meta.
+ * incluirPadraoSalvo é usado pela Performance para um padrão registrado no próprio ciclo.
  */
 export function metaPorHierarquia<T extends ItemHierarquia>(
   itens: readonly T[],
   competencia: string,
+  opcoes?: { incluirPadraoSalvo?: boolean },
 ): { item: T; fonte: FonteMeta; valor: number } | null {
   const m = mes(competencia);
   const vigentes = itens.filter((i) => i.meta_mensal !== null && mes(i.vigente_desde) <= m);
-  for (const fonte of ORDEM) {
+  for (const fonte of opcoes?.incluirPadraoSalvo ? [...ORDEM, "padrao" as const] : ORDEM) {
     const doNivel = vigentes
-      .filter((i) => classeDoItem(i) === fonte)
+      .filter((i) => classeDoItem(i) === fonte && (fonte !== "padrao" || i.origem === "padrao"))
       .sort((a, b) => b.vigente_desde.localeCompare(a.vigente_desde));
     const [item, outra] = doNivel;
     // Duas versões do mesmo nível no mesmo mês (o banco impede no mesmo ciclo): sem meta, sem palpite.

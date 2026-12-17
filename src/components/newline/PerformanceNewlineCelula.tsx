@@ -37,6 +37,7 @@ export function Celula({
           fontes.gestor ? "decisão do gestor" : "",
           fontes.ia ? "sugestão da IA (sem revisão)" : "",
           fontes.minimo_massa ? "mínimo em massa provisório" : "",
+          fontes.padrao ? "meta padrão salva" : "",
         ]
           .filter(Boolean)
           .join(" + ");

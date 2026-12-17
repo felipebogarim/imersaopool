@@ -158,7 +158,7 @@ export function statusRevisao(
     if (!m) continue;
     if (m.fonte === "gestor") revisadas += 1;
     else if (m.fonte === "minimo_massa") emMassa += 1;
-    else {
+    else if (m.fonte === "ia") {
       ia += 1;
       if (registroIa(m.item) === "painel") iaPainel += 1;
     }
