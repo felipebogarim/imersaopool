@@ -1,6 +1,14 @@
 // Convite em massa ao representante (área Metas): avalia, por cliente, se o gestor já gravou a
 // meta dos 7 portfólios e monta o que falta a partir da sugestão IA. Lógica pura (sem I/O).
 
+import {
+  MARCA_IA_CONVITE_MASSA,
+  MARCA_MINIMO_MASSA,
+  ehMinimoEmMassa,
+  metaPorHierarquia,
+  registroIa,
+  type ItemHierarquia,
+} from "@/lib/metas-hierarquia";
 import { CANONICAL_FAMILIES, type CanonicalFamily } from "@/lib/client-bi-familias";
 import {
   competenciasDoCiclo,
@@ -87,7 +95,7 @@ export function aiFillForMissing(state: GoalsState): Array<{
         familia,
         meta_mensal: valor,
         origem: "ia" as const,
-        comentario_gestor: "Sugestão IA aceita no convite em massa ao representante.",
+        comentario_gestor: MARCA_IA_CONVITE_MASSA,
         referencia: null,
       },
     ];
@@ -100,8 +108,7 @@ export function aiFillForMissing(state: GoalsState): Array<{
 // todos os cálculos, mas a carteira mostra "IA" azul (não o check verde de revisado). Quando o
 // gestor salva o painel do cliente, a marca é removida e a meta passa a contar como revisada.
 
-export const MARCA_MINIMO_MASSA =
-  "Meta mínima da categoria aplicada em massa (aguardando revisão).";
+export { MARCA_MINIMO_MASSA };
 
 type ItemMeta = {
   familia: string;
@@ -112,37 +119,51 @@ type ItemMeta = {
 };
 
 export const ehMetaMinimaMassa = (i: Pick<ItemMeta, "origem" | "comentario_gestor">) =>
-  i.origem === "ia" && (i.comentario_gestor ?? "").trim() === MARCA_MINIMO_MASSA;
+  ehMinimoEmMassa(i);
 
 /** Comentário a gravar quando o gestor salva o painel: a marca de massa sai (vira revisada). */
 export const comentarioRevisado = (c: string) => (c.trim() === MARCA_MINIMO_MASSA ? "" : c);
 
-/** Situação de revisão por portfólio (última versão de cada um). */
 /**
- * Revisada = meta gravada pelo gestor (`origem: "gestor"`), a mesma regra que torna a meta oficial
- * na Performance. Meta mínima em massa conta à parte; valor de IA, do representante ou padrão
- * gravado sem revisão do gestor fica em `aguardandoAceite` (a Performance não o usa).
+ * Estado das metas por portfólio pela hierarquia oficial (metas-hierarquia.ts), na competência de
+ * referência: a mesma fonte que a Performance aplica. `revisadas` = decisão do gestor (inclui a
+ * sugestão do representante adotada); `ia` = sugestão individual da IA registrada, em uso sem
+ * revisão (condição válida, revisão facultativa); `iaPainel` = parte de `ia` registrada pelo painel
+ * antes de 15/12, quando adotar a IA ainda gravava origem `ia` (a revisão não é comprovável);
+ * `emMassa` = mínimo por categoria provisório. Meta padrão não é meta aplicada.
+ * Portfólio sem item em vigor na referência considera os itens futuros (ciclo já programado).
  */
-export function statusRevisao(items: readonly ItemMeta[]): {
+export function statusRevisao(
+  items: readonly ItemMeta[],
+  referencia = "9999-12-01",
+): {
   revisadas: number;
+  ia: number;
+  iaPainel: number;
   emMassa: number;
-  aguardandoAceite: number;
 } {
-  const ultima = new Map<string, ItemMeta>();
+  const porFamilia = new Map<string, ItemHierarquia[]>();
   for (const i of items) {
-    const atual = ultima.get(i.familia);
-    if (!atual || (i.vigente_desde ?? "") >= (atual.vigente_desde ?? "")) ultima.set(i.familia, i);
+    const l = porFamilia.get(i.familia) ?? [];
+    // Sem data de vigência (estado local do painel): vale desde sempre.
+    l.push({ ...i, vigente_desde: i.vigente_desde || "0000-01-01" });
+    porFamilia.set(i.familia, l);
   }
   let revisadas = 0;
+  let ia = 0;
+  let iaPainel = 0;
   let emMassa = 0;
-  let aguardandoAceite = 0;
-  for (const i of ultima.values()) {
-    if (i.meta_mensal == null) continue;
-    if (ehMetaMinimaMassa(i)) emMassa += 1;
-    else if (i.origem === "gestor") revisadas += 1;
-    else aguardandoAceite += 1;
+  for (const lista of porFamilia.values()) {
+    const m = metaPorHierarquia(lista, referencia) ?? metaPorHierarquia(lista, "9999-12-01");
+    if (!m) continue;
+    if (m.fonte === "gestor") revisadas += 1;
+    else if (m.fonte === "minimo_massa") emMassa += 1;
+    else {
+      ia += 1;
+      if (registroIa(m.item) === "painel") iaPainel += 1;
+    }
   }
-  return { revisadas, emMassa, aguardandoAceite };
+  return { revisadas, ia, iaPainel, emMassa };
 }
 
 const categoriaDe = (c: string | null | undefined) => {
@@ -217,12 +238,15 @@ type CicloRevisao = { inicio: string; fim: string; items: readonly ItemMeta[] };
 export function statusRevisaoCliente(
   ciclos: readonly CicloRevisao[],
   today = new Date(),
-): { revisadas: number; emMassa: number; aguardandoAceite: number } {
-  if (!ciclos.length) return { revisadas: 0, emMassa: 0, aguardandoAceite: 0 };
+): ReturnType<typeof statusRevisao> {
+  if (!ciclos.length) return { revisadas: 0, ia: 0, iaPainel: 0, emMassa: 0 };
   const mesAtual = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
   const emVigor = ciclos.filter((c) => c.fim >= mesAtual);
   const usados = emVigor.length
     ? emVigor
     : [ciclos.reduce((a, b) => (b.inicio > a.inicio ? b : a))];
-  return statusRevisao(usados.flatMap((c) => c.items));
+  return statusRevisao(
+    usados.flatMap((c) => c.items),
+    mesAtual,
+  );
 }

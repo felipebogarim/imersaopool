@@ -28,13 +28,25 @@ export function Celula({
       : sigiloso
         ? `Meta do período${c.origem_meta === "ciclo" ? " (ciclo de metas)" : ""}`
         : `Meta ${brl(c.meta)}${c.origem_meta === "ciclo" ? " (ciclo de metas)" : c.origem_meta === "mista" ? " (planilha e ciclo)" : ""}`;
+  const fontes = c.fontes_meta;
+  const detalheFonte =
+    c.meta === null || !fontes
+      ? ""
+      : " · " +
+        [
+          fontes.gestor ? "decisão do gestor" : "",
+          fontes.ia ? "sugestão da IA (sem revisão)" : "",
+          fontes.minimo_massa ? "mínimo em massa provisório" : "",
+        ]
+          .filter(Boolean)
+          .join(" + ");
   return (
     <td
       className={cn(
         "px-2 py-1.5 text-right tabular-nums whitespace-nowrap",
         farol && FAROL_CELL_CLASS[farol],
       )}
-      title={`${titulo}${farol ? ` · ${FAROL_LABEL[farol]}` : ""}`}
+      title={`${titulo}${detalheFonte}${farol ? ` · ${FAROL_LABEL[farol]}` : ""}`}
     >
       {sigiloso ? (
         c.meta === null ? (

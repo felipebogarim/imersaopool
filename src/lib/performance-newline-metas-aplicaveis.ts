@@ -1,12 +1,14 @@
+import { metaPorHierarquia, type FonteMeta } from "./metas-hierarquia";
 import { mesISO, type OrigemMeta } from "./performance-newline-periodo";
 
 type ItemOficial = {
   familia: string;
   vigenteDesde: string;
   metaMensal: number | null;
+  /** Origem técnica gravada (gestor, ia, representante, padrao). */
   origem: string;
-  // Evidência vinculada à versão deste item, jamais inferida pelo comentário ou pela origem.
-  aceiteFormal: boolean;
+  /** Comentário do item: distingue o mínimo em massa e o convite em massa. */
+  comentario?: string | null;
 };
 
 type CicloOficial = {
@@ -16,9 +18,13 @@ type CicloOficial = {
   itens: readonly ItemOficial[];
 };
 
-type MetaAplicavel = { valor: number; origem: OrigemMeta };
+type MetaAplicavel = { valor: number; origem: OrigemMeta; fonte?: FonteMeta };
 
-/** Seleção proposta para homologação. A chamada operacional continua com a precedência atual. */
+/**
+ * Meta aplicada a uma carteira (consolidador) numa família e competência: só o ciclo vigente com
+ * vínculo confirmado; dentro dele, a hierarquia oficial (gestor > IA registrada > mínimo em massa),
+ * com itens que começam dentro do ciclo. Sem ciclo aplicável, vale a meta histórica (planilha).
+ */
 export function selecionarMetaAplicavel({
   idCarteira,
   familia,
@@ -46,19 +52,19 @@ export function selecionarMetaAplicavel({
   if (vigentes.length !== 1) return historica;
 
   const [ciclo] = vigentes;
-  const itens = ciclo.itens
-    .filter(
-      (i) =>
-        i.familia === familia &&
-        mesISO(ciclo.inicio) <= mesISO(i.vigenteDesde) &&
-        mesISO(i.vigenteDesde) <= mes,
-    )
-    .sort((a, b) => b.vigenteDesde.localeCompare(a.vigenteDesde));
-  const [meta, outra] = itens;
-  if (!meta || (outra && mesISO(meta.vigenteDesde) === mesISO(outra.vigenteDesde)))
-    return historica;
-  if (meta.origem !== "gestor" && !(meta.origem === "ia" && meta.aceiteFormal)) return historica;
-  if (meta.metaMensal === null || !Number.isFinite(meta.metaMensal) || meta.metaMensal <= 0)
-    return historica;
-  return { valor: meta.metaMensal, origem: "ciclo" };
+  const escolhida = metaPorHierarquia(
+    ciclo.itens
+      .filter((i) => i.familia === familia && mesISO(ciclo.inicio) <= mesISO(i.vigenteDesde))
+      .map((i) => ({
+        vigente_desde: i.vigenteDesde,
+        meta_mensal: i.metaMensal,
+        origem: i.origem,
+        comentario_gestor: i.comentario ?? null,
+      })),
+    mes,
+  );
+  if (!escolhida) return historica;
+  // Decisão em vigor com valor zero (ou inválido): sem meta, sem recair em fonte inferior.
+  if (!(escolhida.valor > 0)) return historica;
+  return { valor: escolhida.valor, origem: "ciclo", fonte: escolhida.fonte };
 }

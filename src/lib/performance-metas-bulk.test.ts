@@ -13,6 +13,7 @@ import {
   statusRevisao,
   statusRevisaoCliente,
 } from "./performance-metas-bulk";
+import { MARCA_IA_CONVITE_MASSA } from "./metas-hierarquia";
 
 const cycle = { id: "c1", inicio: "2026-11-01", fim: "2027-04-01" } as GoalsState["cycle"];
 
@@ -141,15 +142,15 @@ describe("metas mínimas em massa", () => {
     expect(competenciasMassa(jul, prox, hoje)).toEqual(["2026-11-01", "2027-01-01"]);
   });
 
-  it("status: massa = IA (não revisada); salvar no painel remove a marca", () => {
+  it("status: gestor, IA em uso (painel), mínimo provisório; salvar no painel remove a marca", () => {
     const s = statusRevisao([
       { familia: "PERFIL", meta_mensal: 3000, origem: "ia", comentario_gestor: MARCA_MINIMO_MASSA },
       { familia: "PRO LED", meta_mensal: 4000, origem: "ia", comentario_gestor: "" },
       { familia: "DECOR STUDIO", meta_mensal: 1000, origem: "gestor", comentario_gestor: "ok" },
       { familia: "PRO LAMP", meta_mensal: null, origem: "gestor" },
     ]);
-    // IA salva sem revisão do gestor não é revisada (a Performance não a usa)
-    expect(s).toEqual({ revisadas: 1, emMassa: 1, aguardandoAceite: 1 });
+    // IA registrada sem revisão: em uso (válida), mas não é decisão do gestor (não fica verde)
+    expect(s).toEqual({ revisadas: 1, ia: 1, iaPainel: 1, emMassa: 1 });
     expect(comentarioRevisado(MARCA_MINIMO_MASSA)).toBe("");
     expect(comentarioRevisado("ajuste")).toBe("ajuste");
   });
@@ -172,7 +173,44 @@ describe("metas mínimas em massa", () => {
           vigente_desde: "2027-01-01",
         },
       ]),
-    ).toEqual({ revisadas: 1, emMassa: 0, aguardandoAceite: 0 });
+    ).toEqual({ revisadas: 1, ia: 0, iaPainel: 0, emMassa: 0 });
+  });
+
+  it("revisão parcial: 2 portfólios do gestor e 5 com IA; representante adotado é do gestor", () => {
+    const itens = CANONICAL_FAMILIES.map((familia, k) => ({
+      familia,
+      meta_mensal: 1000 + k,
+      origem: k === 0 ? "gestor" : k === 1 ? "representante" : "ia",
+      comentario_gestor: k >= 2 ? MARCA_IA_CONVITE_MASSA : "",
+      vigente_desde: "2026-07-01",
+    }));
+    expect(statusRevisao(itens, "2026-12-01")).toEqual({
+      revisadas: 2,
+      ia: 5,
+      iaPainel: 0,
+      emMassa: 0,
+    });
+  });
+
+  it("estado na competência: revisão de outubro não vale em agosto; IA posterior não derruba o gestor", () => {
+    const itens = [
+      { familia: "PERFIL", meta_mensal: 900, origem: "ia", vigente_desde: "2026-07-01" },
+      { familia: "PERFIL", meta_mensal: 1200, origem: "gestor", vigente_desde: "2026-10-01" },
+      { familia: "PERFIL", meta_mensal: 800, origem: "ia", vigente_desde: "2026-11-01" },
+      { familia: "PRO LED", meta_mensal: 500, origem: "padrao", vigente_desde: "2026-07-01" },
+    ];
+    expect(statusRevisao(itens, "2026-08-01")).toEqual({
+      revisadas: 0,
+      ia: 1,
+      iaPainel: 1,
+      emMassa: 0,
+    });
+    expect(statusRevisao(itens, "2026-12-01")).toEqual({
+      revisadas: 1,
+      ia: 0,
+      iaPainel: 0,
+      emMassa: 0,
+    });
   });
 });
 

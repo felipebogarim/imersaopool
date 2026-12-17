@@ -30,9 +30,8 @@ type CicloLido = {
   performance_goal_items: ItemLido[] | null;
 };
 
-/** Precedência oficial (carteiras homologadas): ciclo pela identidade confirmada e item com aceite comprovado. */
+/** Metas oficiais: ciclo pela identidade confirmada e, nele, a hierarquia gestor > IA > mínimo. */
 export async function resolvedorOficial(
-  empresa: string,
   base: Parameters<typeof import("./performance-newline-periodo").criarResolvedorMetas>[0],
   ciclos: CicloLido[],
   linhas: import("./newline-performance").LinhaNewline[],
@@ -40,7 +39,6 @@ export async function resolvedorOficial(
   clientesPF: { id: string; codigo_erp: string | number | null }[] | null,
 ) {
   const O = await import("./performance-newline-metas-oficiais");
-  const { temAceiteHistorico } = await import("./performance-metas-aceite-historico.server");
   const brutos = ciclos.map((c) => ({
     id: c.id,
     client_id: c.client_id,
@@ -61,8 +59,7 @@ export async function resolvedorOficial(
     ),
     codigoDoCadastro,
   };
-  const evidencias = O.evidenciasDosCiclos(brutos, (i) => temAceiteHistorico(empresa, i));
-  return O.criarResolvedorMetasOficiais(base, brutos, linhas, identidade, evidencias);
+  return O.criarResolvedorMetasOficiais(base, brutos, linhas, identidade);
 }
 
 export async function lerPerformanceNewlinePeriodo(
@@ -197,7 +194,6 @@ export async function lerPerformanceNewlinePeriodo(
   };
   // Metas: só os ciclos do módulo Metas, por identidade (cadastro → código ERP → consolidador).
   const metaDe = await resolvedorOficial(
-    empresa,
     baseMetas,
     ciclos as CicloLido[],
     res.linhas,

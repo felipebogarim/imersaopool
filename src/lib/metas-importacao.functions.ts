@@ -33,7 +33,7 @@ export interface PlanoRepresentante {
   /** Ciclos existentes a vincular ao cadastro (sem vínculo, a Performance ignora suas metas). */
   vinculos: PlanoVinculos;
   /** Itens com meta que a Performance não usa (IA sem aceite ou mínimo em massa): salvar no Metas. */
-  itensSemAceite: number;
+  itensPadrao: number;
 }
 
 type CicloLido = {
@@ -109,9 +109,7 @@ async function planejarTudoComDecisoes(
 
   const { baseDaCarteira } = await import("./performance-newline-carteira");
   const { normTexto } = await import("./newline-fat");
-  const { evidenciasDosCiclos, EVIDENCIA_APLICAVEL } =
-    await import("./performance-newline-metas-oficiais");
-  const { temAceiteHistorico } = await import("./performance-metas-aceite-historico.server");
+  const { classeDoItem } = await import("./metas-hierarquia");
 
   const out: PlanoRepresentante[] = [];
   /** Cadastro → nomes de ciclo já confirmados (todos os representantes). */
@@ -175,16 +173,11 @@ async function planejarTudoComDecisoes(
       clientesPF,
       consolidadorDe,
     });
-    // Itens que a Performance não usa mesmo com o ciclo vinculado (IA sem aceite, mínimo em massa).
-    const ev = evidenciasDosCiclos(
-      ciclos.map((c) => ({ ...c, itens: c.itens ?? [] })),
-      (i) => temAceiteHistorico(empresa, i),
-    );
-    const itensSemAceite = ciclos
+    // Itens que a Performance nunca aplica, mesmo com o ciclo vinculado: meta padrão da categoria
+    // (referência de planejamento). IA registrada e mínimo em massa valem pela hierarquia.
+    const itensPadrao = ciclos
       .flatMap((c) => c.itens ?? [])
-      .filter(
-        (i) => i.meta_mensal !== null && !EVIDENCIA_APLICAVEL.has(ev.get(i.id) ?? "sem_aceite"),
-      ).length;
+      .filter((i) => i.meta_mensal !== null && classeDoItem(i) === "padrao").length;
     const vazio = (motivo: string): PlanoRepresentante => ({
       representativeId: repId,
       nome,
@@ -198,7 +191,7 @@ async function planejarTudoComDecisoes(
         semMeta: 0,
       },
       vinculos,
-      itensSemAceite,
+      itensPadrao,
     });
     const baseId = baseDe.get(repId) ?? null;
     if (!baseId) {
@@ -234,7 +227,7 @@ async function planejarTudoComDecisoes(
         ciclosExistentes: ciclos,
       }),
       vinculos,
-      itensSemAceite,
+      itensPadrao,
     });
   }
   const planos = bloquearCadastrosDisputados(out, normTexto, confirmados).sort((a, b) =>

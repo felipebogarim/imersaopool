@@ -6,7 +6,6 @@ const gestor = {
   vigenteDesde: "2026-11-01",
   metaMensal: 120,
   origem: "gestor",
-  aceiteFormal: false,
 };
 const ciclo = {
   idCarteiraConfirmado: "erp:4580",
@@ -22,9 +21,13 @@ const contexto = {
   ciclos: [ciclo],
 };
 
-describe("seleção proposta de metas oficiais", () => {
+describe("seleção das metas oficiais (hierarquia gestor > IA > mínimo)", () => {
   it("usa meta do gestor somente dentro da vigência e preserva a planilha anterior", () => {
-    expect(selecionarMetaAplicavel(contexto)).toEqual({ valor: 120, origem: "ciclo" });
+    expect(selecionarMetaAplicavel(contexto)).toEqual({
+      valor: 120,
+      origem: "ciclo",
+      fonte: "gestor",
+    });
     expect(selecionarMetaAplicavel({ ...contexto, competencia: "2026-10-01" })).toEqual({
       valor: 100,
       origem: "planilha",
@@ -42,18 +45,17 @@ describe("seleção proposta de metas oficiais", () => {
     ).toBeNull();
   });
 
-  it("exige aceite explícito de IA e evita reativar o item anterior do gestor", () => {
+  it("IA registrada vale sem aceite; IA posterior não substitui decisão do gestor em vigor", () => {
     const ia = { ...gestor, vigenteDesde: "2026-12-01", origem: "ia", metaMensal: 150 };
     const dezembro = { ...contexto, competencia: "2026-12-01", metaHistorica: null };
+    expect(selecionarMetaAplicavel({ ...dezembro, ciclos: [{ ...ciclo, itens: [ia] }] })).toEqual({
+      valor: 150,
+      origem: "ciclo",
+      fonte: "ia",
+    });
     expect(
       selecionarMetaAplicavel({ ...dezembro, ciclos: [{ ...ciclo, itens: [gestor, ia] }] }),
-    ).toBeNull();
-    expect(
-      selecionarMetaAplicavel({
-        ...dezembro,
-        ciclos: [{ ...ciclo, itens: [gestor, { ...ia, aceiteFormal: true }] }],
-      }),
-    ).toEqual({ valor: 150, origem: "ciclo" });
+    ).toEqual({ valor: 120, origem: "ciclo", fonte: "gestor" });
   });
 
   it("recusa identidade pendente, ciclos sobrepostos e empate de vigência", () => {
@@ -92,6 +94,7 @@ describe("seleção proposta de metas oficiais", () => {
     expect(selecionarMetaAplicavel({ ...consulta, ciclos: [dezembro, janeiro] })).toEqual({
       valor: 3000,
       origem: "ciclo",
+      fonte: "gestor",
     });
     expect(selecionarMetaAplicavel({ ...consulta, ciclos: [dezembro] })).toBeNull();
     expect(

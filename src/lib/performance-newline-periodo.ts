@@ -8,6 +8,7 @@
 //   3. nenhuma: o faturamento aparece, mas não há atingimento nem farol.
 // Metas nunca são reaproveitadas fora da vigência. O atingimento de um período só existe quando
 // todos os meses têm meta; senão a meta fica "incompleta" (sem percentual e sem farol).
+import type { FonteMeta } from "./metas-hierarquia";
 import { familiaDoUpload, NEWLINE_FAMILIAS, type NewlineFamilia } from "./newline-fat";
 import {
   faixaFarol,
@@ -239,6 +240,8 @@ export interface ResolvedorMetas {
   ): {
     valor: number;
     origem: OrigemMeta;
+    /** Fonte na hierarquia do ciclo (gestor, IA registrada ou mínimo em massa). */
+    fonte?: FonteMeta;
   } | null;
 }
 
@@ -317,6 +320,11 @@ export interface CelulaPeriodo {
   atingimento: number | null;
   farol: string | null;
   origem_meta: OrigemMeta | "mista" | null;
+  /**
+   * Meses × famílias da meta por fonte da hierarquia (só com meta completa): mostra se a meta usada
+   * é decisão do gestor, sugestão da IA sem revisão ou mínimo em massa provisório.
+   */
+  fontes_meta?: Partial<Record<FonteMeta, number>>;
 }
 export interface LinhaPeriodo {
   ordem: number;
@@ -364,6 +372,7 @@ export function somarCelulas(cs: CelulaPeriodo[], nMeses: number, monetario = tr
   let meta = 0;
   let temMeta = false;
   const origens = new Set<string>();
+  const fontes: Partial<Record<FonteMeta, number>> = {};
   for (const c of cs) {
     real += c.realizado;
     if (c.meta !== null) {
@@ -371,6 +380,8 @@ export function somarCelulas(cs: CelulaPeriodo[], nMeses: number, monetario = tr
       meta += c.meta;
       realComMeta += c.realizado_com_meta;
       if (c.origem_meta) origens.add(c.origem_meta);
+      for (const [f, n] of Object.entries(c.fontes_meta ?? {}) as [FonteMeta, number][])
+        fontes[f] = (fontes[f] ?? 0) + n;
     }
   }
   return comAtingimento({
@@ -384,6 +395,7 @@ export function somarCelulas(cs: CelulaPeriodo[], nMeses: number, monetario = tr
       origens.size > 1 || origens.has("mista")
         ? "mista"
         : ((origens.values().next().value as OrigemMeta | undefined) ?? null),
+    ...(Object.keys(fontes).length ? { fontes_meta: fontes } : {}),
   });
 }
 
@@ -410,12 +422,14 @@ export function calcularPerformancePeriodo(args: {
       let meta = 0;
       let meses = 0;
       const origens = new Set<OrigemMeta>();
+      const fontes: Partial<Record<FonteMeta, number>> = {};
       for (const c of competencias) {
         const m = metaDe(l, f, c);
         if (!m) continue;
         meta += m.valor;
         meses++;
         origens.add(m.origem);
+        if (m.fonte) fontes[m.fonte] = (fontes[m.fonte] ?? 0) + 1;
       }
       const completa = !pendente && meses === n && n > 0;
       fams[f] = comAtingimento({
@@ -428,6 +442,7 @@ export function calcularPerformancePeriodo(args: {
           : origens.size > 1
             ? "mista"
             : ((origens.values().next().value as OrigemMeta | undefined) ?? null),
+        ...(completa && Object.keys(fontes).length ? { fontes_meta: fontes } : {}),
       });
     }
     const total = somarCelulas(Object.values(fams), n);
@@ -489,6 +504,7 @@ export function sanitizarResultado(res: ResultadoPeriodo): ResultadoPeriodo & { 
       meta: p,
       meses_com_meta: c.meses_com_meta,
       origem_meta: c.origem_meta,
+      ...(c.fontes_meta ? { fontes_meta: c.fontes_meta } : {}),
     });
   };
   const linhas = res.linhas.map(({ corporativo: _corporativo, ...l }) => {

@@ -214,11 +214,10 @@ export function ImportarMetasNewline() {
                 </ul>
               </details>
             )}
-            {p.itensSemAceite > 0 && (
-              <p className="text-xs text-amber-700">
-                {p.itensSemAceite} meta(s) de ciclos não contam na Performance mesmo com vínculo:
-                sugestão de IA sem aceite ou mínimo em massa. Para valer, o gestor deve salvá-las no
-                módulo Metas.
+            {p.itensPadrao > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {p.itensPadrao} item(ns) de meta padrão da categoria nos ciclos: referência de
+                planejamento, não entram na Performance.
               </p>
             )}
             {p.plano.divergencias.length > 0 && (

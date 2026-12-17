@@ -27,6 +27,14 @@ import {
   type NewlineDoRep,
 } from "./use-metas-newline";
 
+type StatusMetasCliente = {
+  count: number;
+  completo: boolean;
+  emMassa: number;
+  ia: number;
+  iaPainel: number;
+};
+
 export type CarteiraRow = {
   id: string;
   razao_social: string;
@@ -37,11 +45,14 @@ export type CarteiraRow = {
   familiaPct: Record<string, number | null>;
   metasStatus: Record<string, FarolStatus | null>;
   revisadoCompleto: boolean;
+  /** Portfólios com decisão do gestor em uso (inclui sugestão do representante adotada). */
   metasSalvasCount: number;
-  /** Portfólios com meta mínima aplicada em massa (marca "IA", ainda não revisados). */
+  /** Portfólios com mínimo por categoria aplicado em massa em uso (provisório). */
   metasEmMassaCount: number;
-  /** Portfólios com valor salvo (IA, representante ou padrão) sem revisão do gestor: não oficiais. */
-  metasSemAceiteCount: number;
+  /** Portfólios com sugestão individual da IA em uso, sem revisão (válida; revisão facultativa). */
+  metasIaCount: number;
+  /** Parte de metasIaCount registrada pelo painel antes de 15/12: revisão não comprovável. */
+  metasIaPainelCount: number;
   /** Gestor marcou "Em investigação" (investigação detalhada antes de definir a meta). */
   emInvestigacao: boolean;
   /** Origem dos indicadores: motor Newline por período ou versão de planilha. */
@@ -109,12 +120,7 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
   });
 
   // Metas salvas/revisadas pelo gestor no ciclo vigente (por representante e cliente)
-  const {
-    data: reviewedMap = new Map<
-      string,
-      { count: number; completo: boolean; emMassa: number; semAceite: number }
-    >(),
-  } = useQuery({
+  const { data: reviewedMap = new Map<string, StatusMetasCliente>() } = useQuery({
     queryKey: ["performance-metas", "reviewed-status"],
     queryFn: async () => {
       try {
@@ -139,10 +145,7 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
           .order("inicio", { ascending: false });
 
         if (error || !cycles) {
-          return new Map<
-            string,
-            { count: number; completo: boolean; emMassa: number; semAceite: number }
-          >();
+          return new Map<string, StatusMetasCliente>();
         }
 
         // Agrupa os ciclos por cliente: as metas revisadas podem estar no ciclo vigente e no
@@ -161,26 +164,15 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
           });
           porCliente.set(key, lista);
         }
-        const map = new Map<
-          string,
-          { count: number; completo: boolean; emMassa: number; semAceite: number }
-        >();
+        const map = new Map<string, StatusMetasCliente>();
         for (const [key, ciclos] of porCliente) {
-          // Revisada = meta gravada pelo gestor; meta mínima em massa conta à parte ("IA").
-          const { revisadas, emMassa, aguardandoAceite } = statusRevisaoCliente(ciclos);
-          map.set(key, {
-            count: revisadas,
-            completo: revisadas >= 7,
-            emMassa,
-            semAceite: aguardandoAceite,
-          });
+          // Mesma hierarquia da Performance, por portfólio, no mês atual: gestor > IA > mínimo.
+          const { revisadas, ia, iaPainel, emMassa } = statusRevisaoCliente(ciclos);
+          map.set(key, { count: revisadas, completo: revisadas >= 7, emMassa, ia, iaPainel });
         }
         return map;
       } catch {
-        return new Map<
-          string,
-          { count: number; completo: boolean; emMassa: number; semAceite: number }
-        >();
+        return new Map<string, StatusMetasCliente>();
       }
     },
   });
@@ -210,7 +202,8 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
         const metasSalvasCount = revStatus?.count ?? 0;
         const revisadoCompleto = revStatus?.completo ?? false;
         const metasEmMassaCount = revStatus?.emMassa ?? 0;
-        const metasSemAceiteCount = revStatus?.semAceite ?? 0;
+        const metasIaCount = revStatus?.ia ?? 0;
+        const metasIaPainelCount = revStatus?.iaPainel ?? 0;
 
         const nl = repId ? newline?.get(repId) : undefined;
         const upload = uploads.find((u) => u.id === r.upload_id);
@@ -234,7 +227,8 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
           revisadoCompleto,
           metasSalvasCount,
           metasEmMassaCount,
-          metasSemAceiteCount,
+          metasIaCount,
+          metasIaPainelCount,
           emInvestigacao: repId ? investigacoes.has(`${repId}|${clienteKey}`) : false,
         };
       })

@@ -63,18 +63,8 @@ const ciclo = (p: Partial<CicloOficialBruto>): CicloOficialBruto => ({
   itens: [],
   ...p,
 });
-const resolver = (
-  ciclos: CicloOficialBruto[],
-  linhas: LinhaNewline[],
-  aceite: (i: ItemCicloOficial) => boolean = () => false,
-) =>
-  criarResolvedorMetasOficiais(
-    base,
-    ciclos,
-    linhas,
-    identidade,
-    evidenciasDosCiclos(ciclos, aceite),
-  );
+const resolver = (ciclos: CicloOficialBruto[], linhas: LinhaNewline[]) =>
+  criarResolvedorMetasOficiais(base, ciclos, linhas, identidade);
 
 describe("precedência proposta das metas oficiais", () => {
   it("vale só para a carteira homologada", () => {
@@ -96,6 +86,7 @@ describe("precedência proposta das metas oficiais", () => {
     expect(resolver([c], [amx])(amx, "Perfil", "2026-11-01")).toEqual({
       valor: 2000,
       origem: "ciclo",
+      fonte: "gestor",
     });
     // sem confirmação do vínculo no ciclo, ou com parte do grupo na linha: sem meta
     expect(
@@ -127,45 +118,62 @@ describe("precedência proposta das metas oficiais", () => {
     });
     const r = resolver([antigo, novo], [dimel]);
     expect(r(dimel, "Pro Led", "2026-12-01")).toBeNull();
-    expect(r(dimel, "Pro Led", "2027-03-01")).toEqual({ valor: 3000, origem: "ciclo" });
+    expect(r(dimel, "Pro Led", "2027-03-01")).toEqual({
+      valor: 3000,
+      origem: "ciclo",
+      fonte: "gestor",
+    });
     expect(resolver([antigo], [dimel])(dimel, "Pro Led", "2027-01-01")).toBeNull();
   });
 
-  it("distingue gestor, IA com aceite comprovado, herança por renovação e mínimo em massa", () => {
+  it("hierarquia: IA registrada vale sem aceite; mínimo em massa só na falta de IA e gestor", () => {
     const amx = linha("AMX", "grupo_confirmado", [4499, 4820, 5080]);
     const ia = item({ familia: "PRO LED", origem: "ia", meta_mensal: 1000 });
     const massa = item({ origem: "ia", comentario_gestor: MARCA_MINIMO_MASSA, meta_mensal: 3000 });
     const c = ciclo({ itens: [ia, massa] });
-    expect(resolver([c], [amx])(amx, "Pro Led", "2026-11-01")).toBeNull();
-    const aceito = (i: ItemCicloOficial) => i.id === ia.id;
-    expect(resolver([c], [amx], aceito)(amx, "Pro Led", "2026-11-01")).toEqual({
+    expect(resolver([c], [amx])(amx, "Pro Led", "2026-11-01")).toEqual({
       valor: 1000,
       origem: "ciclo",
+      fonte: "ia",
     });
-    // mínimo em massa não conta nem com aceite marcado por engano
-    expect(resolver([c], [amx], () => true)(amx, "Perfil", "2026-11-01")).toBeNull();
+    expect(resolver([c], [amx])(amx, "Perfil", "2026-11-01")).toEqual({
+      valor: 3000,
+      origem: "ciclo",
+      fonte: "minimo_massa",
+    });
+    // decisão do gestor (inclusive sugestão do representante adotada) prevalece
+    const rep = item({ origem: "representante", meta_mensal: 2500 });
+    expect(resolver([ciclo({ itens: [massa, rep] })], [amx])(amx, "Perfil", "2026-11-01")).toEqual({
+      valor: 2500,
+      origem: "ciclo",
+      fonte: "gestor",
+    });
+    // meta padrão nunca é aplicada
+    const padrao = item({ origem: "padrao", meta_mensal: 900 });
+    expect(resolver([ciclo({ itens: [padrao] })], [amx])(amx, "Perfil", "2026-11-01")).toBeNull();
 
+    // renovação: o item copiado mantém a natureza (IA continua IA, sem virar decisão do gestor)
     const copia = item({
       familia: "PRO LED",
       origem: "ia",
       meta_mensal: 1000,
       vigente_desde: "2027-01-01",
     });
-    const alterada = { ...copia, id: crypto.randomUUID(), familia: "PERFIL", meta_mensal: 1500 };
     const renovado = ciclo({
       renovado_de: c.id,
       inicio: "2027-01-01",
       fim: "2027-06-01",
-      itens: [copia, alterada],
+      itens: [copia],
     });
-    const ev = evidenciasDosCiclos([c, renovado], aceito);
+    expect(resolver([c, renovado], [amx])(amx, "Pro Led", "2027-02-01")).toEqual({
+      valor: 1000,
+      origem: "ciclo",
+      fonte: "ia",
+    });
+    // a evidência de aceite segue descrevendo o estado de revisão (não decide a validade)
+    const ev = evidenciasDosCiclos([c, renovado], (i) => i.id === ia.id);
     expect(ev.get(copia.id)).toBe("ia_herdado_por_renovacao");
-    expect(ev.get(alterada.id)).toBe("sem_aceite");
     expect(ev.get(massa.id)).toBe("minimo_em_massa_pendente");
-    // sem a relação renovado_de não há herança
-    expect(evidenciasDosCiclos([c, { ...renovado, renovado_de: null }], aceito).get(copia.id)).toBe(
-      "sem_aceite",
-    );
   });
 
   it("carteira: linha com o grupo oficial completo e ciclo pelo cadastro confirmado", () => {
@@ -186,7 +194,7 @@ describe("precedência proposta das metas oficiais", () => {
     expect(resolver([c], [a, b])(a, "Perfil", "2026-11-01")).toBeNull();
   });
 
-  it("o denominador só reúne metas aplicáveis; a regra atual soma o mínimo pelo nome", () => {
+  it("denominador: gestor e mínimo provisório entram; meta padrão não", () => {
     const amx = linha("AMX ILUMINACAO", "grupo_confirmado", [4499, 4820, 5080]);
     amx.mensal = { Perfil: { "2026-11-01": 1500 }, "Pro Led": { "2026-11-01": 700 } };
     const c = ciclo({
@@ -198,6 +206,7 @@ describe("precedência proposta das metas oficiais", () => {
           comentario_gestor: MARCA_MINIMO_MASSA,
           meta_mensal: 3000,
         }),
+        item({ familia: "PRO LED", origem: "padrao", meta_mensal: 99999 }),
       ],
     });
     const comps = ["2026-11-01"];
@@ -219,6 +228,7 @@ describe("precedência proposta das metas oficiais", () => {
     });
     expect(atual.linhas[0].total.meta).toBe(5000);
     expect(proposta.linhas[0].familias.Perfil.meta).toBe(2000);
-    expect(proposta.linhas[0].familias["Pro Led"].meta).toBeNull();
+    expect(proposta.linhas[0].familias["Pro Led"].meta).toBe(3000);
+    expect(proposta.linhas[0].total.fontes_meta).toEqual({ gestor: 1, minimo_massa: 1 });
   });
 });

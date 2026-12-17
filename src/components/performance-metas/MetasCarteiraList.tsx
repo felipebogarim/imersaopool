@@ -26,7 +26,7 @@ import { METAS_FAMILIES, METAS_FAMILY_LABEL, fmtPct } from "@/lib/performance-me
 import { isClientRow } from "@/lib/client-row-filter";
 import { FilterChip } from "./FilterChip";
 import { MultiFilter } from "./MetasBiTables";
-import { useMetasCarteira } from "./use-metas-carteira";
+import { useMetasCarteira, type CarteiraRow } from "./use-metas-carteira";
 import { ConviteMassaDialog } from "./ConviteMassaDialog";
 
 const FILTERS_STORAGE_KEY = "metas_carteira_filters_v1";
@@ -345,7 +345,7 @@ export function MetasCarteiraList({
                 : "hover:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-300 dark:border-emerald-700",
             )}
             onClick={() => setRevisadoOnly((p) => !p)}
-            title="Filtrar clientes com todas as metas revisadas pelo gestor"
+            title="Filtrar clientes com os 7 portfólios decididos pelo gestor"
           >
             <CheckCircle2 className="h-3 w-3 inline" />
             Revisados
@@ -486,25 +486,7 @@ export function MetasCarteiraList({
                         title={
                           (row.emInvestigacao
                             ? "Em investigação: aberto processo de investigação mais detalhada sobre o cliente antes de definir a meta. "
-                            : "") +
-                          (row.revisadoCompleto
-                            ? "Metas de todas as categorias revisadas e salvas pelo gestor (7/7)"
-                            : row.metasSemAceiteCount > 0
-                              ? `${row.metasSemAceiteCount} meta(s) com valor de IA, do representante ou padrão ainda sem revisão do gestor (não entram no atingimento)` +
-                                (row.metasEmMassaCount > 0
-                                  ? ` · ${row.metasEmMassaCount} mínima(s) em massa`
-                                  : "") +
-                                (row.metasSalvasCount > 0
-                                  ? ` · ${row.metasSalvasCount} revisada(s) pelo gestor`
-                                  : "")
-                              : row.metasEmMassaCount > 0
-                                ? `${row.metasEmMassaCount} meta(s) mínima(s) aplicada(s) em massa, aguardando revisão` +
-                                  (row.metasSalvasCount > 0
-                                    ? ` · ${row.metasSalvasCount} revisada(s) pelo gestor`
-                                    : "")
-                                : row.metasSalvasCount > 0
-                                  ? `${row.metasSalvasCount} de 7 categorias revisadas pelo gestor`
-                                  : "Nenhuma meta revisada pelo gestor")
+                            : "") + descricaoEstadoMetas(row)
                         }
                       >
                         <span className="inline-flex items-center justify-center gap-1">
@@ -518,9 +500,16 @@ export function MetasCarteiraList({
                             <span className="inline-flex items-center justify-center h-5 w-5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 mx-auto">
                               <CheckCircle2 className="h-3.5 w-3.5" />
                             </span>
-                          ) : row.metasEmMassaCount + row.metasSemAceiteCount > 0 ? (
-                            <span className="inline-flex items-center justify-center h-5 min-w-5 rounded-full bg-sky-500/15 px-1 text-[9px] font-extrabold tracking-tight text-sky-600 dark:text-sky-400 mx-auto">
-                              IA
+                          ) : row.metasIaCount + row.metasEmMassaCount > 0 ? (
+                            <span className="inline-flex items-center gap-0.5 mx-auto">
+                              <span className="inline-flex items-center justify-center h-5 min-w-5 rounded-full bg-sky-500/15 px-1 text-[9px] font-extrabold tracking-tight text-sky-600 dark:text-sky-400">
+                                {row.metasIaCount > 0 ? "IA" : "MÍN"}
+                              </span>
+                              {row.metasSalvasCount > 0 && (
+                                <span className="text-[9px] font-mono text-emerald-700 dark:text-emerald-400">
+                                  {row.metasSalvasCount}/7
+                                </span>
+                              )}
                             </span>
                           ) : row.metasSalvasCount > 0 ? (
                             <span className="text-[10px] font-mono text-muted-foreground/80">
@@ -614,4 +603,31 @@ function rotuloFontes(
     );
   if (planilha) partes.push("Excel: versão mais recente de cada representante");
   return partes.join(" · ") + ".";
+}
+
+/** Estado das metas em uso por portfólio (mesma hierarquia da Performance): gestor > IA > mínimo. */
+function descricaoEstadoMetas(
+  row: Pick<
+    CarteiraRow,
+    | "revisadoCompleto"
+    | "metasSalvasCount"
+    | "metasIaCount"
+    | "metasIaPainelCount"
+    | "metasEmMassaCount"
+  >,
+): string {
+  if (row.revisadoCompleto) return "Metas dos 7 portfólios decididas pelo gestor (7/7)";
+  const partes = [
+    row.metasSalvasCount > 0 ? `${row.metasSalvasCount} decidida(s) pelo gestor` : "",
+    row.metasIaCount > 0
+      ? `${row.metasIaCount} com sugestão da IA em uso (válida; revisão facultativa)` +
+        (row.metasIaPainelCount > 0
+          ? `, das quais ${row.metasIaPainelCount} registrada(s) no painel antes de 15/12 (revisão do gestor não comprovável)`
+          : "")
+      : "",
+    row.metasEmMassaCount > 0
+      ? `${row.metasEmMassaCount} com mínimo da categoria aplicado em massa (provisório)`
+      : "",
+  ].filter(Boolean);
+  return partes.length ? `Metas em uso: ${partes.join(" · ")}` : "Nenhuma meta em uso";
 }

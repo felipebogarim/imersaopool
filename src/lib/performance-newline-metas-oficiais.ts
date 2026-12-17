@@ -1,12 +1,13 @@
-// Precedência proposta das metas oficiais (ciclos da plataforma) na Performance Newline por período.
-// Lógica pura, aplicada só às carteiras homologadas (CARTEIRAS_PRECEDENCIA_OFICIAL); as demais
-// continuam com criarResolvedorMetas (regra atual). Diferenças em relação à regra atual:
+// Metas oficiais (ciclos da plataforma) na Performance Newline por período. Lógica pura, aplicada a
+// todos os representantes da integração:
 //   - o ciclo só vale pela identidade confirmada (client_id do ciclo → consolidador Newline), nunca
 //     pelo nome; a linha precisa conter o grupo oficial completo do consolidador;
-//   - só conta item salvo pelo gestor, ou de IA com aceite comprovado para a mesma versão do item;
-//     mínimo aplicado em massa (marca "aguardando revisão") nunca conta;
+//   - dentro do ciclo vigente vale a hierarquia oficial (metas-hierarquia.ts): decisão do gestor >
+//     sugestão individual da IA registrada (sem exigir revisão) > mínimo em massa provisório;
+//     a meta padrão nunca é aplicada;
 //   - item com início fora do intervalo do ciclo nunca conta, nem é transportado para outro ciclo.
 // Nos meses do período da planilha-base, a planilha continua sendo a única fonte (inalterado).
+// A evidência de aceite (evidenciasDosCiclos) descreve o estado de revisão; não decide se a meta vale.
 import { MARCA_MINIMO_MASSA } from "./performance-metas-bulk";
 import { selecionarMetaAplicavel } from "./performance-newline-metas-aplicaveis";
 import {
@@ -157,13 +158,12 @@ export function carteiraDoCiclo(
   return cs === undefined ? null : `erp:${cs}`;
 }
 
-/** Resolvedor proposto, com a mesma assinatura do atual (criarResolvedorMetas). */
+/** Resolvedor das metas oficiais, com a mesma assinatura de criarResolvedorMetas. */
 export function criarResolvedorMetasOficiais(
   base: BaseMetas,
   ciclos: readonly CicloOficialBruto[],
   linhas: Pick<LinhaNewline, "razao_social" | "vinculo">[],
   id: IdentidadeNewline,
-  evidencias: ReadonlyMap<string, EvidenciaAceite>,
 ): ResolvedorMetas {
   const baseComps = new Set(competenciasDaBase(base));
   const nBase = baseComps.size;
@@ -187,15 +187,13 @@ export function criarResolvedorMetasOficiais(
     itens: c.itens.flatMap((i) => {
       const familia = famUpload(i.familia);
       if (!familia) return [];
-      const ev = evidencias.get(i.id) ?? "sem_aceite";
       return [
         {
           familia,
           vigenteDesde: i.vigente_desde,
           metaMensal: i.meta_mensal === null ? null : Number(i.meta_mensal),
-          // Mínimo em massa nunca é tratado como decisão do gestor.
-          origem: ev === "minimo_em_massa_pendente" ? "minimo_em_massa" : i.origem,
-          aceiteFormal: EVIDENCIA_APLICAVEL.has(ev),
+          origem: i.origem,
+          comentario: i.comentario_gestor,
         },
       ];
     }),

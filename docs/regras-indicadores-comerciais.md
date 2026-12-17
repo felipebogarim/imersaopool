@@ -46,7 +46,7 @@ Fonte compartilhada: `src/lib/indicadores-comerciais.ts` (motor por período em
 | Indicador | Regra |
 | --- | --- |
 | Faturamento realizado | Faturamento oficial conciliado (Newline, `VALOR_MERCADORIA` por item de NF) das competências do período, por vínculo confirmado (código ERP/consolidador, nunca por nome). Grupo = **código consolidador** do ERP (ver 3.1). |
-| Meta oficial | Σ metas mensais oficiais das competências; cliente/família sem meta em algum mês do período fica sem meta. Carteira homologada (Basso): só metas com aceite comprovado. |
+| Meta oficial | Σ metas mensais oficiais das competências; cliente/família sem meta em algum mês do período fica sem meta. Em cada mês e família vale a hierarquia da seção 3.2 (gestor > IA registrada > mínimo em massa). |
 | Atingimento | Σ realizado com meta ÷ Σ meta. Nunca média de percentuais. Sem meta: sem atingimento. |
 | Farol | Faixas únicas de `performance-farol.ts` (`statusFromRatio`): ≤0 sem compra; <50% abaixo; <70% pode melhorar; <90% próximo; ≤100% ótimo; >100% excelente. |
 | Ponderação | Totais por cliente, família, representante ou empresa são somas das mesmas células (Σ/Σ). |
@@ -96,6 +96,36 @@ Exceções legítimas (apresentação ou outra métrica, nunca outro atingimento
 - **Projeções e médias:** sempre rotuladas como estimativa.
 - **Representantes Excel:** indicadores da planilha importada (sem faturamento mês a mês); o limite de
   plausibilidade de 1000% vale só para percentuais lidos de planilha.
+
+### 3.2 Hierarquia das metas (17/12/2026)
+
+Para cada cliente, família e competência, no ciclo vigente com vínculo confirmado (consolidador):
+
+| Prioridade | Fonte | Itens (`performance_goal_items`) | Indicador no Metas |
+|---|---|---|---|
+| 1 | Decisão do gestor | `gestor`; `representante` (sugestão do representante adotada e gravada pelo gestor) | Check verde |
+| 2 | Sugestão individual da IA registrada | `ia` do painel ou do convite em massa | IA |
+| 3 | Mínimo da categoria aplicado em massa (provisório) | `ia` com a marca "Meta mínima da categoria aplicada em massa" | MÍN |
+| 4 | Sem meta | — | — |
+
+- A revisão do gestor é **facultativa**: sugestão da IA registrada vale para o cálculo sem aceite, por
+  tempo indeterminado, até ser substituída por decisão do gestor. A hierarquia vale por família; revisar
+  uma família não muda as demais.
+- Em cada nível vale a versão mais recente já em vigor no mês: a revisão vale a partir da sua
+  competência e os meses anteriores mantêm a meta da época. IA posterior nunca substitui decisão do
+  gestor em vigor. Item sem valor não é decisão; decisão do gestor com valor zero deixa a família sem
+  meta (não recai na IA).
+- Não entram: meta padrão da categoria (`padrao`, referência de planejamento), sugestão isolada do
+  representante (`performance_goal_rep_suggestions`) e sugestão da IA apenas gerada
+  (`performance_goal_ai_suggestions`).
+- Renovação do semestre copia valor e origem: IA continua IA, gestor continua gestor.
+- Estado de revisão ≠ origem técnica: até 15/12/2026 o painel gravava a IA adotada como `ia`; esses
+  itens contam como IA e o Metas sinaliza que a revisão não é comprovável (nenhuma aprovação é
+  presumida). Desde 15/12 o painel grava a decisão como `gestor`.
+- Check verde: os 7 portfólios com decisão do gestor em uso. Cliente misto mostra "IA" (ou "MÍN") com a
+  contagem n/7 decidida pelo gestor; o detalhe por família fica na dica. A Performance mostra a fonte
+  aplicada na dica de cada célula.
+- Implementação: `src/lib/metas-hierarquia.ts` (usado pela Performance e pelo Metas).
 
 ## 4. Certificação
 

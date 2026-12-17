@@ -98,9 +98,8 @@ describe("carteira da integração (sem planilha)", () => {
         ]),
         codigoDoCadastro: new Map([["c1", 100]]),
       },
-      evidenciasDosCiclos([ciclo], () => false),
     );
-    expect(metaDe(acme, "PERFIL", COMP)).toEqual({ valor: 1000, origem: "ciclo" });
+    expect(metaDe(acme, "PERFIL", COMP)).toEqual({ valor: 1000, origem: "ciclo", fonte: "gestor" });
     const r = calcularPerformancePeriodo({
       linhas: res.linhas,
       familias: base.familias,
