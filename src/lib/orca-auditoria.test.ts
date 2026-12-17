@@ -64,6 +64,27 @@ function bancoSimulado() {
 
 const corpo = JSON.stringify({ sql: "SELECT 1" });
 
+// Cliente real simulado: como no supabase-js, rpc é método de classe e depende de `this`.
+vi.mock("@/integrations/supabase/client.server", () => {
+  class ClienteComThis {
+    private registrados = new Set<string>();
+    rpc(fn: string, args: Record<string, unknown>) {
+      const resp =
+        fn === "orca_auditoria_registrar"
+          ? { data: !this.registrados.has(String(args.p_nonce)), error: null }
+          : { data: { linhas: [{ via: "cliente" }], truncado: false }, error: null };
+      this.registrados.add(String(args.p_nonce));
+      return { abortSignal: async () => resp };
+    }
+  }
+  const real = new ClienteComThis();
+  return {
+    supabaseAdmin: new Proxy({} as ClienteComThis, {
+      get: (_, prop, receiver) => Reflect.get(real, prop, receiver),
+    }),
+  };
+});
+
 describe("canal de auditoria somente leitura do Orca", () => {
   it("aceita requisição assinada: registra o nonce com o hash do SQL e consulta", async () => {
     const d = bancoSimulado();
@@ -138,6 +159,15 @@ describe("canal de auditoria somente leitura do Orca", () => {
     const r = await handleOrcaAuditoriaRequest(await requisicao(corpo), d);
     expect(r.status).toBe(422);
     expect((await r.json()).error).toMatch(/fora do escopo/);
+  });
+
+  it("usa o cliente service_role real chamando rpc como método (this preservado)", async () => {
+    const r = await handleOrcaAuditoriaRequest(await requisicao(corpo), {
+      chavePublica: publica,
+      agora: () => AGORA,
+    });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ linhas: [{ via: "cliente" }], truncado: false });
   });
 
   it("a chave pública publicada no app é uma chave Ed25519 válida", async () => {

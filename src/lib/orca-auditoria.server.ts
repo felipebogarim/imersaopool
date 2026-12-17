@@ -30,11 +30,14 @@ const resposta = (status: number, corpo: unknown) =>
 const rpcPadrao: Rpc = async (fn, args, sinal) => {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   // Funções fora dos tipos gerados; só a service_role as executa (ver o SQL da auditoria).
-  const rpc = supabaseAdmin.rpc as unknown as (
-    f: string,
-    a: Record<string, unknown>,
-  ) => { abortSignal: (s: AbortSignal) => Promise<RespostaRpc> };
-  return rpc(fn, args).abortSignal(sinal);
+  // Chamada como método: o rpc do supabase-js depende de `this` (desacoplado, lança TypeError).
+  const cliente = supabaseAdmin as unknown as {
+    rpc: (
+      f: string,
+      a: Record<string, unknown>,
+    ) => { abortSignal: (s: AbortSignal) => Promise<RespostaRpc> };
+  };
+  return cliente.rpc(fn, args).abortSignal(sinal);
 };
 
 /** Executa uma consulta somente leitura assinada pelo Orca (ver orca-auditoria.ts). */
@@ -100,8 +103,9 @@ export async function handleOrcaAuditoriaRequest(
     );
     if (error) return resposta(422, { error: error.message });
     return resposta(200, data);
-  } catch {
+  } catch (e) {
     if (sinal.aborted) return resposta(504, { error: "tempo esgotado (60 s)" });
+    console.error("[orca-auditoria]", e instanceof Error ? `${e.name}: ${e.message}` : "erro");
     return resposta(500, { error: "falha ao executar a auditoria" });
   }
 }
