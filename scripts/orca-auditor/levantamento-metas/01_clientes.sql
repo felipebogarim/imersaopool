@@ -4,7 +4,11 @@ SELECT cl.id AS client_id,
   cl.codigo_erp,
   cl.categoria::text AS categoria_cadastro_poolflux,
   cl.status::text AS status_cadastro,
-  cl.representative_id,
+  cl.cod_representante,
+  coalesce(cl.representative_id, mc.representative_id) AS representative_id,
+  CASE WHEN cl.representative_id IS NOT NULL THEN 'cadastro'
+       WHEN mc.representative_id IS NOT NULL THEN 'código ERP do representante'
+  END AS fonte_representante,
   r.nome AS representante,
   (m.representative_id IS NOT NULL) AS representante_ativo_integracao,
   nc.codigo AS cod_newline,
@@ -13,9 +17,13 @@ SELECT cl.id AS client_id,
   nc.consolidador_nome,
   ncc.categoria AS categoria_erp_consolidador
 FROM public.clients cl
-LEFT JOIN public.representatives r ON r.id = cl.representative_id
+LEFT JOIN public.newline_rep_map mc
+  ON mc.company_id = cl.company_id AND mc.ativo
+ AND mc.cod_representante = CASE WHEN cl.cod_representante ~ '^\s*[0-9]{1,9}\s*$'
+                                 THEN btrim(cl.cod_representante)::int END
+LEFT JOIN public.representatives r ON r.id = coalesce(cl.representative_id, mc.representative_id)
 LEFT JOIN public.newline_rep_map m
-  ON m.representative_id = cl.representative_id AND m.company_id = cl.company_id AND m.ativo
+  ON m.representative_id = r.id AND m.company_id = cl.company_id AND m.ativo
 LEFT JOIN newline_private.clientes nc
   ON nc.company_id = cl.company_id
  AND nc.codigo = CASE WHEN cl.codigo_erp ~ '^\s*[0-9]{1,9}\s*$' THEN btrim(cl.codigo_erp)::int END

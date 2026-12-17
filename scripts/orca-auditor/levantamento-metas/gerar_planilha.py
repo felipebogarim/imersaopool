@@ -293,6 +293,9 @@ def main():
 
     for c in ciclos:
         c["motivo_perf"] = motivo_performance(c)
+        if c["vigente"] and c["cad"] and c["cad"]["representative_id"] and c["representative_id"] != c["cad"]["representative_id"]:
+            exc("Representante do ciclo diferente do representante do cadastro", c,
+                detalhe=f"ciclo: {c['representante']}; cadastro: {c['cad']['representante']}")
         if c["vigente"] and not c["vinc"]:
             exc("Ciclo vigente sem vínculo confirmado", c, detalhe="a Performance não usa as metas deste ciclo")
         elif c["vigente"] and c["motivo_perf"] and c["motivo_perf"] not in ("vínculo não confirmado",):
