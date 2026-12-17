@@ -128,6 +128,7 @@ import { Route as ApiPublicBackupDownloadRouteImport } from './routes/api/public
 import { Route as ApiPublicBackupRunRouteImport } from './routes/api/public/backup-run'
 import { Route as ApiPublicBackupToDriveRouteImport } from './routes/api/public/backup-to-drive'
 import { Route as ApiPublicNewlineWorkerRouteImport } from './routes/api/public/newline-worker'
+import { Route as ApiPublicOrcaAuditoriaRouteImport } from './routes/api/public/orca-auditoria'
 import { Route as ApiPublicPasskeysRouteImport } from './routes/api/public/passkeys'
 import { Route as LovableEmailSuppressionRouteImport } from './routes/lovable/email/suppression'
 import { Route as PortalRepMetasRowIdRouteImport } from './routes/portal-rep_.metas.$rowId'
@@ -815,6 +816,11 @@ const ApiPublicNewlineWorkerRoute = ApiPublicNewlineWorkerRouteImport.update({
   path: '/api/public/newline-worker',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicOrcaAuditoriaRoute = ApiPublicOrcaAuditoriaRouteImport.update({
+  id: '/api/public/orca-auditoria',
+  path: '/api/public/orca-auditoria',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicPasskeysRoute = ApiPublicPasskeysRouteImport.update({
   id: '/api/public/passkeys',
   path: '/api/public/passkeys',
@@ -1101,6 +1107,7 @@ export interface FileRoutesByFullPath {
   '/api/public/backup-run': typeof ApiPublicBackupRunRoute
   '/api/public/backup-to-drive': typeof ApiPublicBackupToDriveRoute
   '/api/public/newline-worker': typeof ApiPublicNewlineWorkerRoute
+  '/api/public/orca-auditoria': typeof ApiPublicOrcaAuditoriaRoute
   '/api/public/passkeys': typeof ApiPublicPasskeysRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/portal-rep/metas/$rowId': typeof PortalRepMetasRowIdRoute
@@ -1250,6 +1257,7 @@ export interface FileRoutesByTo {
   '/api/public/backup-run': typeof ApiPublicBackupRunRoute
   '/api/public/backup-to-drive': typeof ApiPublicBackupToDriveRoute
   '/api/public/newline-worker': typeof ApiPublicNewlineWorkerRoute
+  '/api/public/orca-auditoria': typeof ApiPublicOrcaAuditoriaRoute
   '/api/public/passkeys': typeof ApiPublicPasskeysRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/portal-rep/metas/$rowId': typeof PortalRepMetasRowIdRoute
@@ -1403,6 +1411,7 @@ export interface FileRoutesById {
   '/api/public/backup-run': typeof ApiPublicBackupRunRoute
   '/api/public/backup-to-drive': typeof ApiPublicBackupToDriveRoute
   '/api/public/newline-worker': typeof ApiPublicNewlineWorkerRoute
+  '/api/public/orca-auditoria': typeof ApiPublicOrcaAuditoriaRoute
   '/api/public/passkeys': typeof ApiPublicPasskeysRoute
   '/lovable/email/suppression': typeof LovableEmailSuppressionRoute
   '/portal-rep_/metas/$rowId': typeof PortalRepMetasRowIdRoute
@@ -1556,6 +1565,7 @@ export interface FileRouteTypes {
     | '/api/public/backup-run'
     | '/api/public/backup-to-drive'
     | '/api/public/newline-worker'
+    | '/api/public/orca-auditoria'
     | '/api/public/passkeys'
     | '/lovable/email/suppression'
     | '/portal-rep/metas/$rowId'
@@ -1705,6 +1715,7 @@ export interface FileRouteTypes {
     | '/api/public/backup-run'
     | '/api/public/backup-to-drive'
     | '/api/public/newline-worker'
+    | '/api/public/orca-auditoria'
     | '/api/public/passkeys'
     | '/lovable/email/suppression'
     | '/portal-rep/metas/$rowId'
@@ -1857,6 +1868,7 @@ export interface FileRouteTypes {
     | '/api/public/backup-run'
     | '/api/public/backup-to-drive'
     | '/api/public/newline-worker'
+    | '/api/public/orca-auditoria'
     | '/api/public/passkeys'
     | '/lovable/email/suppression'
     | '/portal-rep_/metas/$rowId'
@@ -1937,6 +1949,7 @@ export interface RootRouteChildren {
   ApiPublicBackupRunRoute: typeof ApiPublicBackupRunRoute
   ApiPublicBackupToDriveRoute: typeof ApiPublicBackupToDriveRoute
   ApiPublicNewlineWorkerRoute: typeof ApiPublicNewlineWorkerRoute
+  ApiPublicOrcaAuditoriaRoute: typeof ApiPublicOrcaAuditoriaRoute
   ApiPublicPasskeysRoute: typeof ApiPublicPasskeysRoute
   LovableEmailSuppressionRoute: typeof LovableEmailSuppressionRoute
   PortalRepMetasRowIdRoute: typeof PortalRepMetasRowIdRoute
@@ -2791,6 +2804,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicNewlineWorkerRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/orca-auditoria': {
+      id: '/api/public/orca-auditoria'
+      path: '/api/public/orca-auditoria'
+      fullPath: '/api/public/orca-auditoria'
+      preLoaderRoute: typeof ApiPublicOrcaAuditoriaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/passkeys': {
       id: '/api/public/passkeys'
       path: '/api/public/passkeys'
@@ -3340,6 +3360,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicBackupRunRoute: ApiPublicBackupRunRoute,
   ApiPublicBackupToDriveRoute: ApiPublicBackupToDriveRoute,
   ApiPublicNewlineWorkerRoute: ApiPublicNewlineWorkerRoute,
+  ApiPublicOrcaAuditoriaRoute: ApiPublicOrcaAuditoriaRoute,
   ApiPublicPasskeysRoute: ApiPublicPasskeysRoute,
   LovableEmailSuppressionRoute: LovableEmailSuppressionRoute,
   PortalRepMetasRowIdRoute: PortalRepMetasRowIdRoute,
