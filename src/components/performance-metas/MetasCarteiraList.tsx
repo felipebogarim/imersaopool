@@ -117,7 +117,9 @@ export function MetasCarteiraList({
     ocultarZero,
   ]);
 
-  const { rows, visibleReps, isLoading } = useMetasCarteira(restrictToRepIds);
+  const { rows, visibleReps, isLoading, loadingNewline } = useMetasCarteira(restrictToRepIds);
+  const [pagina, setPagina] = useState(0);
+  const [mostrarTodos, setMostrarTodos] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -160,6 +162,14 @@ export function MetasCarteiraList({
     ocultarInativos,
     ocultarZero,
   ]);
+
+  const PAGE_SIZE = 100;
+  const totalPaginas = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const pag = Math.min(pagina, totalPaginas - 1);
+  const visiveis = useMemo(
+    () => (mostrarTodos ? filtered : filtered.slice(pag * PAGE_SIZE, (pag + 1) * PAGE_SIZE)),
+    [filtered, mostrarTodos, pag],
+  );
 
   // Categorias presentes na carteira (Black, Gold, Silver primeiro; demais em ordem alfabética).
   const categoriaOptions = useMemo(() => {
@@ -383,7 +393,9 @@ export function MetasCarteiraList({
                 setOcultarZero(false);
                 try {
                   sessionStorage.removeItem(FILTERS_STORAGE_KEY);
-                } catch {}
+                } catch {
+                  // sessionStorage indisponível
+                }
               }}
               className="text-[10px] text-muted-foreground hover:text-foreground underline underline-offset-2 ml-auto"
             >
@@ -448,7 +460,7 @@ export function MetasCarteiraList({
                   </td>
                 </tr>
               ) : (
-                filtered.map((row) => {
+                visiveis.map((row) => {
                   const totalStatus = statusFromRatio(row.totalPct);
                   return (
                     <tr key={row.id} className="hover:bg-muted/30 transition-colors group">
@@ -577,9 +589,58 @@ export function MetasCarteiraList({
           </table>
         </div>
       </div>
-      <p className="text-[11px] text-muted-foreground">
-        {filtered.length} cliente(s) · {rotuloFontes(filtered)}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <p className="flex items-center gap-2">
+          <span>
+            {filtered.length} cliente(s) · {rotuloFontes(filtered)}
+          </span>
+          {loadingNewline && (
+            <span className="inline-flex items-center gap-1 text-primary">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Atualizando indicadores Newline…
+            </span>
+          )}
+        </p>
+        {filtered.length > PAGE_SIZE && (
+          <div className="flex items-center gap-2 text-xs">
+            {!mostrarTodos && (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  disabled={pag === 0}
+                  onClick={() => setPagina(pag - 1)}
+                >
+                  Anterior
+                </Button>
+                <span>
+                  Página {pag + 1} de {totalPaginas}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2 text-xs"
+                  disabled={pag + 1 >= totalPaginas}
+                  onClick={() => setPagina(pag + 1)}
+                >
+                  Próxima
+                </Button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setMostrarTodos((v) => !v);
+                setPagina(0);
+              }}
+              className="underline underline-offset-2 hover:text-foreground"
+            >
+              {mostrarTodos ? "Paginar (100)" : `Mostrar todos (${filtered.length})`}
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

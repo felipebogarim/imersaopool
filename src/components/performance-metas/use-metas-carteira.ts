@@ -20,12 +20,8 @@ import { sanitizeRatio } from "@/lib/performance-metrics";
 import { indicadoresDaLinha } from "@/lib/indicadores-comerciais";
 import { getLatestActiveVersionByRep } from "@/lib/performance-periods";
 import { isClientRow } from "@/lib/client-row-filter";
-import {
-  linhaNewlineDaCarteira,
-  situacaoNewlineDaCarteira,
-  useNewlineDosReps,
-  type NewlineDoRep,
-} from "./use-metas-newline";
+import { linhaNewlineDaCarteira, useNewlineDosReps, type NewlineDoRep } from "./use-metas-newline";
+import { situacaoDoCliente } from "@/lib/performance-newline-metas";
 
 type StatusMetasCliente = {
   count: number;
@@ -80,6 +76,7 @@ type InvestigacoesClient = {
 export function useMetasCarteira(restrictToRepIds: string[] | null) {
   const { data: reps = [] } = useQuery({
     queryKey: ["performance-metas", "reps"],
+    staleTime: 60_000,
     queryFn: async () => {
       const { data } = await supabase.from("representatives").select("id, nome").order("nome");
       return data ?? [];
@@ -88,6 +85,7 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
 
   const { data: uploads = [], isLoading: loadingUploads } = useQuery({
     queryKey: ["performance-metas", "uploads"],
+    staleTime: 60_000,
     queryFn: async () => {
       const { data } = await supabase
         .from("rep_performance_uploads")
@@ -109,6 +107,7 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
   const { data: allRows = [], isLoading: loadingRows } = useQuery({
     queryKey: ["performance-metas", "rows", uploadIds],
     enabled: uploadIds.length > 0,
+    staleTime: 60_000,
     queryFn: async () => {
       const { data } = await supabase
         .from("rep_performance_rows")
@@ -122,6 +121,7 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
   // Metas salvas/revisadas pelo gestor no ciclo vigente (por representante e cliente)
   const { data: reviewedMap = new Map<string, StatusMetasCliente>() } = useQuery({
     queryKey: ["performance-metas", "reviewed-status"],
+    staleTime: 60_000,
     queryFn: async () => {
       try {
         const { data: cycles, error } = await supabase
@@ -192,11 +192,12 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
 
   const rows: CarteiraRow[] = useMemo(() => {
     const repById = new Map(reps.map((r) => [r.id, r.nome]));
-    const repByUpload = new Map(uploads.map((u) => [u.id, u.representative_id]));
+    const uploadById = new Map(uploads.map((u) => [u.id, u]));
     return allRows
       .filter((r) => isClientRow(r))
       .map((r) => {
-        const repId = repByUpload.get(r.upload_id) ?? null;
+        const upload = uploadById.get(r.upload_id);
+        const repId = upload?.representative_id ?? null;
         const clienteKey = r.razao_social ? r.razao_social.trim().toUpperCase() : "";
         const revStatus = repId ? reviewedMap.get(`${repId}|${clienteKey}`) : undefined;
         const metasSalvasCount = revStatus?.count ?? 0;
@@ -206,7 +207,6 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
         const metasIaPainelCount = revStatus?.iaPainel ?? 0;
 
         const nl = repId ? newline?.get(repId) : undefined;
-        const upload = uploads.find((u) => u.id === r.upload_id);
         const base = {
           totalPct: sanitizeRatio(r.total_pct),
           familiaPct: (r.familia_pct ?? {}) as Record<string, number | null>,
@@ -244,12 +244,24 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
     rows,
     visibleReps,
     newline,
-    isLoading: loadingUploads || loadingRows || (repIds.length > 0 && loadingNewline),
+    isLoading: loadingUploads || loadingRows,
+    loadingNewline: repIds.length > 0 && loadingNewline,
   };
 }
 
 /** Indicadores de um cliente Newline no período (vazios, nunca os da versão, sem linha válida). */
 function indicadoresNewline(nl: NewlineDoRep, razaoSocial: string, categoriaVersao: string | null) {
+  if ("erro" in nl) {
+    return {
+      totalPct: null,
+      familiaPct: {} as Record<string, number | null>,
+      metasStatus: {} as Record<string, FarolStatus | null>,
+      categoria: categoriaVersao,
+      fonte: "newline" as const,
+      periodoLabel: null,
+      situacao: `Falha ao consultar a Performance Newline: ${nl.erro}`,
+    };
+  }
   const r = linhaNewlineDaCarteira(nl, razaoSocial);
   const l = r?.linha && !r.linha.pendente ? r.linha : null;
   // Indicadores oficiais da linha (fonte compartilhada): mesmo atingimento e farol da Performance,
@@ -261,6 +273,7 @@ function indicadoresNewline(nl: NewlineDoRep, razaoSocial: string, categoriaVers
     familiaPct[f.familia] = f.atingimento;
     metasStatus[f.familia] = f.farol;
   }
+  const s = r ? situacaoDoCliente(r.linha, r.dados.periodo.rotulo, r.homonimas) : null;
   return {
     totalPct: ind ? ind.total.atingimento : null,
     familiaPct,
@@ -268,6 +281,6 @@ function indicadoresNewline(nl: NewlineDoRep, razaoSocial: string, categoriaVers
     categoria: r?.linha?.categoria ?? categoriaVersao,
     fonte: "newline" as const,
     periodoLabel: r?.dados.periodo.rotulo ?? null,
-    situacao: situacaoNewlineDaCarteira(nl, razaoSocial),
+    situacao: s && s.tipo !== "ok" ? s.texto : null,
   };
 }

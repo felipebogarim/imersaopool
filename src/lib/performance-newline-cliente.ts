@@ -17,7 +17,11 @@ import {
   type CriterioCasamento,
   type SituacaoCliente,
 } from "./performance-newline-metas";
-import { fontePerformanceFn, performanceNewlinePeriodoFn } from "./performance-newline.functions";
+import {
+  fontePerformanceFn,
+  performanceNewlineCarteiraLoteFn,
+  performanceNewlinePeriodoFn,
+} from "./performance-newline.functions";
 
 const TTL = 60_000;
 type Fonte = Awaited<ReturnType<typeof fontePerformanceFn>>;
@@ -83,6 +87,68 @@ export function carregarPeriodoNewline(
   prom.catch(() => periodos.delete(k));
   periodos.set(k, { em: Date.now(), p: prom });
   return prom;
+}
+
+/**
+ * Carrega em lote (1 única requisição) os períodos de múltiplos representantes, aproveitando e
+ * aquecendo o cache curto compartilhado por representante × período.
+ */
+export async function carregarPeriodosNewlineLote(
+  entradas: ReadonlyArray<{ repId: string; periodo: Periodo }>,
+): Promise<Map<string, { ok: true; dados: DadosPeriodo | null } | { ok: false; erro: string }>> {
+  const agora = Date.now();
+  const out = new Map<
+    string,
+    { ok: true; dados: DadosPeriodo | null } | { ok: false; erro: string }
+  >();
+  const faltantes: Array<{ repId: string; periodo: Periodo; chave: string }> = [];
+
+  await Promise.all(
+    entradas.map(async ({ repId, periodo }) => {
+      const k = chavePeriodo(repId, periodo);
+      const c = periodos.get(k);
+      if (c && agora - c.em < TTL) {
+        try {
+          out.set(repId, { ok: true, dados: await c.p });
+        } catch (e) {
+          out.set(repId, { ok: false, erro: e instanceof Error ? e.message : String(e) });
+        }
+      } else {
+        faltantes.push({ repId, periodo, chave: k });
+      }
+    }),
+  );
+
+  if (!faltantes.length) return out;
+
+  const resp = (await performanceNewlineCarteiraLoteFn({
+    data: {
+      itens: faltantes.map(({ repId, periodo: p }) => ({
+        representativeId: repId,
+        tipo: p.tipo,
+        inicio: p.inicio,
+        fim: p.fim,
+        ...(p.tipo === "meses" && p.meses ? { meses: p.meses } : {}),
+      })),
+    },
+  })) as Record<
+    string,
+    { ok: true; dados: { fonte: string } & Partial<DadosPeriodo> } | { ok: false; erro: string }
+  >;
+
+  const gravadoEm = Date.now();
+  for (const { repId, chave } of faltantes) {
+    const r = resp[repId];
+    if (!r) continue;
+    if (r.ok) {
+      const dados = r.dados.fonte === "newline" ? (r.dados as DadosPeriodo) : null;
+      periodos.set(chave, { em: gravadoEm, p: Promise.resolve(dados) });
+      out.set(repId, { ok: true, dados });
+    } else {
+      out.set(repId, { ok: false, erro: r.erro });
+    }
+  }
+  return out;
 }
 
 /**

@@ -96,6 +96,61 @@ export async function periodoNewlineNoServidor(ctx: Ctx, data: EntradaPeriodoNew
   }
 }
 
+const entradaPeriodoSchema = z.object({
+  representativeId: z.string().uuid(),
+  tipo: z.enum(["mes", "meses", "ultimos12", "trimestre", "semestre", "ano", "personalizado"]),
+  inicio: mes,
+  fim: mes,
+  meses: z.array(mes).min(1).max(12).optional(),
+});
+
+/**
+ * Leitura em lote da Performance Newline para a carteira Metas/BI: verifica papéis e carrega os
+ * dados compartilhados da empresa uma única vez, mantendo o mesmo sigilo e isolamento por rep.
+ */
+export const performanceNewlineCarteiraLoteFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ itens: z.array(entradaPeriodoSchema).min(1).max(100) }))
+  .handler(async ({ data, context }) => {
+    const ctx = context as unknown as Ctx;
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { nivelDeAcesso } = await import("@/lib/performance-newline-acesso");
+    const { lerPerformanceNewlineCarteiraLote } =
+      await import("./performance-newline-periodo.server");
+    const db = supabaseAdmin as Db;
+    const p = await papeis(ctx);
+    const repIds = [...new Set(data.itens.map((i) => i.representativeId))];
+    const reps = await db
+      .from("representatives")
+      .select("id, company_id, user_id")
+      .in("id", repIds);
+    if (reps.error) throw new Error(reps.error.message);
+    const repPorId = new Map<string, { id: string; company_id: string; user_id: string | null }>(
+      (reps.data ?? []).map((r: { id: string; company_id: string; user_id: string | null }) => [
+        r.id,
+        r,
+      ]),
+    );
+    let empresaComum: string | null = null;
+    const acessos = data.itens.map((entrada) => {
+      const rep = repPorId.get(entrada.representativeId);
+      if (!rep) throw new Error("Representante não encontrado");
+      const empresa = String(rep.company_id);
+      if (empresaComum && empresaComum !== empresa) {
+        throw new Error("Acesso negado: representantes de empresas distintas");
+      }
+      empresaComum = empresa;
+      const nivel = nivelDeAcesso(
+        { equipe: p.equipe, externo: p.externo, empresa: p.empresa },
+        { company_id: empresa, user_id: rep.user_id ?? null },
+        ctx.userId,
+      );
+      return { nivel, entrada };
+    });
+    if (!empresaComum) return {};
+    return lerPerformanceNewlineCarteiraLote(db, empresaComum, acessos);
+  });
+
 export type EstadoMesNewline =
   | "conciliado"
   | "aguardando_certificacao"

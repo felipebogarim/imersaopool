@@ -4,6 +4,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   carregarPeriodoNewline,
+  carregarPeriodosNewlineLote,
   fonteVerificada,
   type DadosPeriodo,
 } from "@/lib/performance-newline-cliente";
@@ -60,13 +61,35 @@ export function useNewlineDosReps(
     placeholderData: periodoFixo ? keepPreviousData : undefined,
     queryFn: async () => {
       const out = new Map<string, NewlineDoRep>();
+      // Caso padrão da carteira e do BI (1 período por representante): 1 única requisição em lote.
+      if (!meses || meses.length <= 1) {
+        const entradas = ids.map((repId) => ({
+          repId,
+          periodo: periodoFixo
+            ? periodoFixo
+            : meses?.length === 1
+              ? periodosDosMeses(meses, mesAtualISO())[0]
+              : lerPeriodo(repId),
+        }));
+        const lote = await carregarPeriodosNewlineLote(entradas);
+        for (const [repId, r] of lote) {
+          if (r.ok) {
+            if (!r.dados) continue;
+            out.set(repId, {
+              repId,
+              dados: [r.dados],
+              rotulo: r.dados.periodo.rotulo || "sem meses com faturamento",
+            });
+          } else {
+            out.set(repId, { repId, erro: r.erro });
+          }
+        }
+        return out;
+      }
+
       await Promise.all(
         ids.map(async (repId) => {
-          const periodos: Periodo[] = periodoFixo
-            ? [periodoFixo]
-            : meses
-              ? periodosDosMeses(meses, mesAtualISO())
-              : [lerPeriodo(repId)];
+          const periodos: Periodo[] = periodosDosMeses(meses, mesAtualISO());
           try {
             // Falha ao verificar a fonte vira erro visível, nunca a versão da planilha em silêncio.
             const f = await fonteVerificada(repId);
@@ -89,6 +112,22 @@ export function useNewlineDosReps(
   });
 }
 
+const indiceLinhasPorNome = new WeakMap<DadosPeriodo, Map<string, LinhaPeriodo[]>>();
+
+function obterIndiceLinhas(d: DadosPeriodo): Map<string, LinhaPeriodo[]> {
+  let idx = indiceLinhasPorNome.get(d);
+  if (idx) return idx;
+  idx = new Map();
+  for (const l of d.resultado.linhas) {
+    const k = l.razao_social.trim().toUpperCase();
+    const lista = idx.get(k);
+    if (lista) lista.push(l);
+    else idx.set(k, [l]);
+  }
+  indiceLinhasPorNome.set(d, idx);
+  return idx;
+}
+
 /**
  * Linha do cliente no período único do representante (carteira e página individual). A linha da
  * versão só tem a razão social: homônimos ficam ambíguos (`homonimas`), sem escolha pela posição.
@@ -99,6 +138,12 @@ export function linhaNewlineDaCarteira(
 ): { linha: LinhaPeriodo | null; dados: DadosPeriodo; homonimas: number } | null {
   if (!nl || "erro" in nl || nl.dados.length !== 1) return null;
   const d = nl.dados[0];
+  const chave = razaoSocial.trim().toUpperCase();
+  if (chave) {
+    const exatas = obterIndiceLinhas(d).get(chave);
+    if (exatas?.length === 1) return { linha: exatas[0], dados: d, homonimas: 0 };
+    if (exatas && exatas.length > 1) return { linha: null, dados: d, homonimas: exatas.length };
+  }
   const r = casarCliente(d.resultado.linhas, { razaoSocial });
   return {
     linha: r?.linha ?? null,
