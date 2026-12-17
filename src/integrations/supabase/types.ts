@@ -5846,6 +5846,85 @@ export type Database = {
           },
         ]
       }
+      performance_goal_comments: {
+        Row: {
+          author_id: string
+          author_name: string | null
+          cliente_key: string
+          comentario: string
+          company_id: string
+          contexto: string
+          created_at: string
+          data_input: string
+          edicoes: NonNullable<Json>
+          edited_at: string | null
+          edited_by: string | null
+          edited_by_name: string | null
+          familia: string
+          id: string
+          inputado_por: string
+          replaced_at: string | null
+          replaced_by: string | null
+          representative_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          author_id: string
+          author_name?: string | null
+          cliente_key: string
+          comentario: string
+          company_id: string
+          contexto: string
+          created_at?: string
+          data_input?: string
+          edicoes?: NonNullable<Json>
+          edited_at?: string | null
+          edited_by?: string | null
+          edited_by_name?: string | null
+          familia: string
+          id?: string
+          inputado_por?: string
+          replaced_at?: string | null
+          replaced_by?: string | null
+          representative_id: string
+        }
+        Update: {
+          author_id?: string
+          author_name?: string | null
+          cliente_key?: string
+          comentario?: string
+          company_id?: string
+          contexto?: string
+          created_at?: string
+          data_input?: string
+          edicoes?: NonNullable<Json>
+          edited_at?: string | null
+          edited_by?: string | null
+          edited_by_name?: string | null
+          familia?: string
+          id?: string
+          inputado_por?: string
+          replaced_at?: string | null
+          replaced_by?: string | null
+          representative_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "performance_goal_comments_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "performance_goal_comments_replaced_by_fkey"
+            columns: ["replaced_by"]
+            isOneToOne: false
+            referencedRelation: "performance_goal_comments"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       performance_goal_cycles: {
         Row: {
           categoria: string | null
@@ -9486,6 +9565,41 @@ export type Database = {
         Args: { message_id: number; queue_name: string }
         Returns: boolean
       }
+      edit_performance_goal_comment: {
+        Args: {
+          _comentario: string
+          _contexto: string
+          _data_input: string
+          _id: string
+          _inputado_por: string
+        }
+        Returns: {
+          author_id: string
+          author_name: string | null
+          cliente_key: string
+          comentario: string
+          company_id: string
+          contexto: string
+          created_at: string
+          data_input: string
+          edicoes: NonNullable<Json>
+          edited_at: string | null
+          edited_by: string | null
+          edited_by_name: string | null
+          familia: string
+          id: string
+          inputado_por: string
+          replaced_at: string | null
+          replaced_by: string | null
+          representative_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "performance_goal_comments"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       email_queue_dispatch: {
         Args: Record<PropertyKey, never>
         Returns: undefined
@@ -9555,6 +9669,35 @@ export type Database = {
       get_performance_goal_categoria_base: {
         Args: { _row_id: string }
         Returns: Json
+      }
+      get_performance_goal_comments: {
+        Args: { _row_id: string }
+        Returns: {
+          author_id: string
+          author_name: string | null
+          cliente_key: string
+          comentario: string
+          company_id: string
+          contexto: string
+          created_at: string
+          data_input: string
+          edicoes: NonNullable<Json>
+          edited_at: string | null
+          edited_by: string | null
+          edited_by_name: string | null
+          familia: string
+          id: string
+          inputado_por: string
+          replaced_at: string | null
+          replaced_by: string | null
+          representative_id: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "performance_goal_comments"
+          isOneToOne: false
+          isSetofReturn: true
+        }
       }
       get_performance_goal_investigation: {
         Args: { _row_id: string }
@@ -9807,6 +9950,15 @@ export type Database = {
         }
         Returns: string
       }
+      metas_vincular_ciclos_lote: {
+        Args: {
+          _ator: string
+          _company: string
+          _decisoes: Json
+          _vinculos: Json
+        }
+        Returns: Json
+      }
       move_to_dlq: {
         Args: {
           dlq_name: string
@@ -9994,6 +10146,25 @@ export type Database = {
           valor: number
         }[]
       }
+      newline_svc_fat_consolidado: {
+        Args: {
+          _cod_representante: number
+          _company: string
+          _fim: string
+          _inicio: string
+          _regra?: string
+        }
+        Returns: {
+          cod_cliente: number
+          cod_representante: number
+          competencia: string
+          consolidador: number
+          corporativo: boolean
+          familia: string
+          sem_cadastro: boolean
+          valor: number
+        }[]
+      }
       newline_svc_finish_run: {
         Args: { _resumo: Json; _run: string; _status: string }
         Returns: undefined
@@ -10044,6 +10215,10 @@ export type Database = {
         Returns: Json
       }
       performance_goal_ai_context: { Args: { _row_id: string }; Returns: Json }
+      performance_goal_comment_author: {
+        Args: { _uid: string }
+        Returns: string
+      }
       performance_goal_current_cycle: {
         Args: { _ctx: Json }
         Returns: {
@@ -10196,6 +10371,42 @@ export type Database = {
           total: number
           ultimo: string
         }[]
+      }
+      set_performance_goal_comment: {
+        Args: {
+          _comentario: string
+          _contexto: string
+          _data_input: string
+          _familia: string
+          _inputado_por: string
+          _row_id: string
+        }
+        Returns: {
+          author_id: string
+          author_name: string | null
+          cliente_key: string
+          comentario: string
+          company_id: string
+          contexto: string
+          created_at: string
+          data_input: string
+          edicoes: NonNullable<Json>
+          edited_at: string | null
+          edited_by: string | null
+          edited_by_name: string | null
+          familia: string
+          id: string
+          inputado_por: string
+          replaced_at: string | null
+          replaced_by: string | null
+          representative_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "performance_goal_comments"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       set_performance_goal_investigation: {
         Args: { _ativo: boolean; _row_id: string }
