@@ -16,8 +16,8 @@ import { reportLovableError } from "../lib/lovable-error-reporting";
 import { supabase } from "@/integrations/supabase/client";
 import { Toaster } from "@/components/ui/sonner";
 import { clearAuthGateCache } from "@/lib/auth-gate";
+import { limparCacheNewline } from "@/lib/performance-newline-cliente";
 import { APP_BUILD_ID, installStaleBuildRecovery, hardReload } from "@/lib/app-refresh";
-
 
 function NotFoundComponent() {
   return (
@@ -56,18 +56,26 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
         </p>
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
-            onClick={() => { router.invalidate(); reset(); }}
+            onClick={() => {
+              router.invalidate();
+              reset();
+            }}
             className="inline-flex items-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
           >
             Tentar novamente
           </button>
           <button
-            onClick={() => { void hardReload(); }}
+            onClick={() => {
+              void hardReload();
+            }}
             className="inline-flex items-center rounded-md border border-border bg-background px-4 py-2 text-sm"
           >
             Atualizar aplicação
           </button>
-          <a href="/" className="inline-flex items-center rounded-md border border-border bg-background px-4 py-2 text-sm">
+          <a
+            href="/"
+            className="inline-flex items-center rounded-md border border-border bg-background px-4 py-2 text-sm"
+          >
             Início
           </a>
         </div>
@@ -83,21 +91,44 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { name: "app-build", content: APP_BUILD_ID },
       { title: "PoolFlux Imersões Comerciais" },
-      { name: "description", content: "Prepare, conduza e analise imersões comerciais com diagnóstico estratégico gerado por IA." },
+      {
+        name: "description",
+        content:
+          "Prepare, conduza e analise imersões comerciais com diagnóstico estratégico gerado por IA.",
+      },
       { name: "theme-color", content: "#0a1422" },
       { property: "og:title", content: "PoolFlux Imersões Comerciais" },
       { name: "twitter:title", content: "PoolFlux Imersões Comerciais" },
-      { property: "og:description", content: "Prepare, conduza e analise imersões comerciais com diagnóstico estratégico gerado por IA." },
-      { name: "twitter:description", content: "Prepare, conduza e analise imersões comerciais com diagnóstico estratégico gerado por IA." },
-      { property: "og:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/f7eac450-32ab-45e0-be67-141e87c9e2d5/id-preview-7c32ebd9--0e829ab7-1b02-45eb-9c72-0f5879d5ecad.lovable.app-1782318737307.png" },
-      { name: "twitter:image", content: "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/f7eac450-32ab-45e0-be67-141e87c9e2d5/id-preview-7c32ebd9--0e829ab7-1b02-45eb-9c72-0f5879d5ecad.lovable.app-1782318737307.png" },
+      {
+        property: "og:description",
+        content:
+          "Prepare, conduza e analise imersões comerciais com diagnóstico estratégico gerado por IA.",
+      },
+      {
+        name: "twitter:description",
+        content:
+          "Prepare, conduza e analise imersões comerciais com diagnóstico estratégico gerado por IA.",
+      },
+      {
+        property: "og:image",
+        content:
+          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/f7eac450-32ab-45e0-be67-141e87c9e2d5/id-preview-7c32ebd9--0e829ab7-1b02-45eb-9c72-0f5879d5ecad.lovable.app-1782318737307.png",
+      },
+      {
+        name: "twitter:image",
+        content:
+          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/f7eac450-32ab-45e0-be67-141e87c9e2d5/id-preview-7c32ebd9--0e829ab7-1b02-45eb-9c72-0f5879d5ecad.lovable.app-1782318737307.png",
+      },
       { name: "twitter:card", content: "summary_large_image" },
       { property: "og:type", content: "website" },
     ],
     links: [
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap",
+      },
       { rel: "stylesheet", href: appCss },
     ],
     scripts: [
@@ -131,8 +162,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 function RootShell({ children }: { children: ReactNode }) {
   return (
     <html lang="pt-BR">
-      <head><HeadContent /></head>
-      <body>{children}<Scripts /></body>
+      <head>
+        <HeadContent />
+      </head>
+      <body>
+        {children}
+        <Scripts />
+      </body>
     </html>
   );
 }
@@ -140,7 +176,7 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   const router = useRouter();
-  const pathname = useRouterState({ select: s => s.location.pathname });
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
   const isDark = pathname === "/" || pathname.startsWith("/auth");
   useEffect(() => {
     const root = document.documentElement;
@@ -156,12 +192,17 @@ function RootComponent() {
       // o router ao mesmo tempo que essa navegação inicia dois beforeLoad em
       // paralelo e pode deixar ambos aguardando o mesmo gate indefinidamente.
       clearAuthGateCache();
+      limparCacheNewline();
+      if (event === "SIGNED_OUT") {
+        queryClient.removeQueries({ queryKey: ["performance-metas"] });
+      }
       if (event === "SIGNED_IN") return;
 
       // Não consulte a autenticação nem reexecute guards dentro do callback.
       // O cliente de auth ainda mantém um lock nesse momento.
       window.setTimeout(() => {
         clearAuthGateCache();
+        limparCacheNewline();
         void router.invalidate();
         if (event !== "SIGNED_OUT") void queryClient.invalidateQueries();
       }, 0);

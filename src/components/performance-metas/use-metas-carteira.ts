@@ -21,6 +21,7 @@ import { indicadoresDaLinha } from "@/lib/indicadores-comerciais";
 import { getLatestActiveVersionByRep } from "@/lib/performance-periods";
 import { isClientRow } from "@/lib/client-row-filter";
 import { linhaNewlineDaCarteira, useNewlineDosReps, type NewlineDoRep } from "./use-metas-newline";
+import { useMetasViewer } from "./use-metas-viewer";
 import { situacaoDoCliente } from "@/lib/performance-newline-metas";
 
 type StatusMetasCliente = {
@@ -76,8 +77,12 @@ type InvestigacoesClient = {
 };
 
 export function useMetasCarteira(restrictToRepIds: string[] | null) {
+  const viewer = useMetasViewer();
+  const scope = viewer.cacheScope;
+
   const { data: reps = [] } = useQuery({
-    queryKey: ["performance-metas", "reps"],
+    queryKey: ["performance-metas", "reps", scope],
+    enabled: !viewer.loading,
     staleTime: 60_000,
     queryFn: async () => {
       const { data } = await supabase.from("representatives").select("id, nome").order("nome");
@@ -86,7 +91,8 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
   });
 
   const { data: uploads = [], isLoading: loadingUploads } = useQuery({
-    queryKey: ["performance-metas", "uploads"],
+    queryKey: ["performance-metas", "uploads", scope],
+    enabled: !viewer.loading,
     staleTime: 60_000,
     queryFn: async () => {
       const { data } = await supabase
@@ -107,8 +113,8 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
   const { data: newline, isLoading: loadingNewline } = useNewlineDosReps(repIds);
 
   const { data: allRows = [], isLoading: loadingRows } = useQuery({
-    queryKey: ["performance-metas", "rows", uploadIds],
-    enabled: uploadIds.length > 0,
+    queryKey: ["performance-metas", "rows", scope, uploadIds],
+    enabled: !viewer.loading && uploadIds.length > 0,
     staleTime: 60_000,
     queryFn: async () => {
       const { data } = await supabase
@@ -122,7 +128,8 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
 
   // Metas salvas/revisadas pelo gestor no ciclo vigente (por representante e cliente)
   const { data: reviewedMap = new Map<string, StatusMetasCliente>() } = useQuery({
-    queryKey: ["performance-metas", "reviewed-status"],
+    queryKey: ["performance-metas", "reviewed-status", scope],
+    enabled: !viewer.loading,
     staleTime: 60_000,
     queryFn: async () => {
       try {
@@ -181,7 +188,8 @@ export function useMetasCarteira(restrictToRepIds: string[] | null) {
 
   // Clientes marcados "Em investigação" (tabela fora dos tipos gerados; sem migration → vazio).
   const { data: investigacoes = new Set<string>() } = useQuery({
-    queryKey: ["performance-metas", "investigacoes"],
+    queryKey: ["performance-metas", "investigacoes", scope],
+    enabled: !viewer.loading,
     queryFn: async () => {
       const { data, error } = await (supabase as unknown as InvestigacoesClient)
         .from("performance_goal_investigations")

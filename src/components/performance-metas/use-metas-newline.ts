@@ -6,8 +6,10 @@ import {
   carregarPeriodoNewline,
   carregarPeriodosNewlineLote,
   fonteVerificada,
+  sincronizarContextoCacheNewline,
   type DadosPeriodo,
 } from "@/lib/performance-newline-cliente";
+import { useMetasViewer } from "./use-metas-viewer";
 import { lerPeriodo, mesAtualISO, useVersaoDosPeriodos } from "@/lib/performance-newline-selecao";
 import { indicadoresDaLinha } from "@/lib/indicadores-comerciais";
 import { mediaMensalCompras, type MediaCliente } from "@/lib/performance-media-cliente";
@@ -54,12 +56,20 @@ export function useNewlineDosReps(
           const p = lerPeriodo(id);
           return `${p.tipo}:${p.inicio}:${p.fim}`;
         });
+  const viewer = useMetasViewer();
   return useQuery({
-    queryKey: ["performance-metas", "newline", ids, meses ?? periodosDaPerformance],
-    enabled: ids.length > 0,
+    queryKey: [
+      "performance-metas",
+      "newline",
+      viewer.cacheScope,
+      ids,
+      meses ?? periodosDaPerformance,
+    ],
+    enabled: ids.length > 0 && !viewer.loading,
     // Trocar a referência fixa desta tela não desmonta o painel (edição em curso preservada).
     placeholderData: periodoFixo ? keepPreviousData : undefined,
     queryFn: async () => {
+      sincronizarContextoCacheNewline(viewer.cacheScope);
       const out = new Map<string, NewlineDoRep>();
       // Caso padrão da carteira e do BI (1 período por representante): 1 única requisição em lote.
       if (!meses || meses.length <= 1) {

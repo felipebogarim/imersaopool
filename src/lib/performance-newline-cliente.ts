@@ -33,19 +33,37 @@ export type DadosPeriodo = Extract<
 const fontes = new Map<string, { em: number; p: Promise<Fonte> }>();
 const periodos = new Map<string, { em: number; p: Promise<DadosPeriodo | null> }>();
 const linhasVirtuais = new Map<string, PerformanceRow[]>();
+let contextoAtual = "";
 
 export function limparCacheNewline() {
   fontes.clear();
   periodos.clear();
+  linhasVirtuais.clear();
+}
+
+/**
+ * Isola e invalida integralmente o cache em memória quando muda usuário, empresa ou nível de
+ * acesso na mesma sessão do navegador.
+ */
+export function sincronizarContextoCacheNewline(contexto: string) {
+  if (contexto === contextoAtual) return;
+  contextoAtual = contexto;
+  limparCacheNewline();
+}
+
+export function obterContextoCacheNewline() {
+  return contextoAtual;
 }
 
 /** Falha na verificação é propagada (a página mostra o motivo); não cai em silêncio nas versões. */
 export function fonteDoRepresentante(repId: string): Promise<Fonte> {
-  const c = fontes.get(repId);
+  const ctx = contextoAtual;
+  const k = `${ctx}::${repId}`;
+  const c = fontes.get(k);
   if (c && Date.now() - c.em < TTL) return c.p;
   const p = fontePerformanceFn({ data: { representativeId: repId } });
-  p.catch(() => fontes.delete(repId));
-  fontes.set(repId, { em: Date.now(), p });
+  p.catch(() => fontes.delete(k));
+  if (ctx === contextoAtual) fontes.set(k, { em: Date.now(), p });
   return p;
 }
 
@@ -72,7 +90,8 @@ export function carregarPeriodoNewline(
   p: Periodo,
   forcar = false,
 ): Promise<DadosPeriodo | null> {
-  const k = chavePeriodo(repId, p);
+  const ctx = contextoAtual;
+  const k = `${ctx}::${chavePeriodo(repId, p)}`;
   const c = periodos.get(k);
   if (!forcar && c && Date.now() - c.em < TTL) return c.p;
   const prom = performanceNewlinePeriodoFn({
@@ -85,17 +104,18 @@ export function carregarPeriodoNewline(
     },
   }).then((d) => (d.fonte === "newline" ? (d as DadosPeriodo) : null));
   prom.catch(() => periodos.delete(k));
-  periodos.set(k, { em: Date.now(), p: prom });
+  if (ctx === contextoAtual) periodos.set(k, { em: Date.now(), p: prom });
   return prom;
 }
 
 /**
  * Carrega em lote (1 única requisição) os períodos de múltiplos representantes, aproveitando e
- * aquecendo o cache curto compartilhado por representante × período.
+ * aquecendo o cache curto compartilhado por representante × período (isolado pelo contexto atual).
  */
 export async function carregarPeriodosNewlineLote(
   entradas: ReadonlyArray<{ repId: string; periodo: Periodo }>,
 ): Promise<Map<string, { ok: true; dados: DadosPeriodo | null } | { ok: false; erro: string }>> {
+  const ctx = contextoAtual;
   const agora = Date.now();
   const out = new Map<
     string,
@@ -105,7 +125,7 @@ export async function carregarPeriodosNewlineLote(
 
   await Promise.all(
     entradas.map(async ({ repId, periodo }) => {
-      const k = chavePeriodo(repId, periodo);
+      const k = `${ctx}::${chavePeriodo(repId, periodo)}`;
       const c = periodos.get(k);
       if (c && agora - c.em < TTL) {
         try {
@@ -142,7 +162,10 @@ export async function carregarPeriodosNewlineLote(
     if (!r) continue;
     if (r.ok) {
       const dados = r.dados.fonte === "newline" ? (r.dados as DadosPeriodo) : null;
-      periodos.set(chave, { em: gravadoEm, p: Promise.resolve(dados) });
+      // Só aquece o cache se o contexto (usuário, empresa e acesso) não mudou durante o voo.
+      if (ctx === contextoAtual) {
+        periodos.set(chave, { em: gravadoEm, p: Promise.resolve(dados) });
+      }
       out.set(repId, { ok: true, dados });
     } else {
       out.set(repId, { ok: false, erro: r.erro });
