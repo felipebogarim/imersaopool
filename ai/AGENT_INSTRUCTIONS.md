@@ -62,3 +62,16 @@ For broad audits, investigations, and repository-wide analysis:
 9. Stop exploration when there is enough evidence to answer the task reliably.
 10. For audits, separate discovery from deep inspection: map risks first, inspect only the highest-risk areas second.
 11. During read-only audits, do not run builds, type checks, tests, dependency installation, or other validation commands unless they are directly required to confirm a specific finding.
+
+## Database audits (read-only)
+
+- Diagnostic, audit, reconciliation and validation queries run autonomously through
+  `scripts/orca-auditor/consultar.sh` (role `orca_auditor`: SELECT only on an allowlist of business
+  tables, transactions forced READ ONLY). Do not ask the user to paste audit SQL into Lovable when
+  this access is available; run it and report the result.
+- Never disable read-only mode, never call functions that write, and keep results with personal or
+  commercial detail under `~/.local/state/poolflux/` (700/600).
+- Data changes, migrations, deletions, permission changes and publishing still require explicit
+  authorization. Never use service_role or admin credentials for audits.
+- If the credential is missing (`~/.config/poolflux/orca-auditor.pgpass`), report it; setup and
+  revocation are in `scripts/orca-auditor/` and need the user's authorization.
